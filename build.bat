@@ -322,16 +322,16 @@ if %RUN_TESTS%==1 (
     if defined QT_ROOT set "PATH=%QT_ROOT%\bin;%PATH%"
     if defined OPENSSL_ROOT_DIR set "PATH=%OPENSSL_ROOT_DIR%\bin;%PATH%"
 
-    pushd "%BUILD_DIR%"
+    pushd "%BUILD_DIR%" || exit /b 1
     ctest -C %BUILD_TYPE% --output-on-failure -E "test_tn5250_connection"
-    if %errorlevel% neq 0 (
-        echo.
-        echo [WARNING] Some tests failed
-    ) else (
-        echo.
-        echo [SUCCESS] All tests passed
-    )
+    set "TEST_RESULT=!errorlevel!"
     popd
+    echo.
+    if not "!TEST_RESULT!"=="0" (
+        echo [ERROR] Tests failed with exit code !TEST_RESULT!
+        exit /b !TEST_RESULT!
+    )
+    echo [SUCCESS] All tests passed
 )
 
 :: ----------------------------------------------------------------
