@@ -50,6 +50,7 @@ class QAgentPanelWidget : public QWidget {
     void refreshProviderSettings();
     void setDisplayWidget(Q5250ScreenWidget *display);
     void setTerminalConnected(bool connected);
+    void prepareForReconnect();
     void setScreenContext(const QString &screenText);
     void appendUserMessage(const QString &text);
     void appendAssistantMessage(const QString &text);
@@ -124,6 +125,7 @@ class QAgentPanelWidget : public QWidget {
     agent::ScriptGeneratorSubagent *m_scriptGenerator = nullptr;
     // Success and error handlers of the generation in progress
     QMetaObject::Connection m_generationConns[2];
+    QString m_generationToolCallId;
     QString m_screenContext;
 
     // Pending tool call state

@@ -558,15 +558,20 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
 
     // MCP-controlled sessions do not expose the built-in agent panel.
     if (!session->mcpControlled) {
-        session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
-
-        // Wire provider to agent panel
-        {
+        if (reopened && reopened->agentPanel) {
+            session->agentPanel = reopened->agentPanel;
+            session->splitter->addWidget(session->agentPanel);
+            setAgentPanelVisible(session, reopened->agentPanelVisible);
+        } else {
             auto &cfg = agent::AgentConfig::instance();
             cfg.load();
+            session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
             setAgentPanelVisible(session, !config.isReplay() && cfg.showPanelForNewSessions());
             session->agentPanel->setProvider(
                 agent::createConfiguredProvider(cfg, session->agentPanel));
+        }
+
+        {
             session->agentPanel->setDisplayWidget(session->displayWidget);
 
             // Feed screen content to agent panel on screen changes

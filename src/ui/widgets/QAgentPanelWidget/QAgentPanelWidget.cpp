@@ -401,6 +401,51 @@ void QAgentPanelWidget::setTerminalConnected(bool connected) {
         m_scriptRunner->stop("The terminal session disconnected.");
 }
 
+void QAgentPanelWidget::prepareForReconnect() {
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
+    m_terminalConnected = false;
+    m_displayWidget = nullptr;
+    m_screenContext.clear();
+
+    std::optional<QString> pendingToolId;
+    if (m_pendingToolCall)
+        pendingToolId = m_pendingToolCall->call.id;
+    else if (m_generationConns[0])
+        pendingToolId = m_generationToolCallId;
+
+    const bool waitingForReply = !m_inputField->isEnabled();
+    m_pendingToolCall.reset();
+    m_pendingAuthMessage.reset();
+    disconnectScriptGeneration();
+    if (m_scriptGenerator)
+        m_scriptGenerator->cancel();
+    if (m_scriptRunner) {
+        m_scriptRunner->stop();
+        m_scriptRunner->deleteLater();
+        m_scriptRunner = nullptr;
+    }
+    m_toolCallBar->hide();
+    removeThinkingIndicator();
+
+    if (m_provider)
+        m_provider->cancel();
+
+    if (pendingToolId && m_provider) {
+        agent::ToolResult result;
+        result.toolCallId = *pendingToolId;
+        result.success = false;
+        result.output = "The terminal session was reconnected before the tool finished.";
+        appendError(result.output);
+        setInputEnabled(false);
+        showThinkingIndicator();
+        m_provider->sendToolResult(result);
+    } else {
+        if (waitingForReply)
+            appendError("The pending reply was cancelled when the terminal session reconnected.");
+        setInputEnabled(true);
+    }
+}
+
 void QAgentPanelWidget::setScreenContext(const QString &screenText) {
     m_screenContext = screenText;
 }
@@ -896,6 +941,7 @@ void QAgentPanelWidget::onGenerateScriptToolCall(const agent::ToolCall &call) {
     // this call's id. It disconnects before answering: the answer can start
     // the next generation, whose handlers must survive.
     disconnectScriptGeneration();
+    m_generationToolCallId = toolCallId;
     m_generationConns[0] = connect(m_scriptGenerator, &agent::ScriptGeneratorSubagent::scriptGenerated,
             this, [this, toolCallId](const QString &script) {
                 disconnectScriptGeneration();
@@ -911,6 +957,7 @@ void QAgentPanelWidget::onGenerateScriptToolCall(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::disconnectScriptGeneration() {
+    m_generationToolCallId.clear();
     for (QMetaObject::Connection &c : m_generationConns) {
         QObject::disconnect(c);
         c = {};
