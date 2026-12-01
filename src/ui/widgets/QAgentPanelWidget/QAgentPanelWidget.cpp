@@ -1433,7 +1433,7 @@ void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
     QString labelColor = tm.color("agent.assistant.label", "#50c878");
     appendHtml(m_chatHistory,
         QStringLiteral("<span style='color:%1;'><b>Waiting for text:</b> \"%2\" (timeout: %3ms)</span>")
-            .arg(labelColor, text.toHtmlEscaped()).arg(timeout));
+            .arg(labelColor, text.toHtmlEscaped(), QString::number(timeout)));
 
     agent::ToolCall scriptCall;
     scriptCall.id = call.id;
