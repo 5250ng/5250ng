@@ -76,6 +76,8 @@ class ConnectDialog : public qt_ui_style::BaseFramelessDialog {
     void onSaveSessionClicked();
     void onSaveSessionAsClicked();
     void onLoadSessionClicked();
+    void onImportSessionClicked();
+    void onExportSessionClicked();
     void onSessionComboChanged(const QString &sessionName);
     void onDeviceComboChanged(int index);
     void onTestConnectionClicked();
@@ -118,6 +120,7 @@ class ConnectDialog : public qt_ui_style::BaseFramelessDialog {
     QPushButton *m_saveSessionButton;
     QPushButton *m_saveSessionAsButton;
     QPushButton *m_loadSessionButton;
+    QPushButton *m_exportSessionButton;
     QPushButton *m_deleteSessionButton;
     QGroupBox *m_displayGroup;
     QComboBox *m_codePageCombo;
