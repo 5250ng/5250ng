@@ -133,6 +133,12 @@ void ScriptGeneratorSubagent::sendAnthropicRequest(
             return;
         }
 
+        const QString stopReason = doc.object()["stop_reason"].toString();
+        if (stopReason == "max_tokens" || stopReason == "model_context_window_exceeded") {
+            emit generationError("The generated script reached a token limit. Ask for a shorter script.");
+            return;
+        }
+
         QJsonArray content = doc.object()["content"].toArray();
         QString text;
         for (const QJsonValue &block : content) {
@@ -224,8 +230,13 @@ void ScriptGeneratorSubagent::sendOpenAiRequest(
             return;
         }
 
-        QString text = choices[0].toObject()["message"]
-                           .toObject()["content"].toString();
+        const QJsonObject choice = choices.at(0).toObject();
+        if (choice["finish_reason"].toString() == "length") {
+            emit generationError("The generated script reached a token limit. Ask for a shorter script.");
+            return;
+        }
+
+        QString text = choice["message"].toObject()["content"].toString();
         if (text.isEmpty()) {
             emit generationError(QStringLiteral("Empty content from %1.").arg(providerName));
             return;
