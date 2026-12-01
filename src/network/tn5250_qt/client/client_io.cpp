@@ -31,26 +31,20 @@ void TN5250Client::onSocketConnected() {
 
 #ifdef HAVE_QT6_SSL
     if (m_useTLS && m_sslSocket) {
-        if (static_cast<QSslSocket *>(m_sslSocket)->isEncrypted()) {
-            logger::Logger::instance()->debug(
-                "[TN5250->Client]: TLS connection established"
-            );
-            m_tlsStarted = true;
-            if (m_connectTimeoutTimer) m_connectTimeoutTimer->stop();
-            setState(ConnectionState::Negotiating);
-            performHandshake();
-        } else {
-            // TLS handshake in progress
+        if (!static_cast<QSslSocket *>(m_sslSocket)->isEncrypted()) {
+            // TLS handshake in progress.
             return;
         }
-    } else {
-#endif
-        if (m_connectTimeoutTimer) m_connectTimeoutTimer->stop();
-        setState(ConnectionState::Negotiating);
-        performHandshake();
-#ifdef HAVE_QT6_SSL
+        logger::Logger::instance()->debug("[TN5250->Client]: TLS connection established");
+        m_tlsStarted = true;
     }
 #endif
+
+    // Give the Telnet negotiation its own deadline after TCP or TLS is ready.
+    armConnectTimeout();
+    setState(ConnectionState::Negotiating);
+    if (m_state == ConnectionState::Negotiating)
+        performHandshake();
 }
 
 void TN5250Client::onSocketDisconnected() {

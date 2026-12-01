@@ -261,6 +261,8 @@ void TestTN5250TlsConnection::testTlsHandshakeStartsTelnetNegotiation() {
     });
 
     TN5250Client client;
+    client.setConnectTimeout(2000);
+    QSignalSpy errors(&client, &TN5250Client::errorOccurred);
     client.setAllowInvalidCertificates(true); // self-signed test certificate
     client.connectToHost(QStringLiteral("127.0.0.1"), server.serverPort(), true);
 
@@ -271,7 +273,9 @@ void TestTN5250TlsConnection::testTlsHandshakeStartsTelnetNegotiation() {
     QTRY_VERIFY_WITH_TIMEOUT(serverReceived.size() >= 12, 5000);
     QCOMPARE(static_cast<quint8>(serverReceived[0]), quint8(0xFF)); // IAC
 
-    client.disconnectFromHost();
+    QTRY_COMPARE_WITH_TIMEOUT(errors.size(), 1, 5000);
+    QCOMPARE(errors.first().first().toString(), QString("Telnet negotiation timed out"));
+    QCOMPARE(client.state(), TN5250Client::ConnectionState::Disconnected);
 #endif
 }
 

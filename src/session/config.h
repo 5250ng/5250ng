@@ -143,6 +143,7 @@ class SessionConfig : public QObject {
 
     // Seconds to wait for the TCP connection (and TLS handshake) before
     // giving up. Default 30.
+    // Used separately for TCP/TLS setup and Telnet negotiation.
     int connectTimeoutSeconds() const { return m_connectTimeoutSeconds; }
     void setConnectTimeoutSeconds(int seconds) { m_connectTimeoutSeconds = seconds; }
 

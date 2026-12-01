@@ -101,6 +101,7 @@ class TN5250Client : public QObject {
     bool allowInvalidCertificates() const { return m_allowInvalidCertificates; }
 
     // How long the TCP connection plus TLS handshake may take (default 30 s).
+    // The TCP/TLS setup and the Telnet negotiation each get this deadline.
     void setConnectTimeout(int ms) { m_connectTimeoutMs = ms; }
     int connectTimeout() const { return m_connectTimeoutMs; }
 

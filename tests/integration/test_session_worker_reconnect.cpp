@@ -83,7 +83,27 @@ class TestSessionWorkerReconnect : public QObject {
     void testNoReconnectWhenDisabled();
     void testNoReconnectAfterStop();
     void testStopCancelsPendingReconnect();
+    void testSilentPeerTimesOutDuringNegotiation();
 };
+
+void TestSessionWorkerReconnect::testSilentPeerTimesOutDuringNegotiation() {
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    TN5250Client client;
+    client.setConnectTimeout(500);
+    QSignalSpy errors(&client, &TN5250Client::errorOccurred);
+    bool enteredNegotiation = false;
+    connect(&client, &TN5250Client::stateChanged, &client, [&](TN5250Client::ConnectionState state) {
+        if (state == TN5250Client::ConnectionState::Negotiating)
+            enteredNegotiation = true;
+    });
+    client.connectToHost("127.0.0.1", server.serverPort(), false);
+
+    QTRY_COMPARE_WITH_TIMEOUT(errors.size(), 1, 5000);
+    QCOMPARE(errors.first().first().toString(), QString("Telnet negotiation timed out"));
+    QVERIFY(enteredNegotiation);
+    QCOMPARE(client.state(), TN5250Client::ConnectionState::Disconnected);
+}
 
 void TestSessionWorkerReconnect::testReconnectsAfterDrop() {
     FakeHost host;
