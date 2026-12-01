@@ -3,7 +3,6 @@
     <file>data/dark.json</file>
     <file>data/light.json</file>
     <file>data/highcontrast.json</file>
-    <file>data/terminal/classic_green.json</file>
     <file>data/terminal/classic_white.json</file>
     <file>data/terminal/modern_dark.json</file>
     <file>data/terminal/ibm_3179.json</file>

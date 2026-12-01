@@ -59,7 +59,7 @@ class TestThemeEditorApply : public QObject {
         config.setName(QStringLiteral("theme-editor"));
         config.setHostname(QStringLiteral("127.0.0.1"));
         config.setPort(host.serverPort());
-        config.setTerminalThemeId(QStringLiteral("classic_green"));
+        config.setTerminalThemeId(QStringLiteral("ibm_infowindow_ii"));
 
         MainWindow window;
         window.autoConnect(config);
@@ -69,7 +69,7 @@ class TestThemeEditorApply : public QObject {
             QStringList ids;
             auto &mgr = TerminalThemeManager::instance();
             for (const QString &id : mgr.availableThemes())
-                if (mgr.theme(id).parentThemeId == QStringLiteral("classic_green"))
+                if (mgr.theme(id).parentThemeId == QStringLiteral("ibm_infowindow_ii"))
                     ids << id;
             return ids;
         };
@@ -105,7 +105,7 @@ class TestThemeEditorApply : public QObject {
         QCOMPARE(afterFirstEdit.size(), before + 1);
         QVERIFY(afterFirstEdit.contains(shownAfterEdit)); // the editor follows the new theme
         QCOMPARE(afterSecondEdit, afterFirstEdit);        // updated in place
-        QVERIFY(TerminalThemeManager::instance().theme(QStringLiteral("classic_green")).builtin);
+        QVERIFY(TerminalThemeManager::instance().theme(QStringLiteral("ibm_infowindow_ii")).builtin);
     }
 };
 
