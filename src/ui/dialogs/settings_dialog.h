@@ -151,7 +151,6 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QLabel *m_toolDetailDefaultDesc;
     QTextEdit *m_toolDetailCustomDesc;
     QLabel *m_toolDetailParams;
-    QStringList m_toolNames;
 
     struct ProviderDraft {
         QString apiKey;

@@ -18,6 +18,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 
 namespace agent {
@@ -841,6 +842,13 @@ inline QJsonObject toolReadRegionSchema() {
 // Provider-specific tool array builders (defined in tool_definitions.cpp)
 // ---------------------------------------------------------------------------
 
+struct ToolDefinition {
+    QString name;
+    QString defaultDescription;
+    QJsonObject (*schema)();
+};
+
+const QList<ToolDefinition> &providerToolDefinitions();
 QJsonArray anthropicToolsArray();
 QJsonArray openaiToolsArray();
 
