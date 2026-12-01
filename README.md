@@ -266,6 +266,12 @@ To sign an MCP session on without handing the IBM i password to the agent, call 
 
 For unattended use, tick **Allow MCP clients to open this session** on a saved session that stores a username and password. MCP clients can then find it with `list_saved_sessions` and open it with `create_session` and `profile`; its saved credentials are used for encrypted sign-on, or by `login` without a username and password, and are never returned to the client.
 
+The bundled Python client exposes the same flow through `list_saved_sessions()`,
+`create_session(profile="My profile")`, and `login(session_id)`. Pass a username
+without a password to prompt in the desktop app when saved credentials do not
+apply. Run `python3 tools/mcp_client.py --list-saved-sessions` to discover profiles,
+or `python3 tools/mcp_client.py --profile "My profile" --login` to open one and sign on.
+
 The integrated AI assistant supports OpenAI and Anthropic providers with API key or OAuth 2.0 authentication. It can generate 5250script from natural language descriptions and execute it on the terminal.
 
 </details>
