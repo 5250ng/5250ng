@@ -73,6 +73,7 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QWidget *buildMcpServerPage();
     QWidget *buildToolsPage();
     void onToolsTableSelectionChanged();
+    void updateToolDescription(int row, const QString &description);
     void ensureThemesLoaded();
     void onAgentProviderChanged(int index);
     void onAgentAuthTypeChanged(int index);

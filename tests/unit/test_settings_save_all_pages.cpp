@@ -36,7 +36,9 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTextEdit>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QtTest/QtTest>
@@ -183,6 +185,42 @@ class TestSettingsSaveAllPages : public QObject {
         QVERIFY(tokens.loadTokens("openai", accessToken, refreshToken, expiresAt));
         QCOMPARE(accessToken, QString("openai-test-token"));
         QVERIFY(!tokens.loadTokens("anthropic", accessToken, refreshToken, expiresAt));
+    }
+
+    void toolDescriptionsSurviveRowChangesAndSave() {
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "MCP Server", "Tools"));
+        auto *tools = currentPage(dialog)->findChild<QTableWidget *>();
+        auto *description = currentPage(dialog)->findChild<QTextEdit *>();
+        QVERIFY(tools && tools->rowCount() >= 2 && description);
+
+        tools->setCurrentCell(0, 1);
+        description->setPlainText(" First description ");
+        tools->setCurrentCell(1, 1);
+        description->setPlainText("Second description");
+        tools->item(1, 0)->setCheckState(Qt::Unchecked);
+        tools->setCurrentCell(0, 1);
+        QCOMPARE(description->toPlainText(), QString(" First description "));
+        QVERIFY(select(dialog, "Scripts", "Recording"));
+        QVERIFY(save(dialog));
+
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.load();
+        QCOMPARE(cfg.toolConfig(tools->item(0, 1)->text()).customDescription, QString("First description"));
+        QCOMPARE(cfg.toolConfig(tools->item(1, 1)->text()).customDescription, QString("Second description"));
+
+        QVERIFY(select(dialog, "MCP Server", "Tools"));
+        description->clear();
+        tools->setCurrentCell(1, 1);
+        tools->setCurrentCell(0, 1);
+        QVERIFY(description->toPlainText().isEmpty());
+        QVERIFY(save(dialog));
+
+        cfg.load();
+        QVERIFY(cfg.toolConfig(tools->item(0, 1)->text()).customDescription.isEmpty());
+        const auto secondTool = cfg.toolConfig(tools->item(1, 1)->text());
+        QCOMPARE(secondTool.customDescription, QString("Second description"));
+        QVERIFY(!secondTool.enabled);
     }
 
     void testConnectionRequiresSignInWhenOAuthIsSelected() {
