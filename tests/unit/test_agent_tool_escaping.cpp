@@ -22,11 +22,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTextBrowser>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+#include <filesystem>
 
 // Records the tool results the panel sends; nothing goes on the network
 class FakeProvider : public agent::Provider {
@@ -63,6 +65,8 @@ class TestAgentToolEscaping : public QObject {
     void typeTextIsTypedLiterally();
     void sendKeysQuotedTextAndArrowKeys();
     void writeFileIsByteExact();
+    void fileApprovalShowsAbsoluteTargetAndFullContent();
+    void danglingFileDestinationIsRefused();
     void scriptPreviewPreservesWhitespace();
     void writeFileWithoutContentIsRefused();
     void typeTextNewlineDoesNotInjectStatements();
@@ -156,6 +160,83 @@ void TestAgentToolEscaping::writeFileIsByteExact() {
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
     QVERIFY(transcript->toPlainText().contains(content.chopped(1)));
+}
+
+void TestAgentToolEscaping::fileApprovalShowsAbsoluteTargetAndFullContent() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString earlierDirectory = QDir::currentPath();
+    QVERIFY(QDir::setCurrent(directory.path()));
+    const auto restoreDirectory = qScopeGuard([&] { QDir::setCurrent(earlierDirectory); });
+    const QDir approvedDirectory = QDir::current();
+    QFile existing("existing  notes.txt");
+    QVERIFY(existing.open(QIODevice::WriteOnly));
+    QCOMPARE(existing.write("original"), qint64(8));
+    existing.close();
+
+    const QString content = QString("a detailed line of content with  two spaces\n").repeated(20)
+        + "full-content-marker";
+    agent::ToolCall call;
+    call.id = "preview";
+    call.name = agent::kToolWriteFile;
+    call.arguments = QString::fromUtf8(QJsonDocument(
+        QJsonObject{{"path", "existing  notes.txt"}, {"content", content}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(approvedDirectory.filePath("existing  notes.txt")));
+    QVERIFY(transcript->toPlainText().contains("Overwrite existing file (8 bytes)."));
+    QVERIFY(!transcript->toPlainText().contains("full-content-marker"));
+    emit transcript->anchorClicked(QUrl("toggle:0"));
+    QVERIFY(transcript->toPlainText().contains(content));
+    QVERIFY(m_provider->results.isEmpty());
+    QTemporaryDir other;
+    QVERIFY(other.isValid() && QDir::setCurrent(other.path()));
+    for (auto *button : m_panel->findChildren<QPushButton *>()) {
+        if (button->text() == "Write File")
+            button->click();
+    }
+    QCOMPARE(m_provider->results.size(), 1);
+    QVERIFY(m_provider->results.first().success);
+    QVERIFY(!QFileInfo::exists(other.filePath("existing  notes.txt")));
+    QFile written(approvedDirectory.filePath("existing  notes.txt"));
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    QCOMPARE(written.readAll(), content.toUtf8());
+    QVERIFY(QDir::setCurrent(approvedDirectory.path()));
+
+    call.arguments = QString::fromUtf8(QJsonDocument(
+        QJsonObject{{"path", "new/nested/file.txt"}, {"content", "new"}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    const QString preview = transcript->toPlainText();
+    QVERIFY(preview.contains("Create directory: " + approvedDirectory.filePath("new")));
+    QVERIFY(preview.contains("Create directory: " + approvedDirectory.filePath("new/nested")));
+    QVERIFY(!QFileInfo::exists(approvedDirectory.filePath("new")));
+}
+
+void TestAgentToolEscaping::danglingFileDestinationIsRefused() {
+#ifdef Q_OS_WIN
+    QSKIP("Creating Windows symbolic links requires developer mode or elevated privileges.");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString absentTarget = directory.filePath("missing.txt");
+    const QString link = directory.filePath("alias.txt");
+    std::error_code error;
+    std::filesystem::create_symlink(QFile::encodeName(absentTarget).constData(),
+                                    QFile::encodeName(link).constData(), error);
+    QVERIFY(!error);
+
+    agent::ToolCall call;
+    call.id = "unresolved-link";
+    call.name = agent::kToolWriteFile;
+    call.arguments = QString::fromUtf8(QJsonDocument(
+        QJsonObject{{"path", link}, {"content", "new"}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    QCOMPARE(m_provider->results.size(), 1);
+    QVERIFY(!m_provider->results.first().success);
+    QVERIFY(m_provider->results.first().output.contains("unresolved symbolic link"));
+    QVERIFY(!QFileInfo::exists(absentTarget));
+#endif
 }
 
 void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
