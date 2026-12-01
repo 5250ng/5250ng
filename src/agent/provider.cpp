@@ -20,6 +20,7 @@
 #include "config.h"
 #include "providers/anthropic_provider.h"
 #include "providers/openai_provider.h"
+#include <utility>
 
 namespace agent {
 
@@ -31,6 +32,12 @@ void Provider::setAuthMethod(AuthMethod *auth) {
     if (m_authMethod) {
         m_authMethod->setParent(this);
     }
+}
+
+void Provider::applySettingsFrom(Provider &configured) {
+    setModel(configured.model());
+    setApiKey(configured.apiKey());
+    setAuthMethod(std::exchange(configured.m_authMethod, nullptr));
 }
 
 Provider *createConfiguredProvider(const AgentConfig &config, QObject *parent) {

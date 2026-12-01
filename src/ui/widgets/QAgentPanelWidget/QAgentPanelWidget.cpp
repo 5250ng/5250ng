@@ -18,6 +18,7 @@
 #include "mcp/script_escape.h"
 #include "collapsible_preview.h"
 #include "agent/agent_script_runner.h"
+#include "agent/auth/oauth_auth.h"
 #include "agent/config.h"
 #include "agent/markdown_converter.h"
 #include "agent/script_generator.h"
@@ -284,6 +285,38 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
         });
         connect(m_provider, &agent::Provider::toolCallReceived, this,
                 &QAgentPanelWidget::onToolCallReceived);
+    }
+}
+
+void QAgentPanelWidget::refreshProviderSettings() {
+    if (m_provider) {
+        if (auto *oauth = qobject_cast<agent::OAuthAuth *>(m_provider->authMethod()))
+            oauth->stopRefreshing();
+    }
+    m_providerSettingsPending = true;
+    if (m_inputField->isEnabled() && !m_pendingToolCall)
+        applyProviderSettings();
+}
+
+void QAgentPanelWidget::applyProviderSettings() {
+    if (!m_providerSettingsPending)
+        return;
+
+    m_providerSettingsPending = false;
+    auto *configured = agent::createConfiguredProvider(agent::AgentConfig::instance(), this);
+    if (m_provider && m_provider->id() == configured->id() &&
+        m_provider->inferenceEndpoint() == configured->inferenceEndpoint()) {
+        m_provider->applySettingsFrom(*configured);
+        configured->deleteLater();
+        return;
+    }
+
+    const bool replacing = m_provider != nullptr;
+    setProvider(configured);
+    if (replacing) {
+        appendHtml(m_chatHistory,
+            QStringLiteral("<i>Started a new conversation with %1.</i>")
+                .arg(configured->displayName().toHtmlEscaped()));
     }
 }
 
@@ -1659,10 +1692,23 @@ void QAgentPanelWidget::removeThinkingIndicator() {
 // ---------------------------------------------------------------------------
 
 void QAgentPanelWidget::setInputEnabled(bool enabled) {
-    m_inputField->setEnabled(enabled);
-    if (enabled) {
-        m_inputField->setFocus();
+    if (enabled && m_providerSettingsPending) {
+        // A provider can report partial text and an error in the same reply.
+        // Leave it connected and keep input disabled until both are delivered.
+        if (!m_providerSettingsApplyQueued) {
+            m_providerSettingsApplyQueued = true;
+            QMetaObject::invokeMethod(this, [this] {
+                m_providerSettingsApplyQueued = false;
+                applyProviderSettings();
+                setInputEnabled(true);
+            }, Qt::QueuedConnection);
+        }
+        return;
     }
+
+    m_inputField->setEnabled(enabled);
+    if (enabled)
+        m_inputField->setFocus();
 }
 
 void QAgentPanelWidget::adjustFontSize(int delta) {

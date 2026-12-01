@@ -14,7 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "agent/config.h"
 #include "agent/provider.h"
+#include "agent/providers/openai_provider.h"
 #include "agent/tool_definitions.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
@@ -27,19 +29,26 @@ class FakeProvider : public agent::Provider {
   public:
     QStringList resultIds;
     int cancels = 0;
+    int cleared = 0;
+    QString currentModel;
+    QString currentKey;
+    bool useOpenAiIdentity = false;
 
-    QString id() const override { return QStringLiteral("fake"); }
+    QString id() const override { return useOpenAiIdentity ? QString("openai") : QString("fake"); }
+    QUrl inferenceEndpoint() const override {
+        return useOpenAiIdentity ? agent::OpenAiProvider::defaultChatEndpoint() : QUrl();
+    }
     QString displayName() const override { return QStringLiteral("Fake"); }
     QStringList availableModels() const override { return {}; }
     void sendMessage(const QString &, const QString &) override {}
     void sendToolResult(const agent::ToolResult &result) override { resultIds << result.toolCallId; }
-    void clearHistory() override {}
+    void clearHistory() override { ++cleared; }
     void cancel() override { ++cancels; }
     bool isConfigured() const override { return true; }
-    void setApiKey(const QString &) override {}
-    void setModel(const QString &) override {}
-    QString apiKey() const override { return {}; }
-    QString model() const override { return {}; }
+    void setApiKey(const QString &key) override { currentKey = key; }
+    void setModel(const QString &model) override { currentModel = model; }
+    QString apiKey() const override { return currentKey; }
+    QString model() const override { return currentModel; }
 };
 
 // Regression test for issue #261: Clear did not cancel the provider's
@@ -76,6 +85,74 @@ class TestAgentClear : public QObject {
         QTest::qWait(2500);
         QVERIFY2(provider.resultIds.isEmpty(), qPrintable(provider.resultIds.join(',')));
         QVERIFY(provider.cancels >= 1);
+    }
+
+    void refreshingCredentialsRetainsTheExistingConversation() {
+        auto &config = agent::AgentConfig::instance();
+        config.setActiveProviderId("openai");
+        config.setOpenaiModel("new-model");
+        config.setOpenaiApiKey("new-key");
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        provider.useOpenAiIdentity = true;
+        panel.setProvider(&provider);
+        emit provider.responseReceived("Previous reply");
+
+        panel.refreshProviderSettings();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(provider.model(), QString("new-model"));
+        QCOMPARE(provider.apiKey(), QString("new-key"));
+        QCOMPARE(provider.cancels, 0);
+        QCOMPARE(provider.cleared, 0);
+        QVERIFY(panel.findChild<QTextBrowser *>()->toPlainText().contains("Previous reply"));
+    }
+
+    void switchingProviderWaitsForPendingToolAndReply() {
+        auto &config = agent::AgentConfig::instance();
+        config.setActiveProviderId(agent::kLocalProviderId);
+        config.setLocalProvider({"http://127.0.0.1:8888", "local-model", {}});
+
+        ui::widgets::QAgentPanelWidget panel;
+        auto *provider = new FakeProvider();
+        provider->setParent(&panel);
+        panel.setProvider(provider);
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(!input->isEnabled());
+
+        agent::ToolCall call;
+        call.id = "pending";
+        call.name = agent::kToolRunScript;
+        call.arguments = R"({"script":"WAIT 1"})";
+        emit provider->toolCallReceived(call);
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(cancel && cancel->isEnabled());
+
+        panel.refreshProviderSettings();
+        QCOMPARE(provider->cancels, 0);
+        QVERIFY(!panel.findChild<agent::OpenAiProvider *>());
+        cancel->click();
+        QCOMPARE(provider->resultIds, QStringList{"pending"});
+        QVERIFY(!input->isEnabled());
+
+        emit provider->responseReceived("Partial original reply.");
+        emit provider->responseError("The original reply was cut off.");
+        QVERIFY(!input->isEnabled());
+        QVERIFY(!panel.findChild<agent::OpenAiProvider *>());
+        QTRY_VERIFY(input->isEnabled());
+        auto *local = panel.findChild<agent::OpenAiProvider *>();
+        QVERIFY(local);
+        QCOMPARE(local->id(), agent::kLocalProviderId);
+        const auto transcript = panel.findChild<QTextBrowser *>()->toPlainText();
+        const auto partial = transcript.indexOf("Partial original reply.");
+        const auto error = transcript.indexOf("The original reply was cut off.");
+        const auto boundary = transcript.indexOf("Started a new conversation with Local AI server.");
+        QVERIFY(partial >= 0);
+        QVERIFY(error > partial);
+        QVERIFY(boundary > error);
     }
 
   private:

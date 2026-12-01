@@ -57,6 +57,9 @@ class Provider : public QObject {
     void setAuthMethod(AuthMethod *auth);
     AuthMethod *authMethod() const { return m_authMethod; }
 
+    /// Adopt new credentials and model without clearing the conversation.
+    void applySettingsFrom(Provider &configured);
+
   signals:
     void responseReceived(const QString &text);
     void responseError(const QString &error);

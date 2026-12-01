@@ -14,6 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "agent/auth/oauth_auth.h"
+#include "agent/auth/token_storage.h"
 #include "agent/config.h"
 #include "agent/provider.h"
 #include "agent/providers/openai_provider.h"
@@ -214,6 +216,38 @@ class TestLocalAiProvider : public QObject {
         QCOMPARE(calls.size(), 1);
         QCOMPARE(calls.at(0).toObject().value("id").toString(), dispatchedId);
         QCOMPARE(messages.at(2).toObject().value("tool_call_id").toString(), dispatchedId);
+    }
+
+    void retiringOAuthStopsRefreshWithoutClearingItsActiveAccessToken() {
+        QTcpServer tokenEndpoint;
+        QVERIFY(tokenEndpoint.listen(QHostAddress::LocalHost));
+        agent::OAuthConfig config;
+        config.clientId = "test-client";
+        config.tokenEndpoint = QString("http://127.0.0.1:%1/token").arg(tokenEndpoint.serverPort());
+        const QString providerId = "retired-oauth-test";
+        auto &storage = agent::TokenStorage::instance();
+        storage.saveTokens(providerId, "existing-access", "existing-refresh",
+                           QDateTime::currentDateTimeUtc().addSecs(3600));
+
+        agent::OAuthAuth auth(config, providerId);
+        auth.loadFromStorage();
+        QSignalSpy refreshed(&auth, &agent::AuthMethod::tokenRefreshed);
+        auth.refreshAccessToken();
+        QTRY_VERIFY(tokenEndpoint.hasPendingConnections());
+        auto *connection = tokenEndpoint.nextPendingConnection();
+        QVERIFY(connection);
+
+        storage.clearTokens(providerId);
+        auth.stopRefreshing();
+        QTRY_COMPARE(connection->state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(refreshed.count(), 0);
+        QString accessToken, refreshToken;
+        QDateTime expiresAt;
+        QVERIFY(!storage.loadTokens(providerId, accessToken, refreshToken, expiresAt));
+
+        QNetworkRequest remainingTurn;
+        auth.applyAuth(remainingTurn);
+        QCOMPARE(remainingTurn.rawHeader("Authorization"), QByteArray("Bearer existing-access"));
     }
 
     void invalidLocalConfigurationDoesNotFallBackToHostedApi() {

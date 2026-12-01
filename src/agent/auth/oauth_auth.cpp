@@ -21,6 +21,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QUrlQuery>
+#include <utility>
 
 namespace agent {
 
@@ -61,9 +62,8 @@ void OAuthAuth::authenticate() {
 
 void OAuthAuth::logout() {
     m_accessToken.clear();
-    m_refreshToken.clear();
     m_expiresAt = QDateTime();
-    m_refreshTimer.stop();
+    stopRefreshing();
     TokenStorage::instance().clearTokens(m_providerId);
 }
 
@@ -74,7 +74,19 @@ void OAuthAuth::loadFromStorage(bool enableRefresh) {
         scheduleRefresh();
 }
 
+void OAuthAuth::stopRefreshing() {
+    m_refreshTimer.stop();
+    m_refreshToken.clear();
+    if (auto *reply = std::exchange(m_refreshReply, nullptr)) {
+        disconnect(reply, nullptr, this, nullptr);
+        reply->abort();
+        reply->deleteLater();
+    }
+}
+
 void OAuthAuth::refreshAccessToken() {
+    if (m_refreshReply)
+        return;
     if (m_refreshToken.isEmpty()) {
         emit authenticationFailed("No refresh token available. Please sign in again.");
         return;
@@ -89,9 +101,11 @@ void OAuthAuth::refreshAccessToken() {
     params.addQueryItem("refresh_token", m_refreshToken);
     params.addQueryItem("client_id", m_config.clientId);
 
-    QNetworkReply *reply = m_nam.post(request, params.query(QUrl::FullyEncoded).toUtf8());
+    auto *reply = m_nam.post(request, params.query(QUrl::FullyEncoded).toUtf8());
+    m_refreshReply = reply;
 
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        m_refreshReply = nullptr;
         reply->deleteLater();
 
         if (reply->error() != QNetworkReply::NoError) {
