@@ -451,7 +451,7 @@ struct StreamChunk {
     qint64 missingBefore = 0; // bytes lost between the previous chunk and this one
 };
 
-QVector<StreamChunk> reassembleDirection(const FlowDirection &dir) {
+QVector<StreamChunk> reassembleDirection(const FlowDirection &dir, qsizetype prefixLimit = 0) {
     QVector<StreamChunk> chunks;
     if (dir.segments.isEmpty()) return chunks;
 
@@ -477,10 +477,14 @@ QVector<StreamChunk> reassembleDirection(const FlowDirection &dir) {
         });
 
     qint64 nextExpected = 0;
+    qsizetype prefixRemaining = prefixLimit;
     for (const TcpSegment *s : ordered) {
         qint64 relStart = qint64(qint32(s->seq - base));
         qint64 missing = 0;
         if (relStart > nextExpected) {
+            // A probe never combines bytes from opposite sides of a gap.
+            if (prefixLimit && !chunks.isEmpty())
+                break;
             // Hole in the capture: bytes were lost. Mark it and go on from
             // here; extractRecords() drops the record that spans it
             missing = relStart - nextExpected;
@@ -491,9 +495,13 @@ QVector<StreamChunk> reassembleDirection(const FlowDirection &dir) {
         StreamChunk chunk;
         chunk.tsUsec = s->tsUsec;
         chunk.missingBefore = missing;
-        chunk.data = s->payload.mid(skip);
+        chunk.data = s->payload.mid(skip, prefixLimit ? prefixRemaining : -1);
         nextExpected += chunk.data.size();
+        if (prefixLimit)
+            prefixRemaining -= chunk.data.size();
         chunks.append(chunk);
+        if (prefixLimit && prefixRemaining == 0)
+            break;
     }
     return chunks;
 }
@@ -625,16 +633,12 @@ QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks,
 // negotiation (IAC) or, for captures started mid-session, directly with a
 // GDS record (record type 0x12A0 at offset 2 of the length-prefixed record).
 bool looksLikeTn5250(const FlowDirection &dir) {
-    for (const TcpSegment &s : dir.segments) {
-        if (s.payload.isEmpty()) continue;
-        if (static_cast<uchar>(s.payload[0]) == static_cast<uchar>(TelnetCommand::IAC)) {
-            return true;
-        }
-        return s.payload.size() >= 4
-            && static_cast<uchar>(s.payload[2]) == 0x12
-            && static_cast<uchar>(s.payload[3]) == 0xA0;
-    }
-    return false;
+    QByteArray prefix;
+    for (const StreamChunk &chunk : reassembleDirection(dir, 4))
+        prefix.append(chunk.data);
+    return prefix.startsWith(static_cast<char>(TelnetCommand::IAC)) ||
+           (prefix.size() == 4 && static_cast<uchar>(prefix[2]) == 0x12 &&
+            static_cast<uchar>(prefix[3]) == 0xA0);
 }
 
 bool isTelnetServerPort(quint16 port) {
