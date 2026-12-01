@@ -386,7 +386,7 @@ void QAgentPanelWidget::appendScriptBlock(const QString &script) {
     QString html = QStringLiteral(
         "<table width='100%' cellpadding='8' cellspacing='0'>"
         "<tr><td style='background-color:%1; color:%2; font-family:monospace;'>"
-        "<b>5250script:</b><br/>%3"
+        "<b>5250script:</b><br/><span style='white-space:pre-wrap;'>%3</span>"
         "</td></tr></table>")
         .arg(codeBg, codeText, escaped);
 
@@ -420,7 +420,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         "<tr><td style='background-color:%1; border-left: 3px solid %2;'>"
         "<a href='toggle://%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
         "%4 %5</a><br/>"
-        "<span style='color:%6; font-family:monospace; font-size:12px;'>%7</span>"
+        "<span style='color:%6; font-family:monospace; font-size:12px; white-space:pre-wrap;'>%7</span>"
         "</td></tr></table>")
         .arg(codeBg, labelClr)
         .arg(blockId)
@@ -879,7 +879,7 @@ void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
     QString html = QStringLiteral(
         "<table width='100%' cellpadding='8' cellspacing='0'>"
         "<tr><td style='background-color:%1; color:%2; font-family:monospace;'>"
-        "<b>write_file:</b> %3<br/>%4"
+        "<b>write_file:</b> %3<br/><span style='white-space:pre-wrap;'>%4</span>"
         "</td></tr></table>")
         .arg(codeBg, codeText, path.toHtmlEscaped(), preview);
     appendHtml(m_chatHistory, html);
