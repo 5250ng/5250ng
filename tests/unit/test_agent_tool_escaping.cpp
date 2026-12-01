@@ -17,6 +17,7 @@
 #include "agent/provider.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
+#include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include <QClipboard>
@@ -73,6 +74,7 @@ class TestAgentToolEscaping : public QObject {
     void fileApprovalShowsAbsoluteTargetAndFullContent();
     void danglingFileDestinationIsRefused();
     void scriptPreviewPreservesWhitespace();
+    void scriptPreviewUsesEditorTokenColors();
     void keyboardCanCopyExactScriptText();
     void writeFileWithoutContentIsRefused();
     void typeTextNewlineDoesNotInjectStatements();
@@ -276,6 +278,30 @@ void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
     QVERIFY(transcript);
     QVERIFY(transcript->toPlainText().contains(script));
     QVERIFY(m_provider->results.isEmpty());
+}
+
+void TestAgentToolEscaping::scriptPreviewUsesEditorTokenColors() {
+    const QString script = QStringLiteral("SET $VALUE \"Safe <tag>\"\nTYPE \"$VALUE\"\nPRESS ENTER");
+    agent::ToolCall call;
+    call.id = "script-highlight";
+    call.name = agent::kToolRunScript;
+    call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{"script", script}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(script));
+    const auto *doc = transcript->document();
+    const auto bg = ui::themes::ThemeManager::instance().color("agent.code.background", "#1a1a2e");
+    const bool dark = QColor(bg).lightness() < 128;
+    const auto command = doc->find("TYPE");
+    const auto aid = doc->find("ENTER");
+    const auto variable = doc->find("$VALUE");
+    const auto interpolated = doc->find("$VALUE", variable);
+    QVERIFY(!command.isNull() && !aid.isNull() && !variable.isNull() && !interpolated.isNull());
+    QCOMPARE(command.charFormat().foreground().color(), QColor(dark ? "#4CAF50" : "#2E7D32"));
+    QCOMPARE(aid.charFormat().foreground().color(), QColor(dark ? "#F44336" : "#C62828"));
+    QCOMPARE(variable.charFormat().foreground().color(), aid.charFormat().foreground().color());
+    QCOMPARE(interpolated.charFormat().foreground().color(), aid.charFormat().foreground().color());
 }
 
 void TestAgentToolEscaping::keyboardCanCopyExactScriptText() {

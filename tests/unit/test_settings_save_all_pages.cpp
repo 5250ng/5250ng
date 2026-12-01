@@ -22,6 +22,7 @@
 #include "core/macro_config.h"
 #include "core/script_config.h"
 #include "ui/dialogs/settings_dialog.h"
+#include "ui/dialogs/connect_dialog.h"
 #include "ui/themes/app_theme_setting.h"
 #include "ui/themes/manager.h"
 
@@ -40,7 +41,9 @@
 #include <QStandardPaths>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTextBlock>
 #include <QTextEdit>
+#include <QTextLayout>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QtTest/QtTest>
@@ -439,6 +442,31 @@ class TestSettingsSaveAllPages : public QObject {
         QString access, refresh;
         QDateTime expiry;
         QVERIFY(!storage.loadTokens("openai", access, refresh, expiry));
+    }
+
+    void startupScriptPreviewUsesEditorTokenColors() {
+        ConnectDialog dialog;
+        session::SessionConfig config;
+        config.setStartupScriptSource("SET $VALUE \"Safe\"\nTYPE \"$VALUE\"\nPRESS ENTER");
+        dialog.setSessionConfig(config);
+        auto *preview = dialog.findChild<QPlainTextEdit *>("startupScriptPreview");
+        QVERIFY(preview);
+        QCOMPARE(preview->toPlainText(), config.startupScriptSource());
+        const auto colorAt = [preview](int block, int position) {
+            for (const auto &range : preview->document()->findBlockByNumber(block).layout()->formats()) {
+                if (position >= range.start && position < range.start + range.length)
+                    return range.format.foreground().color();
+            }
+            return QColor();
+        };
+
+        const bool dark = preview->palette().color(QPalette::Base).lightness() < 128;
+        const QColor command(dark ? "#4CAF50" : "#2E7D32");
+        const QColor variable(dark ? "#F44336" : "#C62828");
+        QTRY_COMPARE(colorAt(0, 0), command);
+        QCOMPARE(colorAt(0, 4), variable);
+        QCOMPARE(colorAt(1, 6), variable);
+        QCOMPARE(colorAt(2, 6), variable);
     }
 
     void recordOAuthUrl(const QUrl &url) { m_browserUrl = url; }
