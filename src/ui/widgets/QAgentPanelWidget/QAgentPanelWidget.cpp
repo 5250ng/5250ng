@@ -383,7 +383,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         : block.fullHtml;
 
     return QStringLiteral(
-        "<table width='100%%' cellpadding='6' cellspacing='0'>"
+        "<table width='100%' cellpadding='6' cellspacing='0'>"
         "<tr><td style='background-color:%1; border-left: 3px solid %2;'>"
         "<a href='toggle://%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
         "%4 %5</a><br/>"
