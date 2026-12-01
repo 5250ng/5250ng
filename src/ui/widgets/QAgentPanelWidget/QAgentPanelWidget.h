@@ -129,11 +129,14 @@ class QAgentPanelWidget : public QWidget {
     struct CollapsibleBlock {
         QString title;       // e.g. "Script generation output"
         QString fullHtml;    // full content HTML
+        QString copyUrl;
         bool collapsed;
     };
     QMap<int, CollapsibleBlock> m_collapsibleBlocks;
+    QMap<QString, QString> m_copyableContent;
     int m_nextBlockId = 0;
-    void appendCollapsibleBlock(const QString &title, const QString &contentHtml);
+    void appendCollapsibleBlock(const QString &title, const QString &content);
+    QString registerCopyLink(const QString &text);
     void onAnchorClicked(const QUrl &url);
     void replaceCollapsibleBlock(int blockId);
     QString buildCollapsibleHtml(int blockId) const;
