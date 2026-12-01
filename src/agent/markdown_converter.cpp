@@ -24,7 +24,8 @@ QString markdownToHtml(const QString &markdown,
                        const QString &codeBgColor,
                        const QString &codeTextColor) {
     QTextDocument doc;
-    doc.setMarkdown(markdown);
+    const QTextDocument::MarkdownFeatures features(QTextDocument::MarkdownDialectGitHub);
+    doc.setMarkdown(markdown, features | QTextDocument::MarkdownNoHTML);
     QString html = doc.toHtml();
 
     // Strip the outer wrapper that QTextDocument::toHtml() produces.
