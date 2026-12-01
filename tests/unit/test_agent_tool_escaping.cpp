@@ -24,6 +24,7 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QTextBrowser>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -185,11 +186,15 @@ void TestAgentToolEscaping::typeTextNewlineDoesNotInjectStatements() {
 void TestAgentToolEscaping::waitForTextMatchesLiterally() {
     // Screen text with $ and \: EXPECT TEXT compares verbatim
     auto *buf = m_screen->screenBuffer();
-    const QString shown = QStringLiteral("Total $5 C:\\X");
+    const QString shown = QStringLiteral("Total $5 C:\\X %1 %2");
     for (int i = 0; i < shown.size(); ++i)
         buf->writeChar(10, 2 + i, core::EBCDIC::charToEBCDIC(shown[i]));
     const agent::ToolResult r = runTool(agent::kToolWaitForText, {{"text", shown}, {"timeout", 2000}});
     QVERIFY2(r.success, qPrintable(r.output));
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(
+        QStringLiteral("Waiting for text: \"%1\" (timeout: 2000ms)").arg(shown)));
 }
 
 QTEST_MAIN(TestAgentToolEscaping)
