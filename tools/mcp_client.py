@@ -140,19 +140,26 @@ class Client5250:
 
     def create_session(
         self,
-        hostname: str,
+        hostname: str | None = None,
         port: int = 23,
         use_tls: bool = False,
+        *,
+        profile: str | None = None,
     ) -> str:
-        """Create a new TN5250 session connected to *hostname*.
+        """Create a new session using a hostname or an allowed saved profile.
 
         Returns the ``session_id`` needed by all session-aware methods.
+        A profile supplies its own port and TLS settings.
         """
-        text = self._call_tool("create_session", {
-            "hostname": hostname,
-            "port": port,
-            "useTLS": use_tls,
-        })
+        if bool(hostname) == bool(profile):
+            raise ValueError("Provide either hostname or profile")
+        if profile:
+            if port != 23 or use_tls:
+                raise ValueError("Port and TLS settings come from the saved profile")
+            args = {"profile": profile}
+        else:
+            args = {"hostname": hostname, "port": port, "useTLS": use_tls}
+        text = self._call_tool("create_session", args)
         # Response format: "session_id: <uuid>\nConnecting to host:port. ..."
         for line in text.splitlines():
             if line.startswith("session_id:"):
@@ -169,6 +176,10 @@ class Client5250:
         Returns a human-readable multi-line string with session details.
         """
         return self._call_tool("list_sessions")
+
+    def list_saved_sessions(self) -> str:
+        """List profiles that the desktop user has made available to MCP."""
+        return self._call_tool("list_saved_sessions")
 
     # ------------------------------------------------------------------
     # Diagnostics tools (session-independent)
@@ -397,17 +408,22 @@ class Client5250:
             "script": script,
         })
 
-    def login(self, session_id: str, username: str, password: str) -> str:
+    def login(
+        self, session_id: str, username: str | None = None,
+        password: str | None = None,
+    ) -> str:
         """Log in to the AS/400 on the given session.
 
-        Waits for the sign-on screen, types credentials, and presses Enter.
-        Handles auto-signoff recovery and "Display Program Messages" screens.
+        Omit the password to use saved credentials or prompt in the desktop app.
+        A saved profile can supply the username as well. An explicit empty
+        password is sent as supplied.
         """
-        return self._call_tool("login", {
-            "session_id": session_id,
-            "username": username,
-            "password": password,
-        })
+        args = {"session_id": session_id}
+        if username is not None:
+            args["username"] = username
+        if password is not None:
+            args["password"] = password
+        return self._call_tool("login", args)
 
     def clear_inputs(self, session_id: str) -> str:
         """Clear all input fields on the current screen (Erase Input)."""
@@ -445,12 +461,22 @@ if __name__ == "__main__":
     parser.add_argument("--mcp-host", default="localhost", help="MCP server host")
     parser.add_argument("--mcp-port", type=int, default=DEFAULT_MCP_PORT,
                         help=f"MCP server port (default: {DEFAULT_MCP_PORT})")
-    parser.add_argument("--hostname", required=True, help="AS/400 hostname to connect to")
-    parser.add_argument("--port", type=int, default=23, help="AS/400 TN5250 port")
-    parser.add_argument("--tls", action="store_true", help="Use TLS")
-    parser.add_argument("--username", help="AS/400 username (optional, for login)")
-    parser.add_argument("--password", help="AS/400 password (optional, for login)")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--hostname", help="AS/400 hostname to connect to")
+    target.add_argument("--profile", help="Saved 5250ng profile to open")
+    target.add_argument("--list-saved-sessions", action="store_true", help="List available profiles")
+    parser.add_argument("--port", type=int, help="AS/400 TN5250 port (default: 23)")
+    parser.add_argument("--tls", action="store_true", help="Use TLS for a hostname")
+    parser.add_argument("--username", help="AS/400 username for sign-on")
+    parser.add_argument("--password", help="AS/400 password (omit to use the desktop sign-on flow)")
+    parser.add_argument("--login", action="store_true", help="Sign on using the saved profile")
     args = parser.parse_args()
+    if not args.hostname and (args.port is not None or args.tls):
+        parser.error("--port and --tls require --hostname")
+    if args.login and not (args.profile or args.username):
+        parser.error("--login requires --profile or --username")
+    if args.password is not None and not args.username:
+        parser.error("--password requires --username")
 
     client = Client5250(args.mcp_host, args.mcp_port)
 
@@ -458,18 +484,27 @@ if __name__ == "__main__":
     info = client.initialize()
     print(f"    Server: {info['serverInfo']['name']} v{info['serverInfo']['version']}")
 
-    print(f"[*] Creating session to {args.hostname}:{args.port} (TLS={args.tls}) ...")
+    if args.list_saved_sessions:
+        print(client.list_saved_sessions())
+        sys.exit(0)
+
     try:
-        session_id = client.create_session(args.hostname, args.port, args.tls)
+        if args.profile:
+            print(f"[*] Opening saved profile {args.profile!r} ...")
+            session_id = client.create_session(profile=args.profile)
+        else:
+            port = 23 if args.port is None else args.port
+            print(f"[*] Creating session to {args.hostname}:{port} (TLS={args.tls}) ...")
+            session_id = client.create_session(args.hostname, port, args.tls)
     except McpError as e:
         print(f"    ERROR: {e}", file=sys.stderr)
         sys.exit(1)
     print(f"    Session ID: {session_id}")
 
-    if args.username:
-        print(f"[*] Logging in as {args.username} ...")
+    if args.login or args.username:
+        print("[*] Signing on ...")
         try:
-            client.login(session_id, args.username, args.password or "")
+            client.login(session_id, args.username, args.password)
         except McpError as e:
             print(f"    Login error: {e}", file=sys.stderr)
 
