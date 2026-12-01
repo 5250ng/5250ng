@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTextBlock>
 #include <QTextBrowser>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -120,7 +121,7 @@ class QAgentPanelWidget : public QWidget {
 
     QTimer *m_thinkingTimer;
     int m_thinkingDots = 0;
-    int m_thinkingBlockPosition = -1;
+    QTextBlock m_thinkingBlock;
 
     // Collapsible subagent output blocks
     struct CollapsibleBlock {
