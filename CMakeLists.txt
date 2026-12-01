@@ -345,6 +345,7 @@ set(UI_SOURCES
     src/ui/themes/terminal_theme.h
     src/ui/themes/terminal_theme_manager.cpp
     src/ui/themes/terminal_theme_manager.h
+    src/ui/themes/theme_ids.h
     src/ui/themes/themes.qrc
     # actions
     src/ui/actions/onAbout.cpp
@@ -1143,6 +1144,15 @@ if(BUILD_TESTS)
     )
     target_link_libraries(test_edited_builtin_theme PRIVATE tn5250_core Qt6::Test)
     add_test(NAME test_edited_builtin_theme COMMAND test_edited_builtin_theme)
+
+    # Single IBM InfoWindow II built-in theme, legacy classic_green ids (issue #489)
+    add_executable(test_infowindow_theme
+        tests/unit/test_infowindow_theme.cpp
+        src/ui/themes/terminal_theme_manager.cpp
+        src/ui/themes/themes.qrc
+    )
+    target_link_libraries(test_infowindow_theme PRIVATE tn5250_core Qt6::Test)
+    add_test(NAME test_infowindow_theme COMMAND test_infowindow_theme)
 
     # Settings 5250 Theme page Apply of built-in themes (issue #390)
     add_executable(test_theme_editor_apply

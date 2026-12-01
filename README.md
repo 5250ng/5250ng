@@ -201,18 +201,17 @@ No command line needed:
 <details>
 <summary><strong>Themes</strong></summary>
 
-5250ng ships with 13 terminal themes. Switch themes instantly from the menu or per-session settings.
+5250ng ships with 12 terminal themes. Switch themes instantly from the menu or per-session settings.
 
 | Theme | Style |
 |-------|-------|
 | `amber_phosphor` | Classic amber CRT |
 | `blue_terminal` | Blue-on-black retro |
-| `classic_green` | IBM 3270-style green screen |
 | `classic_white` | White terminal |
 | `dracula` | Dark with purple/red accents |
 | `high_contrast` | Accessibility-focused |
 | `ibm_3179` | Faithful IBM 3179 color display |
-| `ibm_infowindow_ii` | IBM InfoWindow II emulation |
+| `ibm_infowindow_ii` | IBM InfoWindow II 3488 green screen (default) |
 | `matrix` | Green Matrix style |
 | `modern_dark` | Contemporary dark |
 | `monokai` | Developer-friendly dark |

@@ -678,7 +678,7 @@ void SessionSettingsDialog::populateThemeDropdown() {
 
     // Select default
     int idx = m_themeCombo->findData(m_currentThemeId);
-    if (idx < 0) idx = m_themeCombo->findData("classic_green");
+    if (idx < 0) idx = m_themeCombo->findData(ui::themes::TerminalThemeManager::defaultThemeId());
     if (idx < 0 && m_themeCombo->count() > 0) idx = 0;
     if (idx >= 0) {
         m_themeCombo->setCurrentIndex(idx);
@@ -1069,7 +1069,7 @@ void SessionSettingsDialog::onDeleteTheme() {
     if (result != qt_ui_style::StyledMessageBox::Yes) return;
 
     mgr.deleteUserTheme(m_currentThemeId);
-    m_currentThemeId = "classic_green";
+    m_currentThemeId = ui::themes::TerminalThemeManager::defaultThemeId();
     populateThemeDropdown();
 }
 

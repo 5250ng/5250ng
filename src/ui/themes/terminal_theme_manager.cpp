@@ -36,7 +36,6 @@ TerminalThemeManager::TerminalThemeManager(QObject *parent) : QObject(parent) {}
 // --- Loading ---
 
 void TerminalThemeManager::loadBuiltinThemes() {
-    registerThemeFromJsonResource(":/themes/data/terminal/classic_green.json");
     registerThemeFromJsonResource(":/themes/data/terminal/classic_white.json");
     registerThemeFromJsonResource(":/themes/data/terminal/modern_dark.json");
     registerThemeFromJsonResource(":/themes/data/terminal/ibm_3179.json");
