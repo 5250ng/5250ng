@@ -42,6 +42,7 @@ class TestHistoryView : public QObject {
     void testCopyTakesViewedScreen();
     void testInputRefusedWhileViewing();
     void testClickDoesNotMoveLiveCursor();
+    void testClickUsesRenderedCellBounds();
     void testDroppedSnapshotReturnsToLiveScreen();
 
   private:
@@ -152,6 +153,30 @@ void TestHistoryView::testInputRefusedWhileViewing() {
     m_widget->viewHistoryScreen(0);
     QVERIFY(!m_widget->acceptsInput(core::MappedAction::Enter));
     QVERIFY(!m_widget->acceptsInput(core::MappedAction::None));
+}
+
+void TestHistoryView::testClickUsesRenderedCellBounds() {
+    using ui::themes::TerminalTheme;
+    m_widget->setGridMode(TerminalTheme::Wide);
+    m_widget->resize(840, 492);
+    m_widget->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_widget));
+
+    // Both axes have fractional dimensions (10.5 px and 20.5 px).
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::NoModifier, QPoint(801, 413));
+    QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(76, 20));
+
+    // A boundary rounded down still belongs to the cell drawn there.
+    m_widget->resize(832, 492);
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::NoModifier, QPoint(10, 0));
+    QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(1, 0));
+
+    m_widget->resize(1100, 492);
+    m_widget->setGridMode(TerminalTheme::Packed);
+    const int margin = (m_widget->width() - qRound(80 * m_widget->cellWidthF())) / 2;
+    QVERIFY(margin > 0);
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::NoModifier, QPoint(margin - 1, 30));
+    QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(1, 0));
 }
 
 void TestHistoryView::testClickDoesNotMoveLiveCursor() {

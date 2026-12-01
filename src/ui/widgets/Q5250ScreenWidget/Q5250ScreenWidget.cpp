@@ -602,26 +602,29 @@ QPoint Q5250ScreenWidget::screenToCell(const QPoint &screenPos) const {
         return QPoint(-1, -1);
     }
 
-    // Get screen offset
-    QPoint offset = screenOffset();
+    const QPoint pixel = screenPos - screenOffset();
 
-    // Adjust screen position by offset
-    QPoint adjustedPos = screenPos - offset;
+    // Find the last rounded boundary at or before the pixel. Match cellRect()
+    // exactly, including cells whose next boundary rounds down.
+    const auto cellAtPixel = [](int coordinate, qreal size, int count) {
+        if (coordinate < 0 || size <= 0 || coordinate >= qRound(count * size))
+            return -1;
 
-    // Calculate cell coordinates (guard against zero cell size)
-    if (m_cellSize.width() <= 0 || m_cellSize.height() <= 0)
-        return QPoint(-1, -1);
-    int col = adjustedPos.x() / m_cellSize.width();
-    int row = adjustedPos.y() / m_cellSize.height();
+        int low = 0;
+        int high = count;
+        while (high - low > 1) {
+            const int mid = low + (high - low) / 2;
+            if (coordinate < qRound(mid * size))
+                high = mid;
+            else
+                low = mid;
+        }
+        return low;
+    };
 
-    // Validate coordinates
-    if (row >= 0 && row < m_screenBuffer->rows() && col >= 0 &&
-        col < m_screenBuffer->cols()) {
-        return QPoint(col,
-                      row); // Return as (col, row) to match selection coordinates
-    }
-
-    return QPoint(-1, -1);
+    const int col = cellAtPixel(pixel.x(), m_cellWidthF, m_screenBuffer->cols());
+    const int row = cellAtPixel(pixel.y(), m_cellHeightF, m_screenBuffer->rows());
+    return col < 0 || row < 0 ? QPoint(-1, -1) : QPoint(col, row);
 }
 
 /**
