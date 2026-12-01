@@ -60,8 +60,10 @@ class TestBackgroundSessionCodePage : public QObject {
         Q5250ScreenWidget widget;
         widget.setScreenSize(24, 80);
         widget.setCodePage(core::CodePage::ID::CP273);
+        widget.beginHostScreenUpdate();
         writeText(widget);
-        QTRY_VERIFY_WITH_TIMEOUT(widget.screenHistory()->count() > 0, 3000);
+        widget.endHostScreenUpdate();
+        QCOMPARE(widget.screenHistory()->count(), 1);
         const QString snapshot = QString::fromUtf8(widget.screenHistory()->at(0).cellData);
         QVERIFY2(snapshot.contains(m_text), qPrintable(snapshot.simplified()));
     }

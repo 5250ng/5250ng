@@ -102,6 +102,14 @@ void TN5250CommandHandler::setSendGDSCallback(SendGDSFn fn) {
 
 void TN5250CommandHandler::connectDecoder(tn5250::client::DecoderAdapter *parser) {
     if (!parser) return;
+    connect(parser, &tn5250::client::DecoderAdapter::parsingStarted, this, [this] {
+        if (m_displayWidget)
+            m_displayWidget->beginHostScreenUpdate();
+    });
+    connect(parser, &tn5250::client::DecoderAdapter::parsingFinished, this, [this] {
+        if (m_displayWidget)
+            m_displayWidget->endHostScreenUpdate();
+    });
     connect(parser, &tn5250::client::DecoderAdapter::commandReceived,
             this, &TN5250CommandHandler::handleTN5250Command);
     connect(parser, &tn5250::client::DecoderAdapter::structuredFieldReceived,
@@ -325,6 +333,10 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     }
     m_errorCodeAfterCC2 = false;
     m_errorCodeSetCursor = false;
+
+    // The decoder emits raw screen data at the end of each presentation record,
+    // including records with only control commands and no display stream.
+    m_displayWidget->captureHostScreen();
 }
 
 void TN5250CommandHandler::onClearScreenRequested() {

@@ -68,16 +68,17 @@ void TestHistoryView::cleanup() {
     m_widget = nullptr;
 }
 
-// Writes the text cell by cell, as the host data stream does, and waits for
-// the screen to be recorded in history
+// Render one host presentation without a network connection.
 void TestHistoryView::drawScreen(const QString &text) {
     auto *buf = m_widget->screenBuffer();
     const int before = m_widget->screenHistory()->count();
+    m_widget->beginHostScreenUpdate();
     buf->clear();
     buf->setCursorVisible(false);
     for (int i = 0; i < text.size(); ++i)
         buf->writeChar(0, i, core::EBCDIC::charToEBCDIC(text[i]));
-    QTRY_COMPARE_WITH_TIMEOUT(m_widget->screenHistory()->count(), before + 1, 2000);
+    m_widget->endHostScreenUpdate();
+    QCOMPARE(m_widget->screenHistory()->count(), before + 1);
 }
 
 QImage TestHistoryView::paint() {
@@ -156,14 +157,18 @@ void TestHistoryView::testHistoryKeepsItsOwnGraphicsPlane() {
 
     QImage plane(64, 32, QImage::Format_RGB32);
     plane.fill(Qt::red);
+    m_widget->beginHostScreenUpdate();
     m_widget->setGddmGraphicsPlane(plane, true);
-    QTRY_COMPARE_WITH_TIMEOUT(history->count(), 2, 2000);
+    m_widget->endHostScreenUpdate();
+    QCOMPARE(history->count(), 2);
     const auto red = paint();
     QVERIFY(red != textOnly);
 
     plane.fill(Qt::blue);
+    m_widget->beginHostScreenUpdate();
     m_widget->setGddmGraphicsPlane(plane, true);
-    QTRY_COMPARE_WITH_TIMEOUT(history->count(), 3, 2000);
+    m_widget->endHostScreenUpdate();
+    QCOMPARE(history->count(), 3);
     const auto blue = paint();
     QVERIFY(blue != red);
 
@@ -255,11 +260,13 @@ void TestHistoryView::testDroppedSnapshotReturnsToLiveScreen() {
     drawScreen(QStringLiteral("SECOND SCREEN"));
     m_widget->viewHistoryScreen(1); // the oldest, dropped by the next push
     auto *buf = m_widget->screenBuffer();
+    m_widget->beginHostScreenUpdate();
     buf->clear();
     const QString third = QStringLiteral("THIRD SCREEN");
     for (int i = 0; i < third.size(); ++i)
         buf->writeChar(0, i, core::EBCDIC::charToEBCDIC(third[i]));
-    QTRY_VERIFY_WITH_TIMEOUT(!m_widget->isViewingHistory(), 2000);
+    m_widget->endHostScreenUpdate();
+    QVERIFY(!m_widget->isViewingHistory());
 }
 
 QTEST_MAIN(TestHistoryView)

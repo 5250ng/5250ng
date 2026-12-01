@@ -95,6 +95,9 @@ class Q5250ScreenWidget : public QWidget {
     int historyIndex() const { return m_historyIndex; }
     void viewHistoryScreen(int index);
     void exitHistoryView();
+    void beginHostScreenUpdate();
+    void captureHostScreen();
+    void endHostScreenUpdate();
 
     // Screen buffer access
     ScreenBuffer *screenBuffer() { return m_screenBuffer; }
@@ -394,7 +397,10 @@ class Q5250ScreenWidget : public QWidget {
     // Screen history / scrollback
     core::ScreenHistory m_screenHistory;
     int m_historyIndex = -1; // -1 = live screen
-    QTimer m_historyTimer;   // snapshots a screen once it stops changing
+    bool m_hostScreenUpdateInProgress = false;
+    QSize m_hostComparisonGrid;
+    QVector<ScreenCell> m_hostComparisonCells;
+    QImage m_hostComparisonGraphics;
     void pushScreenToHistory();
     ScreenBuffer *m_historyBuffer = nullptr; // the viewed snapshot, for painting
     const core::ScreenSnapshot *viewedSnapshot() const;

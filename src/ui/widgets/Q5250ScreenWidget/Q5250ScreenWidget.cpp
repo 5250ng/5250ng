@@ -51,11 +51,6 @@ Q5250ScreenWidget::Q5250ScreenWidget(QWidget *parent)
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
 
-    // One history snapshot per screen, once host writes have settled
-    m_historyTimer.setSingleShot(true);
-    m_historyTimer.setInterval(150);
-    connect(&m_historyTimer, &QTimer::timeout, this, &Q5250ScreenWidget::pushScreenToHistory);
-
     // Initialize color scheme (standard 5250 colors)
     m_colorScheme.resize(16);
     m_colorScheme[0] = QColor(0, 0, 0);        // Black
@@ -318,12 +313,6 @@ bool Q5250ScreenWidget::exportCompositeScreen(const QString &path) {
 }
 
 void Q5250ScreenWidget::setGddmGraphicsPlane(const QImage &plane, bool visible) {
-    const bool wasVisible = m_gddmGraphicsVisible && !m_gddmGraphicsPlane.isNull();
-    const bool isVisible = visible && !plane.isNull();
-    if (wasVisible != isVisible ||
-        (isVisible && m_gddmGraphicsPlane.cacheKey() != plane.cacheKey()))
-        m_historyTimer.start();
-
     m_gddmGraphicsPlane = plane;
     m_gddmGraphicsVisible = visible;
     update();
@@ -863,6 +852,47 @@ void Q5250ScreenWidget::renderHotspots(QPainter &painter) {
 
 // --- Screen History ---
 
+static bool samePresentationCell(const ScreenCell &left, const ScreenCell &right) {
+    const auto &a = left.attributes;
+    const auto &b = right.attributes;
+    return a.nonDisplay == b.nonDisplay && (a.nonDisplay || left.character == right.character) &&
+        a.color == b.color && a.reverse == b.reverse && a.blink == b.blink &&
+        a.underline == b.underline && a.protected_field == b.protected_field && a.colSep == b.colSep;
+}
+
+void Q5250ScreenWidget::beginHostScreenUpdate() {
+    m_hostScreenUpdateInProgress = true;
+    m_hostComparisonGrid = QSize(m_screenBuffer->cols(), m_screenBuffer->rows());
+    m_hostComparisonCells = m_screenBuffer->cells();
+    m_hostComparisonGraphics = m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage();
+}
+
+void Q5250ScreenWidget::captureHostScreen() {
+    if (!m_hostScreenUpdateInProgress)
+        return;
+
+    const QSize grid(m_screenBuffer->cols(), m_screenBuffer->rows());
+    const auto &cells = m_screenBuffer->cells();
+    const QImage graphics = m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage();
+    // Compare the presentation immediately before and after the host record.
+    // Previously typed text can already differ from the latest snapshot.
+    const bool changed = grid != m_hostComparisonGrid || graphics != m_hostComparisonGraphics ||
+        (cells.constData() != m_hostComparisonCells.constData() &&
+         !std::equal(cells.cbegin(), cells.cend(), m_hostComparisonCells.cbegin(), samePresentationCell));
+    m_hostComparisonGrid = grid;
+    m_hostComparisonCells = cells;
+    m_hostComparisonGraphics = graphics;
+    if (changed)
+        pushScreenToHistory();
+}
+
+void Q5250ScreenWidget::endHostScreenUpdate() {
+    captureHostScreen();
+    m_hostScreenUpdateInProgress = false;
+    m_hostComparisonCells.clear();
+    m_hostComparisonGraphics = {};
+}
+
 /**
  * @brief Pushes the current screen contents and cursor position onto the history stack.
  *
@@ -906,15 +936,7 @@ void Q5250ScreenWidget::pushScreenToHistory() {
             previous.graphicsPlane == snap.graphicsPlane) {
             const auto *old = reinterpret_cast<const ScreenCell *>(previous.rawCells.constData());
             // Compare named presentation attributes without reading bitfield padding.
-            const auto sameCell = [](const ScreenCell &left, const ScreenCell &right) {
-                const auto &a = left.attributes;
-                const auto &b = right.attributes;
-                return left.character == right.character && a.color == b.color &&
-                    a.reverse == b.reverse && a.blink == b.blink && a.underline == b.underline &&
-                    a.protected_field == b.protected_field && a.nonDisplay == b.nonDisplay &&
-                    a.colSep == b.colSep;
-            };
-            if (std::equal(raw, raw + snap.rows * snap.cols, old, sameCell))
+            if (std::equal(raw, raw + snap.rows * snap.cols, old, samePresentationCell))
                 return;
         }
     }
