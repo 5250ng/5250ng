@@ -175,6 +175,24 @@ class TestLocalAiProvider : public QObject {
         QVERIFY(text.contains("sample screen"));
     }
 
+    void truncatedScriptIsRejected() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.response.body = R"({"choices":[{"finish_reason":"length","message":{"content":"WAIT 5"}}]})";
+
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("script-model");
+
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(provider);
+        QSignalSpy generated(&generator, &agent::ScriptGeneratorSubagent::scriptGenerated);
+        QSignalSpy errors(&generator, &agent::ScriptGeneratorSubagent::generationError);
+        generator.generate("create an example", {});
+        QTRY_COMPARE(errors.count(), 1);
+        QCOMPARE(generated.count(), 0);
+        QVERIFY(errors.first().at(0).toString().contains("token limit"));
+    }
+
     void localToolContinuationIncludesOnlyTheDispatchedCall() {
         LocalChatServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
