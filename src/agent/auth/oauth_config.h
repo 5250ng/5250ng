@@ -27,6 +27,11 @@ struct OAuthConfig {
     QString clientId;               // Registered application client_id
     QString scope;                  // Space-separated scopes
     QString providerName;           // Display name for UI
+
+    bool hasTokenTarget() const { return !tokenEndpoint.isEmpty() && !clientId.isEmpty(); }
+    bool sameTokenTarget(const OAuthConfig &other) const {
+        return tokenEndpoint == other.tokenEndpoint && clientId == other.clientId;
+    }
 };
 
 } // namespace agent

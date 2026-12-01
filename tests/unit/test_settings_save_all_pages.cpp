@@ -416,6 +416,31 @@ class TestSettingsSaveAllPages : public QObject {
         QVERIFY(message.contains("Please sign in with OAuth first."));
     }
 
+    void changingOAuthEndpointInvalidatesUnboundCredentials() {
+        QSettings settings;
+        settings.setValue("AI/activeProvider", "openai");
+        settings.setValue("AI/openaiAuthType", "oauth");
+        settings.setValue("AI/openaiOAuthClientId", "test-client");
+        settings.setValue("AI/openaiOAuthTokenEndpoint", "https://issuer.example.test/token");
+
+        auto &storage = agent::TokenStorage::instance();
+        storage.saveTokens("openai", "access", "refresh", QDateTime::currentDateTimeUtc().addSecs(3600));
+        const auto cleanup = qScopeGuard([&] { storage.clearTokens("openai"); });
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *status = currentPage(dialog)->findChild<QLabel *>("oauthStatus");
+        auto *endpoint = currentPage(dialog)->findChild<QLineEdit *>("oauthTokenEndpoint");
+        QVERIFY(status && endpoint);
+        QVERIFY(status->text().startsWith("Signed in"));
+
+        endpoint->setText("https://different.example.test/token");
+        QCOMPARE(status->text(), QString("Not signed in"));
+        QVERIFY(save(dialog));
+        QString access, refresh;
+        QDateTime expiry;
+        QVERIFY(!storage.loadTokens("openai", access, refresh, expiry));
+    }
+
     void recordOAuthUrl(const QUrl &url) { m_browserUrl = url; }
 
   private:
