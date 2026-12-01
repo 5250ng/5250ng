@@ -38,7 +38,10 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
-namespace agent { class OAuthAuth; }
+namespace agent {
+class OAuthAuth;
+class Provider;
+}
 
 class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     Q_OBJECT
@@ -81,6 +84,8 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     void onAgentProviderChanged(int index);
     void onAgentAuthTypeChanged(int index);
     void onAgentTestClicked();
+    void finishAgentTest();
+    bool validateLocalProvider();
     void saveProviderSettings();
     void saveApprovals();
     void onOAuthSignInClicked();
@@ -127,14 +132,21 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
 
     // Provider
     QWidget *m_providerPage;
+    QTreeWidgetItem *m_providerItem;
     QComboBox *m_agentProviderCombo;
     QComboBox *m_agentModelCombo;
+    QLabel *m_localServerUrlLabel;
+    QLineEdit *m_localServerUrlEdit;
+    QLabel *m_localProviderError;
     QPushButton *m_agentTestBtn;
+    agent::Provider *m_agentTestProvider = nullptr;
     QComboBox *m_agentAuthTypeCombo;
+    QWidget *m_agentAuthLabel;
     QWidget *m_apiKeyPage;
     QWidget *m_oauthPage;
 
     QLineEdit *m_agentApiKeyEdit;
+    QLabel *m_agentApiKeyLabel;
 
     QLineEdit *m_oauthClientIdEdit;
     QLineEdit *m_oauthAuthEndpointEdit;
@@ -145,13 +157,18 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QLabel *m_oauthStatusLabel;
     QLabel *m_oauthNote;
     agent::OAuthAuth *m_activeOAuth = nullptr;
+    QSet<QString> m_oauthTokenChanges;
 
     struct ProviderDraft {
         QString apiKey;
         QString model;
         agent::AuthType authType = agent::AuthType::ApiKey;
         agent::OAuthConfig oauth;
+        QString serverUrl;
+
+        bool operator==(const ProviderDraft &other) const;
     };
+    ProviderDraft savedProviderDraft(const QString &providerId) const;
     void rememberProviderDraft();
     QMap<QString, ProviderDraft> m_providerDrafts;
     QString m_currentProviderId;

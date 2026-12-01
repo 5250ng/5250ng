@@ -253,9 +253,22 @@ void QAgentPanelWidget::submitMessage() {
 // ---------------------------------------------------------------------------
 
 void QAgentPanelWidget::setProvider(agent::Provider *provider) {
+    if (m_provider == provider)
+        return;
     if (m_provider) {
+        // Pending work belongs to the provider that issued it.
         disconnect(m_provider, nullptr, this, nullptr);
+        m_provider->cancel();
         m_provider->deleteLater();
+        m_pendingToolCall.reset();
+        if (m_scriptRunner && m_scriptRunner->isRunning())
+            m_scriptRunner->stop();
+        disconnectScriptGeneration();
+        if (m_scriptGenerator)
+            m_scriptGenerator->cancel();
+        m_toolCallBar->hide();
+        removeThinkingIndicator();
+        m_inputField->setEnabled(true);
     }
     m_provider = provider;
     if (m_provider) {
@@ -687,9 +700,7 @@ void QAgentPanelWidget::onGenerateScriptToolCall(const agent::ToolCall &call) {
         m_scriptGenerator = new agent::ScriptGeneratorSubagent(this);
     }
 
-    m_scriptGenerator->configure(
-        m_provider->id(), m_provider->model(),
-        m_provider->apiKey(), m_provider->authMethod());
+    m_scriptGenerator->configure(*m_provider);
 
     QString toolCallId = call.id;
 

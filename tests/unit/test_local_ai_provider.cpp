@@ -1,0 +1,261 @@
+// 5250ng - A modern IBM TN5250 terminal emulator
+// Copyright (C) 2025-2026 Remi GASCOU (Podalirius)
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+#include "agent/config.h"
+#include "agent/provider.h"
+#include "agent/providers/openai_provider.h"
+#include "agent/script_generator.h"
+#include "mcp/McpHttpParser.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QtTest/QtTest>
+#include <memory>
+
+class LocalChatServer : public QTcpServer {
+  public:
+    LocalChatServer() {
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (auto *socket = nextPendingConnection()) {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket,
+                    [this, socket, parser = mcp::McpHttpParser{}]() mutable {
+                        const bool complete = parser.feed(socket->readAll());
+                        if (!complete && !parser.hasError())
+                            return;
+                        mcp::HttpResponse reply = response;
+                        if (complete) {
+                            requests.append(parser.request());
+                        } else {
+                            reply.statusCode = 400;
+                            reply.statusText = "Bad Request";
+                            reply.body = parser.errorMessage().toUtf8();
+                        }
+                        socket->write(reply.toBytes());
+                        socket->disconnectFromHost();
+                    });
+            }
+        });
+        response.headers = {{"Content-Type", "application/json"}, {"Connection", "close"}};
+        response.body = R"({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}]})";
+    }
+
+    QString url() const {
+        return QString("http://127.0.0.1:%1").arg(serverPort());
+    }
+
+    mcp::HttpResponse response;
+    QList<mcp::HttpRequest> requests;
+};
+
+class TestLocalAiProvider : public QObject {
+    Q_OBJECT
+
+  private slots:
+    void initTestCase() {
+        QVERIFY(m_settings.isValid());
+        QCoreApplication::setOrganizationName("5250ng Tests");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.filePath("user"));
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_settings.filePath("system"));
+    }
+
+    void normalizesLocalEndpoints_data() {
+        QTest::addColumn<QString>("url");
+        QTest::addColumn<QString>("endpoint");
+        QTest::newRow("root") << "http://127.0.0.1:8888/" << "http://127.0.0.1:8888/v1/chat/completions";
+        QTest::newRow("IPv6 API base") << "http://[::1]:11434/v1/" << "http://[::1]:11434/v1/chat/completions";
+        QTest::newRow("prefixed API base") << "https://local.example/my%2Fapi/v1"
+            << "https://local.example/my%2Fapi/v1/chat/completions";
+        QTest::newRow("full endpoint") << "https://local.example/v1/chat/completions/"
+            << "https://local.example/v1/chat/completions";
+        QTest::newRow("no scheme") << "localhost:11434" << "";
+        QTest::newRow("bad scheme") << "file:///tmp/server" << "";
+        QTest::newRow("no host") << "http:///v1" << "";
+        QTest::newRow("userinfo") << "http://user:pass@localhost/v1" << "";
+        QTest::newRow("query") << "http://localhost/v1?key=value" << "";
+        QTest::newRow("fragment") << "http://localhost/v1#chat" << "";
+        QTest::newRow("bad port") << "http://localhost:0" << "";
+    }
+
+    void normalizesLocalEndpoints() {
+        QFETCH(QString, url);
+        QFETCH(QString, endpoint);
+        QCOMPARE(agent::OpenAiProvider::localChatEndpoint(url).toString(QUrl::FullyEncoded), endpoint);
+    }
+
+    void testConnectionAndChatUseConfiguredServer() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        auto &config = agent::AgentConfig::instance();
+        config.setActiveProviderId(agent::kLocalProviderId);
+        config.setOpenaiApiKey("hosted-key");
+        config.setLocalProvider({server.url(), "lan-model:latest", {}});
+        config.save();
+        config.load();
+        std::unique_ptr<agent::Provider> provider(agent::createConfiguredProvider(config, nullptr));
+        QCOMPARE(provider->id(), agent::kLocalProviderId);
+        QVERIFY(provider->isConfigured());
+
+        auto *local = qobject_cast<agent::OpenAiProvider *>(provider.get());
+        QVERIFY(local);
+        QSignalSpy responses(local, &agent::Provider::responseReceived);
+        local->testLocalConnection();
+        QTRY_COMPARE(responses.size(), 1);
+        QCOMPARE(responses.first().at(0).toString(), QString("OK"));
+        QCOMPARE(server.requests.size(), 1);
+
+        local->clearHistory();
+        local->sendMessage("What is on this screen?", "sample screen");
+        QTRY_COMPARE(responses.size(), 2);
+        QCOMPARE(server.requests.size(), 2);
+        for (const auto &request : server.requests) {
+            QCOMPARE(request.method, QString("POST"));
+            QCOMPARE(request.path, QString("/v1/chat/completions"));
+            QVERIFY(!request.headers.contains("authorization"));
+
+            const auto body = QJsonDocument::fromJson(request.body).object();
+            QCOMPARE(body.value("model").toString(), QString("lan-model:latest"));
+            QVERIFY(!body.contains("parallel_tool_calls"));
+        }
+        const auto testBody = QJsonDocument::fromJson(server.requests.first().body).object();
+        QVERIFY(!testBody.contains("tools"));
+        const auto chatBody = QJsonDocument::fromJson(server.requests.last().body).object();
+        QVERIFY(!chatBody.value("tools").toArray().isEmpty());
+        QCOMPARE(chatBody.value("messages").toArray().first().toObject().value("content").toString(),
+                 QString("sample screen"));
+    }
+
+    void scriptGenerationUsesSameEndpointAndOptionalKey() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.response.body = R"({"choices":[{"message":{"content":"TYPE \"x\""}}]})";
+
+        agent::OpenAiProvider provider(server.url() + "/proxy/v1", nullptr);
+        provider.setModel("script-model");
+        provider.setApiKey("local-key");
+
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(provider);
+        QSignalSpy generated(&generator, &agent::ScriptGeneratorSubagent::scriptGenerated);
+        generator.generate("create a simple example", "sample screen");
+        QTRY_COMPARE(generated.size(), 1);
+        QCOMPARE(generated.first().at(0).toString(), QString("TYPE \"x\""));
+        QCOMPARE(server.requests.size(), 1);
+        const auto &request = server.requests.first();
+        QCOMPARE(request.path, QString("/proxy/v1/chat/completions"));
+        QCOMPARE(request.headers.value("authorization"), QString("Bearer local-key"));
+        const auto payload = QJsonDocument::fromJson(request.body).object();
+        QCOMPARE(payload.value("model").toString(), QString("script-model"));
+        const auto text = payload.value("messages").toArray().last().toObject().value("content").toString();
+        QVERIFY(text.contains("sample screen"));
+    }
+
+    void localToolContinuationIncludesOnlyTheDispatchedCall() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.response.body = R"({
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {
+                    "role": "assistant", "content": null,
+                    "tool_calls": [
+                        {"id":"first", "type":"function", "function":{"name":"read_screen", "arguments":"{}"}},
+                        {"id":"second", "type":"function", "function":{"name":"read_screen", "arguments":"{}"}}
+                    ]
+                }
+            }]
+        })";
+
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("my-model");
+        QString dispatchedId;
+        connect(&provider, &agent::Provider::toolCallReceived, this,
+                [&dispatchedId](const agent::ToolCall &call) { dispatchedId = call.id; });
+        provider.sendMessage("Read my sample screen", {});
+        QTRY_COMPARE(dispatchedId, QString("first"));
+
+        server.response.body = R"({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}]})";
+        agent::ToolResult result;
+        result.toolCallId = dispatchedId;
+        result.success = true;
+        result.output = "sample data";
+        QSignalSpy responses(&provider, &agent::Provider::responseReceived);
+        provider.sendToolResult(result);
+        QTRY_COMPARE(responses.size(), 1);
+        QCOMPARE(server.requests.size(), 2);
+
+        const auto payload = QJsonDocument::fromJson(server.requests.last().body).object();
+        const auto messages = payload.value("messages").toArray();
+        QCOMPARE(messages.size(), 3);
+        const auto calls = messages.at(1).toObject().value("tool_calls").toArray();
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.at(0).toObject().value("id").toString(), dispatchedId);
+        QCOMPARE(messages.at(2).toObject().value("tool_call_id").toString(), dispatchedId);
+    }
+
+    void invalidLocalConfigurationDoesNotFallBackToHostedApi() {
+        agent::OpenAiProvider provider("localhost:11434", nullptr);
+        provider.setModel("my-model");
+        QVERIFY(!provider.isConfigured());
+        QSignalSpy chatError(&provider, &agent::Provider::responseError);
+        provider.sendMessage("hello", {});
+        QCOMPARE(chatError.size(), 1);
+
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(provider);
+        QSignalSpy generationError(&generator, &agent::ScriptGeneratorSubagent::generationError);
+        generator.generate("create a simple example", {});
+        QCOMPARE(generationError.size(), 1);
+    }
+
+    void localRequestsRejectRedirectsToAnotherOrigin() {
+        LocalChatServer original;
+        LocalChatServer other;
+        QVERIFY(original.listen(QHostAddress::LocalHost));
+        QVERIFY(other.listen(QHostAddress::LocalHost));
+        original.response.statusCode = 307;
+        original.response.statusText = "Temporary Redirect";
+        original.response.headers["Location"] = other.url() + "/v1/chat/completions";
+        original.response.body.clear();
+
+        agent::OpenAiProvider provider(original.url(), nullptr);
+        provider.setModel("my-model");
+        QSignalSpy chatError(&provider, &agent::Provider::responseError);
+        provider.sendMessage("hello", "sample screen");
+        QTRY_COMPARE(chatError.size(), 1);
+
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(provider);
+        QSignalSpy generationError(&generator, &agent::ScriptGeneratorSubagent::generationError);
+        generator.generate("create a simple example", "sample screen");
+        QTRY_COMPARE(generationError.size(), 1);
+        QCOMPARE(original.requests.size(), 2);
+        QVERIFY(other.requests.isEmpty());
+    }
+
+  private:
+    QTemporaryDir m_settings;
+};
+
+QTEST_GUILESS_MAIN(TestLocalAiProvider)
+#include "test_local_ai_provider.moc"

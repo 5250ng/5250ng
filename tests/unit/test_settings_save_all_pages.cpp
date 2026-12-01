@@ -17,6 +17,7 @@
 #include "agent/auth/oauth_auth.h"
 #include "agent/auth/token_storage.h"
 #include "agent/config.h"
+#include "agent/provider.h"
 #include "agent/tool_definitions.h"
 #include "core/macro_config.h"
 #include "core/script_config.h"
@@ -53,8 +54,10 @@ class TestSettingsSaveAllPages : public QObject {
     void initTestCase() {
         QStandardPaths::setTestModeEnabled(true);
         QVERIFY(m_dir.isValid());
+        QCoreApplication::setOrganizationName("5250ng Tests");
         QSettings::setDefaultFormat(QSettings::IniFormat);
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.filePath("user"));
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_dir.filePath("system"));
         ui::themes::ThemeManager::instance().loadBuiltinThemes();
     }
 
@@ -175,6 +178,68 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(cfg.openaiModel(), QString("previously-configured-model"));
     }
 
+    void localProviderSavesFreeFormModelAndKeepsSeparateDrafts() {
+        QSettings settings;
+        settings.setValue("AI/activeProvider", "openai");
+        settings.setValue("AI/openaiApiKey", "cloud-key");
+        SettingsDialog dialog;
+        QSignalSpy configChanged(&dialog, &SettingsDialog::agentConfigChanged);
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *page = currentPage(dialog);
+        auto *provider = page->findChild<QComboBox *>("agentProvider");
+        auto *model = page->findChild<QComboBox *>("agentModel");
+        auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
+        auto *key = page->findChild<QLineEdit *>("agentApiKey");
+        auto *error = page->findChild<QLabel *>("localAgentProviderError");
+        QVERIFY(provider && model && url && key && error);
+        const int localIndex = provider->findData(agent::kLocalProviderId);
+        QVERIFY(localIndex >= 0);
+        provider->setCurrentIndex(localIndex);
+        QVERIFY(model->isEditable());
+        QVERIFY(!url->isHidden());
+        QVERIFY(key->text().isEmpty());
+
+        model->setEditText("lan-model:latest");
+        url->setText("ftp://127.0.0.1");
+        QVERIFY(select(dialog, "AI", "Agent Panel"));
+        auto *saveButton = dialog.findChild<QPushButton *>("settingsSaveButton");
+        QVERIFY(saveButton);
+        saveButton->click();
+        QCOMPARE(currentPage(dialog), page);
+        QVERIFY(!error->isHidden());
+        QCOMPARE(settings.value("AI/activeProvider").toString(), QString("openai"));
+        QCOMPARE(configChanged.size(), 0);
+
+        url->setText("http://127.0.0.1:8888/");
+        provider->setCurrentIndex(provider->findData(QString("openai")));
+        QVERIFY(url->isHidden());
+        QVERIFY(!model->isEditable());
+        QCOMPARE(key->text(), QString("cloud-key"));
+        provider->setCurrentIndex(localIndex);
+        QCOMPARE(model->currentText(), QString("lan-model:latest"));
+        QCOMPARE(url->text(), QString("http://127.0.0.1:8888/"));
+        QVERIFY(key->text().isEmpty());
+        QVERIFY(save(dialog));
+        QCOMPARE(configChanged.size(), 1);
+        QVERIFY(save(dialog));
+        QCOMPARE(configChanged.size(), 1);
+
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.load();
+        QCOMPARE(cfg.activeProviderId(), agent::kLocalProviderId);
+        QCOMPARE(cfg.localProvider().serverUrl, QString("http://127.0.0.1:8888/"));
+        QCOMPARE(cfg.localProvider().model, QString("lan-model:latest"));
+        QVERIFY(cfg.localProvider().apiKey.isEmpty());
+        QCOMPARE(cfg.openaiApiKey(), QString("cloud-key"));
+
+        SettingsDialog reopened;
+        QVERIFY(select(reopened, "AI", "Provider"));
+        QCOMPARE(currentPage(reopened)->findChild<QComboBox *>("agentModel")->currentText(),
+                 QString("lan-model:latest"));
+        QCOMPARE(currentPage(reopened)->findChild<QLineEdit *>("localAgentServerUrl")->text(),
+                 QString("http://127.0.0.1:8888/"));
+    }
+
     void switchingProvidersCancelsOnlyThePendingSignIn() {
         QSettings settings;
         settings.setValue("AI/activeProvider", "openai");
@@ -234,6 +299,7 @@ class TestSettingsSaveAllPages : public QObject {
 
     void toolDescriptionsSurviveRowChangesAndSave() {
         SettingsDialog dialog;
+        QSignalSpy configChanged(&dialog, &SettingsDialog::agentConfigChanged);
         QVERIFY(select(dialog, "AI", "Tools"));
         auto *tools = currentPage(dialog)->findChild<QTableWidget *>();
         auto *description = currentPage(dialog)->findChild<QTextEdit *>();
@@ -248,6 +314,7 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(description->toPlainText(), QString(" First description "));
         QVERIFY(select(dialog, "Scripts", "Recording"));
         QVERIFY(save(dialog));
+        QCOMPARE(configChanged.size(), 0);
 
         auto &cfg = agent::AgentConfig::instance();
         cfg.load();

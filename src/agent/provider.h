@@ -21,10 +21,14 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 
 namespace agent {
 
 class AuthMethod;
+class AgentConfig;
+
+inline const QString kLocalProviderId = QStringLiteral("local");
 
 class Provider : public QObject {
     Q_OBJECT
@@ -36,6 +40,7 @@ class Provider : public QObject {
     virtual QString id() const = 0;
     virtual QString displayName() const = 0;
     virtual QStringList availableModels() const = 0;
+    virtual QUrl inferenceEndpoint() const { return {}; }
     virtual void sendMessage(const QString &userMessage, const QString &systemContext) = 0;
     virtual void sendToolResult(const ToolResult &result) = 0;
     virtual void clearHistory() = 0;
@@ -62,5 +67,7 @@ class Provider : public QObject {
     AuthMethod *m_authMethod = nullptr;
     QJsonArray m_conversationHistory;
 };
+
+Provider *createConfiguredProvider(const AgentConfig &config, QObject *parent);
 
 } // namespace agent

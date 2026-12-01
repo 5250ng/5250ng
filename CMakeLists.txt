@@ -1034,6 +1034,24 @@ if(BUILD_TESTS)
     add_tn5250_test(test_script_timeout tests/unit/test_script_timeout.cpp)
     add_tn5250_test(test_script_parser tests/unit/test_script_parser.cpp)
 
+    # OpenAI-compatible requests against a loopback-only test server
+    add_executable(test_local_ai_provider
+        tests/unit/test_local_ai_provider.cpp
+        src/agent/auth/auth_method.h
+        src/agent/auth/oauth_auth.cpp
+        src/agent/auth/oauth_flow.cpp
+        src/agent/auth/token_storage.cpp
+        src/agent/config.cpp
+        src/agent/provider.cpp
+        src/agent/providers/anthropic_provider.cpp
+        src/agent/providers/openai_provider.cpp
+        src/agent/script_generator.cpp
+        src/agent/tool_definitions.cpp
+        src/agent/prompts/prompts.qrc
+        src/mcp/McpHttpParser.cpp)
+    target_link_libraries(test_local_ai_provider PRIVATE tn5250_core Qt6::Test)
+    add_test(NAME test_local_ai_provider COMMAND test_local_ai_provider)
+
     # OAuth redirect listener (AgentSources live in the application target)
     add_executable(test_oauth_callback
         tests/unit/test_oauth_callback.cpp
