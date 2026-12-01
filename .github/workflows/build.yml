@@ -40,6 +40,18 @@ jobs:
       - name: Run tests
         run: cd build && xvfb-run ctest --output-on-failure
 
+      - name: Run standalone TN5250 protocol tests
+        run: |
+          cmake -S src/network/tn5250 -B build-protocol -DCMAKE_BUILD_TYPE=Debug -DTN5250_BUILD_TESTS=ON
+          cmake --build build-protocol --parallel 2
+          ctest --test-dir build-protocol --output-on-failure --no-tests=error
+
+      - name: Run standalone 5250Script tests
+        run: |
+          cmake -S libs/5250script -B build-script -DCMAKE_BUILD_TYPE=Debug -DBUILD_5250SCRIPT_TESTS=ON
+          cmake --build build-script --parallel 2
+          ctest --test-dir build-script --output-on-failure --no-tests=error
+
   macos:
     name: macOS Build & Test
     # Keep the CI SDK aligned with the Qt 6 versions supported by the project.
