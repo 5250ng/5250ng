@@ -18,6 +18,7 @@
 
 #include <QByteArray>
 #include <QDateTime>
+#include <QImage>
 #include <QVector>
 #include <cstdint>
 
@@ -31,6 +32,7 @@ struct ScreenSnapshot {
     int cols = 0;
     int cursorRow = 0;
     int cursorCol = 0;
+    QImage graphicsPlane;  // Null when no GDDM graphics were visible.
 };
 
 class ScreenHistory {

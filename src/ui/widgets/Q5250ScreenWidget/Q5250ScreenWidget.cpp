@@ -318,6 +318,12 @@ bool Q5250ScreenWidget::exportCompositeScreen(const QString &path) {
 }
 
 void Q5250ScreenWidget::setGddmGraphicsPlane(const QImage &plane, bool visible) {
+    const bool wasVisible = m_gddmGraphicsVisible && !m_gddmGraphicsPlane.isNull();
+    const bool isVisible = visible && !plane.isNull();
+    if (wasVisible != isVisible ||
+        (isVisible && m_gddmGraphicsPlane.cacheKey() != plane.cacheKey()))
+        m_historyTimer.start();
+
     m_gddmGraphicsPlane = plane;
     m_gddmGraphicsVisible = visible;
     update();
@@ -355,30 +361,34 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter) {
     const ScreenBuffer *buffer = displayedBuffer();
     int rows = buffer->rows();
     int cols = buffer->cols();
+    const QImage graphicsPlane = buffer == m_historyBuffer
+        ? m_screenHistory.at(m_historyIndex).graphicsPlane
+        : (m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage());
+    const bool graphicsVisible = !graphicsPlane.isNull();
 
     // The GDDM picture is a background to the alphanumeric data, as the GDDM
     // Programming Guide describes for a display file using ALWGPH, so it is
     // painted before the cells. renderCell() correspondingly leaves the default
     // cell background unpainted while the plane is visible, so the picture is
     // not covered up again cell by cell.
-    if (m_gddmGraphicsVisible && !m_gddmGraphicsPlane.isNull()) {
+    if (graphicsVisible) {
         painter.save();
         const QSizeF presentationSize(cols * m_cellWidthF, rows * m_cellHeightF);
-        QSizeF graphicsSize = m_gddmGraphicsPlane.size();
+        QSizeF graphicsSize = graphicsPlane.size();
         graphicsSize.scale(presentationSize, Qt::KeepAspectRatio);
         const QRectF target((presentationSize.width() - graphicsSize.width()) / 2.0,
                             (presentationSize.height() - graphicsSize.height()) / 2.0,
                             graphicsSize.width(), graphicsSize.height());
         painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
         painter.setOpacity(m_gddmGraphicsOpacity);
-        painter.drawImage(target, m_gddmGraphicsPlane);
+        painter.drawImage(target, graphicsPlane);
         painter.restore();
     }
 
     for (int row = 0; row < rows; ++row) {
         for (int col = 0; col < cols; ++col) {
             const ScreenCell &cell = buffer->cell(row, col);
-            renderCell(painter, row, col, cell);
+            renderCell(painter, row, col, cell, graphicsVisible);
         }
     }
 
@@ -432,7 +442,7 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter) {
 
     // Graphics display mode indicator: the 5292 Model 2 shows a blue uppercase G
     // at the bottom of the screen while it is in graphics display mode.
-    if (m_gddmGraphicsVisible && !m_gddmGraphicsPlane.isNull()) {
+    if (graphicsVisible) {
         painter.setFont(m_font);
         painter.setPen(QColor(0, 0, 255));
         painter.drawText(cellRect(rows - 1, 0), Qt::AlignCenter, QStringLiteral("G"));
@@ -452,7 +462,8 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter) {
  * Handles color scheme, reverse video, field protection/input overlays, selection,
  * non-display (password) fields, match-replace overlay, blink, and column separator.
  */
-void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const ScreenCell &cell) {
+void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const ScreenCell &cell,
+                                   bool graphicsVisible) {
     QRect cellRect = this->cellRect(row, col);
 
     // Get colors based on attributes
@@ -476,7 +487,7 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
     // is left unpainted so the picture shows through; a cell carrying its own
     // background, reverse video for instance, still fills, or its text would be
     // unreadable against the graphics.
-    if (!m_gddmGraphicsVisible || m_gddmGraphicsPlane.isNull() || bgColor != m_bgColor)
+    if (!graphicsVisible || bgColor != m_bgColor)
         painter.fillRect(cellRect, bgColor);
 
     // Field protection overlay
@@ -874,6 +885,8 @@ void Q5250ScreenWidget::pushScreenToHistory() {
         for (int c = 0; c < snap.cols; ++c)
             text.append(m_codePage.toUnicode(m_screenBuffer->displayedCharacter(r, c)));
     snap.cellData = text.toUtf8();
+    if (m_gddmGraphicsVisible)
+        snap.graphicsPlane = m_gddmGraphicsPlane;
     static_assert(std::is_trivially_copyable_v<ScreenCell> && alignof(ScreenCell) == 1);
     snap.rawCells.resize(qsizetype(snap.rows) * snap.cols * qsizetype(sizeof(ScreenCell)));
     auto *raw = reinterpret_cast<ScreenCell *>(snap.rawCells.data());
@@ -889,7 +902,8 @@ void Q5250ScreenWidget::pushScreenToHistory() {
     if (!m_screenHistory.isEmpty()) {
         const auto &previous = m_screenHistory.at(0);
         if (previous.rows == snap.rows && previous.cols == snap.cols &&
-            previous.cellData == snap.cellData && previous.rawCells.size() == snap.rawCells.size()) {
+            previous.cellData == snap.cellData && previous.rawCells.size() == snap.rawCells.size() &&
+            previous.graphicsPlane == snap.graphicsPlane) {
             const auto *old = reinterpret_cast<const ScreenCell *>(previous.rawCells.constData());
             // Compare named presentation attributes without reading bitfield padding.
             const auto sameCell = [](const ScreenCell &left, const ScreenCell &right) {
