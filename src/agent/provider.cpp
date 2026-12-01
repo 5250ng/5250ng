@@ -25,19 +25,27 @@
 namespace agent {
 
 void Provider::setAuthMethod(AuthMethod *auth) {
+    if (m_authMethod == auth)
+        return;
     if (m_authMethod && m_authMethod->parent() == this) {
+        disconnect(m_authMethod, nullptr, this, nullptr);
         m_authMethod->deleteLater();
     }
     m_authMethod = auth;
     if (m_authMethod) {
         m_authMethod->setParent(this);
+        connect(m_authMethod, &AuthMethod::authenticationFailed, this, &Provider::authenticationFailed);
+        connect(m_authMethod, &AuthMethod::tokenRefreshed, this, &Provider::tokenRefreshed);
     }
 }
 
 void Provider::applySettingsFrom(Provider &configured) {
     setModel(configured.model());
     setApiKey(configured.apiKey());
-    setAuthMethod(std::exchange(configured.m_authMethod, nullptr));
+    auto *auth = std::exchange(configured.m_authMethod, nullptr);
+    if (auth)
+        disconnect(auth, nullptr, &configured, nullptr);
+    setAuthMethod(auth);
 }
 
 Provider *createConfiguredProvider(const AgentConfig &config, QObject *parent) {

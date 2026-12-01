@@ -224,6 +224,7 @@ QWidget *SettingsDialog::buildProviderPage() {
     m_oauthAuthEndpointEdit = new QLineEdit(oauthPage);
     oauthForm->addRow("Authorization URL:", m_oauthAuthEndpointEdit);
     m_oauthTokenEndpointEdit = new QLineEdit(oauthPage);
+    m_oauthTokenEndpointEdit->setObjectName("oauthTokenEndpoint");
     oauthForm->addRow("Token URL:", m_oauthTokenEndpointEdit);
     m_oauthScopeEdit = new QLineEdit(oauthPage);
     oauthForm->addRow("Scope:", m_oauthScopeEdit);
@@ -238,6 +239,7 @@ QWidget *SettingsDialog::buildProviderPage() {
     m_oauthSignInBtn = new QPushButton("Sign In with Browser", oauthPage);
     m_oauthSignOutBtn = new QPushButton("Sign Out", oauthPage);
     m_oauthStatusLabel = new QLabel("Not signed in", oauthPage);
+    m_oauthStatusLabel->setObjectName("oauthStatus");
     m_oauthStatusLabel->setStyleSheet("color: gray; font-style: italic;");
     oauthBtnRow->addWidget(m_oauthSignInBtn);
     oauthBtnRow->addWidget(m_oauthSignOutBtn);
@@ -270,6 +272,8 @@ QWidget *SettingsDialog::buildProviderPage() {
     connect(m_agentModelCombo, &QComboBox::editTextChanged, m_localProviderError, &QLabel::hide);
     connect(m_oauthSignInBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignInClicked);
     connect(m_oauthSignOutBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignOutClicked);
+    connect(m_oauthClientIdEdit, &QLineEdit::textChanged, this, &SettingsDialog::updateOAuthStatus);
+    connect(m_oauthTokenEndpointEdit, &QLineEdit::textChanged, this, &SettingsDialog::updateOAuthStatus);
 
     auto *scroll = new QScrollArea(this);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -884,14 +888,16 @@ void SettingsDialog::onAgentTestClicked() {
 
     if (!local && authType == agent::AuthType::OAuth) {
         // A connection test uses the saved access token and never refreshes it.
-        auto *auth = new agent::OAuthAuth({}, providerId, provider);
-        auth->loadFromStorage(/*enableRefresh*/ false);
-        if (!auth->isAuthenticated()) {
+        QDateTime expiresAt;
+        if (!savedTokenMatchesOAuthFields(providerId, expiresAt) ||
+            expiresAt <= QDateTime::currentDateTimeUtc()) {
             delete provider;
             qt_ui_style::StyledMessageBox::warning(
                 this, "Test Connection", "Please sign in with OAuth first.");
             return;
         }
+        auto *auth = new agent::OAuthAuth(oauthFields(), providerId, provider);
+        auth->loadFromStorage(/*enableRefresh*/ false);
         provider->setAuthMethod(auth);
     } else {
         provider->setApiKey(apiKey);
@@ -949,6 +955,16 @@ void SettingsDialog::saveProviderSettings() {
         oauth.authorizationEndpoint = oauth.authorizationEndpoint.trimmed();
         oauth.tokenEndpoint = oauth.tokenEndpoint.trimmed();
         oauth.scope = oauth.scope.trimmed();
+        const auto oldOAuth = it.key() == "openai" ? cfg.openaiOAuthConfig() : cfg.anthropicOAuthConfig();
+        if (!oldOAuth.sameTokenTarget(oauth)) {
+            auto &storage = agent::TokenStorage::instance();
+            QString access, refresh;
+            QDateTime expiry;
+            agent::OAuthConfig binding;
+            if (storage.loadTokens(it.key(), access, refresh, expiry, &binding) &&
+                (!binding.hasTokenTarget() || !binding.sameTokenTarget(oauth)))
+                storage.clearTokens(it.key());
+        }
         if (it.key() == "openai") {
             cfg.setOpenaiApiKey(draft.apiKey.trimmed());
             cfg.setOpenaiModel(draft.model);
@@ -996,22 +1012,33 @@ void SettingsDialog::saveApprovals() {
     cfg.save();
 }
 
-void SettingsDialog::onOAuthSignInClicked() {
-    QString clientId = m_oauthClientIdEdit->text().trimmed();
-    QString authEndpoint = m_oauthAuthEndpointEdit->text().trimmed();
-    QString tokenEndpoint = m_oauthTokenEndpointEdit->text().trimmed();
+agent::OAuthConfig SettingsDialog::oauthFields() const {
+    agent::OAuthConfig config;
+    config.clientId = m_oauthClientIdEdit->text().trimmed();
+    config.authorizationEndpoint = m_oauthAuthEndpointEdit->text().trimmed();
+    config.tokenEndpoint = m_oauthTokenEndpointEdit->text().trimmed();
+    config.scope = m_oauthScopeEdit->text().trimmed();
+    return config;
+}
 
-    if (clientId.isEmpty() || authEndpoint.isEmpty() || tokenEndpoint.isEmpty()) {
+bool SettingsDialog::savedTokenMatchesOAuthFields(const QString &providerId, QDateTime &expiresAt) const {
+    QString accessToken, refreshToken;
+    agent::OAuthConfig binding;
+    if (!agent::TokenStorage::instance().loadTokens(
+            providerId, accessToken, refreshToken, expiresAt, &binding))
+        return false;
+    if (!binding.hasTokenTarget())
+        binding = savedProviderDraft(providerId).oauth;
+    return binding.sameTokenTarget(oauthFields());
+}
+
+void SettingsDialog::onOAuthSignInClicked() {
+    const auto oauthCfg = oauthFields();
+    if (!oauthCfg.hasTokenTarget() || oauthCfg.authorizationEndpoint.isEmpty()) {
         qt_ui_style::StyledMessageBox::warning(this, "OAuth Sign In",
                              "Enter the client ID, authorization URL, and token URL.");
         return;
     }
-
-    agent::OAuthConfig oauthCfg;
-    oauthCfg.clientId = clientId;
-    oauthCfg.authorizationEndpoint = authEndpoint;
-    oauthCfg.tokenEndpoint = tokenEndpoint;
-    oauthCfg.scope = m_oauthScopeEdit->text().trimmed();
 
     QString providerId = m_agentProviderCombo->currentData().toString();
 
@@ -1063,9 +1090,8 @@ void SettingsDialog::finishOAuthSignIn(bool deferDeletion) {
 
 void SettingsDialog::updateOAuthStatus() {
     QString providerId = m_agentProviderCombo->currentData().toString();
-    QString accessToken, refreshToken;
     QDateTime expiresAt;
-    if (agent::TokenStorage::instance().loadTokens(providerId, accessToken, refreshToken, expiresAt)) {
+    if (savedTokenMatchesOAuthFields(providerId, expiresAt)) {
         if (QDateTime::currentDateTimeUtc() < expiresAt) {
             m_oauthStatusLabel->setText("Signed in (expires " +
                                         expiresAt.toLocalTime().toString("yyyy-MM-dd hh:mm") + ")");

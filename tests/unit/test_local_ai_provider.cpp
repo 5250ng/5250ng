@@ -150,7 +150,7 @@ class TestLocalAiProvider : public QObject {
     void scriptGenerationUsesSameEndpointAndOptionalKey() {
         LocalChatServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
-        server.response.body = R"({"choices":[{"message":{"content":"TYPE \"x\""}}]})";
+        server.response.body = "{\"choices\":[{\"message\":{\"content\":\"TYPE \\\"x\\\"\"}}]}";
 
         agent::OpenAiProvider provider(server.url() + "/proxy/v1", nullptr);
         provider.setModel("script-model");
@@ -266,6 +266,91 @@ class TestLocalAiProvider : public QObject {
         QNetworkRequest remainingTurn;
         auth.applyAuth(remainingTurn);
         QCOMPARE(remainingTurn.rawHeader("Authorization"), QByteArray("Bearer existing-access"));
+    }
+
+    void oauthRefreshRetriesAndIsSharedAcrossTabs() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.response.statusCode = 503;
+        server.response.statusText = "Service Unavailable";
+        server.response.body = R"({"error_description":"Temporarily unavailable"})";
+
+        agent::OAuthConfig config;
+        config.clientId = "test-client";
+        config.tokenEndpoint = server.url() + "/token";
+        const QString providerId = "shared-oauth-test";
+        agent::TokenStorage::instance().saveTokens(providerId, "expired-access", "opaque+%25",
+                                                     QDateTime::currentDateTimeUtc().addSecs(-60));
+        agent::OAuthAuth first(config, providerId);
+        agent::OAuthAuth second(config, providerId);
+        first.loadFromStorage();
+        second.loadFromStorage();
+        QVERIFY(!first.isAuthenticated() && !second.isAuthenticated());
+        QVERIFY(first.canRefresh() && second.canRefresh());
+        QSignalSpy firstRefreshed(&first, &agent::AuthMethod::tokenRefreshed);
+        QSignalSpy secondRefreshed(&second, &agent::AuthMethod::tokenRefreshed);
+        QSignalSpy failures(&first, &agent::AuthMethod::authenticationFailed);
+
+        first.refreshAccessToken();
+        second.refreshAccessToken();
+        QTRY_COMPARE(server.requests.size(), 1);
+        QVERIFY(server.requests.first().body.contains("refresh_token=opaque%2B%2525"));
+        server.response.statusCode = 200;
+        server.response.statusText = "OK";
+        server.response.body = R"({"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600})";
+        QTRY_COMPARE(firstRefreshed.count(), 1);
+        QCOMPARE(secondRefreshed.count(), 1);
+        QCOMPARE(failures.count(), 0);
+        QCOMPARE(server.requests.size(), 2);
+
+        QNetworkRequest request;
+        second.applyAuth(request);
+        QCOMPARE(request.rawHeader("Authorization"), QByteArray("Bearer new-access"));
+        QVERIFY(first.isAuthenticated() && second.isAuthenticated());
+    }
+
+    void oauthTokenIsBoundToItsIssuingEndpoint() {
+        LocalChatServer other;
+        QVERIFY(other.listen(QHostAddress::LocalHost));
+        agent::OAuthConfig source;
+        source.clientId = "test-client";
+        source.tokenEndpoint = "https://issuer.example.test/token";
+        const QString providerId = "bound-oauth-test";
+        agent::TokenStorage::instance().saveTokens(providerId, "access", "refresh",
+            QDateTime::currentDateTimeUtc().addSecs(3600), &source);
+        auto wrong = source;
+        wrong.tokenEndpoint = other.url() + "/token";
+
+        agent::OAuthAuth auth(wrong, providerId);
+        auth.loadFromStorage();
+        QVERIFY(!auth.isAuthenticated());
+        QVERIFY(!auth.canRefresh());
+        QCOMPARE(other.requests.size(), 0);
+    }
+
+    void permanentOAuthErrorIsReportedWithoutRetry() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.response.statusCode = 400;
+        server.response.statusText = "Bad Request";
+        server.response.body = R"({"error":"invalid_grant","error_description":"The refresh token was revoked."})";
+
+        agent::OAuthConfig config;
+        config.clientId = "test-client";
+        config.tokenEndpoint = server.url() + "/token";
+        const QString providerId = "revoked-oauth-test";
+        agent::TokenStorage::instance().saveTokens(providerId, "expired-access", "revoked-refresh",
+                                                     QDateTime::currentDateTimeUtc().addSecs(-60));
+        agent::OAuthAuth auth(config, providerId);
+        auth.loadFromStorage();
+        QSignalSpy failures(&auth, &agent::AuthMethod::authenticationFailed);
+        auth.refreshAccessToken();
+
+        QTRY_COMPARE(failures.count(), 1);
+        QVERIFY(failures.first().at(0).toString().contains("refresh token was revoked"));
+        QVERIFY(!auth.canRefresh());
+        QTest::qWait(1100);
+        QCOMPARE(server.requests.size(), 1);
     }
 
     void invalidLocalConfigurationDoesNotFallBackToHostedApi() {
