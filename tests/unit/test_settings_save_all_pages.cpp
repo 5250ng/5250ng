@@ -102,20 +102,36 @@ class TestSettingsSaveAllPages : public QObject {
     }
 
     void testConnectionRequiresSignInWhenOAuthIsSelected() {
+        QSettings settings;
+        settings.setValue("AI/activeProvider", "openai");
+        settings.setValue("AI/openaiAuthType", "oauth");
         SettingsDialog dialog;
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QVERIFY(select(dialog, "AI", "Agent Panel"));
         QComboBox *authTypeCombo = nullptr;
         for (auto *combo : dialog.findChildren<QComboBox *>()) {
             if (combo->findText("OAuth (Browser Sign-in)") >= 0)
                 authTypeCombo = combo;
         }
         QVERIFY(authTypeCombo);
-        authTypeCombo->setCurrentIndex(authTypeCombo->findData(int(agent::AuthType::OAuth)));
+        QCOMPARE(authTypeCombo->currentData().toInt(), int(agent::AuthType::OAuth));
 
+        QPushButton *oauthSignIn = nullptr;
         QPushButton *test = nullptr;
-        for (auto *button : dialog.findChildren<QPushButton *>())
-            if (button->text() == "Test")
+        for (auto *button : currentPage(dialog)->findChildren<QPushButton *>()) {
+            if (button->text() == "Test Connection")
                 test = button;
-        QVERIFY(test);
+            else if (button->text() == "Sign In with Browser")
+                oauthSignIn = button;
+        }
+        QVERIFY(oauthSignIn && oauthSignIn->isVisible());
+        QVERIFY(test && test->isVisible());
+
+        authTypeCombo->setCurrentIndex(authTypeCombo->findData(int(agent::AuthType::ApiKey)));
+        QVERIFY(!oauthSignIn->isVisible());
+        QVERIFY(test->isVisible());
+        authTypeCombo->setCurrentIndex(authTypeCombo->findData(int(agent::AuthType::OAuth)));
 
         QString message;
         QTimer dismiss;
