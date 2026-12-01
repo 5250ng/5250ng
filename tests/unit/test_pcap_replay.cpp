@@ -785,6 +785,28 @@ class TestPcapReplay : public QObject {
         QCOMPARE(session.records[0].data, rec);
     }
 
+    void testMidSessionWithSplitRecordHeader() {
+        ConversationBuilder conv;
+        const QByteArray record = gdsRecord(QByteArray("MID-SESSION"));
+        const QByteArray framed = withEor(record);
+        conv.serverSends(framed.left(2));
+        conv.serverSends(framed.mid(2));
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records[0].data, record);
+
+        // A missing byte must not allow the same fragments to form a signature.
+        conv.packets.clear();
+        conv.serverSends(framed.left(2));
+        ++conv.serverSeq;
+        conv.serverSends(framed.mid(2));
+        QVERIFY(!PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error));
+    }
+
     void testFinalRecordWithoutEorKept() {
         ConversationBuilder conv;
         conv.handshake();
