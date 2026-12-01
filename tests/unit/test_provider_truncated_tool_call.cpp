@@ -119,6 +119,37 @@ class TestProviderTruncatedToolCall : public QObject {
         QVERIFY(!p.history().at(0).toObject().contains("tool_calls"));
     }
 
+    void plainTextCutOffAtTheOutputLimit_data() {
+        QTest::addColumn<bool>("anthropic");
+        QTest::addColumn<QByteArray>("body");
+        QTest::newRow("Anthropic") << true << QByteArray(
+            R"({"stop_reason":"max_tokens","content":[{"type":"text","text":"Partial reply"}]})");
+        QTest::newRow("Anthropic context limit") << true << QByteArray(
+            R"({"stop_reason":"model_context_window_exceeded","content":[{"type":"text","text":"Partial reply"}]})");
+        QTest::newRow("OpenAI") << false << QByteArray(
+            R"({"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"Partial reply"}}]})");
+    }
+
+    void plainTextCutOffAtTheOutputLimit() {
+        QFETCH(bool, anthropic);
+        QFETCH(QByteArray, body);
+        agent::AnthropicProvider claude;
+        agent::OpenAiProvider openAi;
+        auto *provider = anthropic ? static_cast<agent::Provider *>(&claude) : &openAi;
+        QSignalSpy tool(provider, &agent::Provider::toolCallReceived);
+        QSignalSpy text(provider, &agent::Provider::responseReceived);
+        QSignalSpy error(provider, &agent::Provider::responseError);
+        if (anthropic)
+            claude.processResponseBody(body);
+        else
+            openAi.processResponseBody(body);
+        QCOMPARE(tool.count(), 0);
+        QCOMPARE(text.count(), 1);
+        QCOMPARE(text.first().at(0).toString(), QString("Partial reply"));
+        QCOMPARE(error.count(), 1);
+        QVERIFY(error.first().at(0).toString().contains("token limit"));
+    }
+
     void openAiEmptyReplyIsNotKept() {
         Probe<agent::OpenAiProvider> p;
         p.processResponseBody(json({
