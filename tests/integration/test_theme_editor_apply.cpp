@@ -22,6 +22,10 @@
 #include "ui/themes/terminal_theme_manager.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QLabel>
+#include <QScopeGuard>
+#include <QUuid>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QTabWidget>
@@ -43,6 +47,43 @@ class TestThemeEditorApply : public QObject {
         QStandardPaths::setTestModeEnabled(true);
         ui::themes::ThemeManager::instance().loadBuiltinThemes();
         TerminalThemeManager::instance().loadBuiltinThemes();
+    }
+
+    void failedSaveKeepsEditedTheme() {
+        auto &manager = TerminalThemeManager::instance();
+        auto theme = manager.resolvedTheme("classic_green");
+        theme.id = "test_save_failure_" + QUuid::createUuid().toString(QUuid::Id128);
+        theme.builtin = false;
+        const QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+            + "/terminal_themes/" + theme.id + ".json";
+        // An existing directory at the JSON path forces failure on each platform.
+        QVERIFY(QDir().mkpath(path));
+        const auto cleanup = qScopeGuard([&] {
+            QDir().rmdir(path);
+            manager.deleteUserTheme(theme.id);
+        });
+        manager.registerTheme(theme);
+
+        SessionSettingsDialog editor;
+        editor.showTheme(theme.id);
+        QVERIFY(QMetaObject::invokeMethod(&editor, "onThemePropertyChanged"));
+        QVERIFY(editor.isThemeEdited());
+
+        QString message;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &dismiss, [&] {
+            auto *dialog = QApplication::activeModalWidget();
+            if (!dialog || dialog->windowTitle() != "Save Theme")
+                return;
+            for (auto *label : dialog->findChildren<QLabel *>())
+                message += label->text();
+            dialog->close();
+        });
+        dismiss.start(20);
+        QVERIFY(QMetaObject::invokeMethod(&editor, "onSaveTheme"));
+        QVERIFY(message.contains("Could not save theme"));
+        QVERIFY(editor.isThemeEdited());
+        QCOMPARE(editor.selectedThemeId(), theme.id);
     }
 
     void applyFromThemePage() {

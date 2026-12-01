@@ -977,6 +977,15 @@ void SessionSettingsDialog::updatePreview() {
     m_preview->setTheme(collectThemeFromUI());
 }
 
+bool SessionSettingsDialog::saveThemeOrShowError(const ui::themes::TerminalTheme &theme) {
+    if (ui::themes::TerminalThemeManager::instance().saveUserTheme(theme))
+        return true;
+    qt_ui_style::StyledMessageBox::warning(
+        this, "Save Theme", QString("Could not save theme \"%1\". Check that the theme folder is writable.")
+            .arg(theme.displayName));
+    return false;
+}
+
 void SessionSettingsDialog::onNewTheme() {
     bool ok;
     QString name = qt_ui_style::StyledInputDialog::getText(this, "New Theme", "Theme name:", QLineEdit::Normal,
@@ -991,7 +1000,7 @@ void SessionSettingsDialog::onNewTheme() {
     t.displayName = name.trimmed();
     t.builtin = false;
 
-    mgr.saveUserTheme(t);
+    if (!saveThemeOrShowError(t)) return;
     m_currentThemeId = t.id;
     populateThemeDropdown();
 }
@@ -1008,7 +1017,7 @@ void SessionSettingsDialog::onDuplicateTheme() {
     ui::themes::TerminalTheme dup = mgr.duplicateTheme(m_currentThemeId, name.trimmed());
     if (dup.id.isEmpty()) return;
 
-    mgr.saveUserTheme(dup);
+    if (!saveThemeOrShowError(dup)) return;
     m_currentThemeId = dup.id;
     populateThemeDropdown();
 }
@@ -1026,7 +1035,7 @@ void SessionSettingsDialog::onSaveTheme() {
     ui::themes::TerminalTheme t = collectThemeFromUI();
     t.id = m_currentThemeId;
     t.builtin = false;
-    mgr.saveUserTheme(t);
+    if (!saveThemeOrShowError(t)) return;
     m_themeEdited = false;
     qt_ui_style::StyledMessageBox::information(this, "Save Theme", "Theme saved successfully.");
 }
