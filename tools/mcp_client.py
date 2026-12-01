@@ -218,16 +218,18 @@ class Client5250:
             "row": row,
             "col": col,
         })
-        # Response format: "startRow: N, startCol: N, length: N, protected: bool, modified: bool, text: "...""
-        result: dict[str, Any] = {}
-        for token in text.split(", "):
+        # The final field is free-form text enclosed in one pair of quotes.
+        metadata, separator, field_text = text.partition(', text: "')
+        if not separator or not field_text.endswith('"'):
+            raise McpError("Invalid get_field_at response")
+
+        result: dict[str, Any] = {"text": field_text[:-1]}
+        for token in metadata.split(", "):
             key, _, value = token.partition(": ")
             if key in ("startRow", "startCol", "length"):
                 result[key] = int(value)
             elif key in ("protected", "modified"):
                 result[key] = value == "true"
-            elif key == "text":
-                result[key] = value.strip('"')
         return result
 
     def get_screen_size(self, session_id: str) -> tuple[int, int]:
