@@ -63,6 +63,7 @@ class TestAgentToolEscaping : public QObject {
     void typeTextIsTypedLiterally();
     void sendKeysQuotedTextAndArrowKeys();
     void writeFileIsByteExact();
+    void scriptPreviewPreservesWhitespace();
     void writeFileWithoutContentIsRefused();
     void typeTextNewlineDoesNotInjectStatements();
     void waitForTextMatchesLiterally();
@@ -145,12 +146,28 @@ void TestAgentToolEscaping::sendKeysQuotedTextAndArrowKeys() {
 void TestAgentToolEscaping::writeFileIsByteExact() {
     QTemporaryDir dir;
     const QString path = dir.filePath(QStringLiteral("out.txt"));
-    const QString content = QStringLiteral("line1\nline2\n");
+    const QString content = QStringLiteral("line1\n  line  two\n");
     const agent::ToolResult r = runTool(agent::kToolWriteFile, {{"path", path}, {"content", content}});
     QVERIFY2(r.success, qPrintable(r.output));
     QFile f(path);
     QVERIFY(f.open(QIODevice::ReadOnly));
     QCOMPARE(f.readAll(), content.toUtf8()); // no CRLF translation on Windows
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(content.chopped(1)));
+}
+
+void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
+    const QString script = QStringLiteral("IF 1 == 1\n    ABORT \"x  y\"\nENDIF");
+    agent::ToolCall call;
+    call.id = "script-preview";
+    call.name = agent::kToolRunScript;
+    call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{"script", script}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(script));
+    QVERIFY(m_provider->results.isEmpty());
 }
 
 void TestAgentToolEscaping::writeFileWithoutContentIsRefused() {
