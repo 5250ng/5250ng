@@ -18,14 +18,15 @@ jobs:
           cache: true
       - run: brew install openssl@3 cmake
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
-      - run: cmake --build build --config Release --target test_menu_check_state --parallel 4
+      - run: cmake --build build --config Release --target test_menu_check_state test_mcp_server_busy_port --parallel 4
       - name: Run
         run: |
           cd build
           f=$(find . -name test_menu_check_state -type f -perm +111 | head -1); echo "bin=$f"
           set +e
-          timeout 120 "$f" -v1 2>&1 | tail -80; echo "exit=${PIPESTATUS[0]}"
-          timeout 120 "$f" -platform offscreen mcpListenFailureClearsCheckedState 2>&1 | tail -30; echo "offscreen exit=${PIPESTATUS[0]}"
+          perl -e 'alarm 90; exec @ARGV' ./test_mcp_server_busy_port 2>&1 | tail -20; echo "busy exit=${PIPESTATUS[0]}"
+          perl -e 'alarm 90; exec @ARGV' "$f" -v1 2>&1 | grep -v "DIAG tick.*activeModal= null" | tail -80; echo "exit=${PIPESTATUS[0]}"
+          perl -e 'alarm 90; exec @ARGV' "$f" -v1 2>&1 | grep "DIAG tick" | head -30
   windows:
     runs-on: windows-latest
     steps:
@@ -40,12 +41,15 @@ jobs:
       - run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
           -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-      - run: cmake --build build --config Release --target test_menu_check_state --parallel 4
+      - run: cmake --build build --config Release --target test_menu_check_state test_mcp_server_busy_port --parallel 4
       - name: Run
         shell: pwsh
         run: |
           cd build/Release
           $env:QT_FORCE_STDERR_LOGGING = "1"
+          & .\test_mcp_server_busy_port.exe -o busy.txt,txt
+          Write-Host "busy exit=$LASTEXITCODE"
+          Get-Content busy.txt
           & .\test_menu_check_state.exe -v1 -o diag.txt,txt
           Write-Host "exit=$LASTEXITCODE"
           if (Test-Path diag.txt) { Get-Content diag.txt -Tail 80 } else { Write-Host "no diag.txt" }

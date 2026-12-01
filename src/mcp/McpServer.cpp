@@ -26,6 +26,13 @@
 #include <QTimer>
 #include <QUuid>
 
+#ifdef Q_OS_WIN
+#include <winsock2.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "ws2_32.lib")
+#endif
+#endif
+
 #define MCP_LOG(msg) logger::Logger::instance()->debug_with_prefix("[MCP]", msg)
 #define MCP_INFO(msg) logger::Logger::instance()->info_with_prefix("[MCP]", msg)
 #define MCP_ERROR(msg) logger::Logger::instance()->error_with_prefix("[MCP]", msg)
@@ -108,12 +115,55 @@ void McpServer::setPasswordPrompt(McpToolHandler::PasswordPrompt prompt) {
     m_toolHandler->setPasswordPrompt(std::move(prompt));
 }
 
+// Listens on 127.0.0.1:port. On Windows a listening socket may share its
+// address and port with one bound earlier unless it asks for exclusive use,
+// so QTcpServer::listen() succeeds on a port another program is serving and
+// clients reach whichever socket Windows picks. Bind exclusively there, so a
+// busy port fails as it does on Linux and macOS.
+static bool listenOnLoopback(QTcpServer *server, quint16 port, QString *errorString) {
+#ifdef Q_OS_WIN
+    const SOCKET socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (socket == INVALID_SOCKET) {
+        *errorString = QString("socket() failed (WSA error %1)").arg(WSAGetLastError());
+        return false;
+    }
+    const BOOL exclusive = TRUE;
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::setsockopt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                     reinterpret_cast<const char *>(&exclusive), sizeof(exclusive)) != 0 ||
+        ::bind(socket, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0 ||
+        ::listen(socket, SOMAXCONN) != 0) {
+        const int wsaError = WSAGetLastError();
+        ::closesocket(socket);
+        *errorString = wsaError == WSAEADDRINUSE || wsaError == WSAEACCES
+            ? QStringLiteral("The bound address is already in use")
+            : QString("Could not listen on port %1 (WSA error %2)").arg(port).arg(wsaError);
+        return false;
+    }
+    if (!server->setSocketDescriptor(qintptr(socket))) {
+        *errorString = server->errorString();
+        ::closesocket(socket);
+        return false;
+    }
+    return true;
+#else
+    if (server->listen(QHostAddress::LocalHost, port))
+        return true;
+    *errorString = server->errorString();
+    return false;
+#endif
+}
+
 bool McpServer::start(quint16 port) {
     if (m_server->isListening()) return true;
 
-    if (!m_server->listen(QHostAddress::LocalHost, port)) {
-        MCP_ERROR(QString("Failed to start: %1").arg(m_server->errorString()));
-        emit error("MCP server failed to start: " + m_server->errorString());
+    QString errorString;
+    if (!listenOnLoopback(m_server, port, &errorString)) {
+        MCP_ERROR(QString("Failed to start: %1").arg(errorString));
+        emit error("MCP server failed to start: " + errorString);
         return false;
     }
     MCP_INFO(QString("Listening on localhost:%1").arg(m_server->serverPort()));

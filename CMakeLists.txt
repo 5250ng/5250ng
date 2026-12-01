@@ -738,6 +738,19 @@ if(BUILD_TESTS)
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_mcp_server_stop COMMAND test_mcp_server_stop)
 
+    add_executable(test_mcp_server_busy_port
+        tests/unit/test_mcp_server_busy_port.cpp
+        src/mcp/McpServer.cpp
+        src/mcp/McpHttpParser.cpp
+        src/mcp/McpToolHandler.cpp
+        src/mcp/McpSessionRegistry.cpp
+        src/agent/agent_script_runner.cpp
+        src/ui/dialogs/mcp_password_prompt_dialog.cpp
+    )
+    target_link_libraries(test_mcp_server_busy_port PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_mcp_server_busy_port COMMAND test_mcp_server_busy_port)
+
     # MCP request log escapes the client's method and tool name (issue #435)
     add_executable(test_mcp_log_escaping
         tests/unit/test_mcp_log_escaping.cpp

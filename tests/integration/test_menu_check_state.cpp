@@ -84,6 +84,17 @@ class TestMenuCheckState : public QObject {
         auto *terminal = window.findChild<ui::widgets::Q5250ScreenWidget *>();
         QVERIFY(terminal);
         QTest::qWait(100); // Let first-tab visibility and focus events settle.
+        {
+            QWidget *fw = window.focusWidget();
+            qInfo().noquote() << "DIAG focus after connect:" << (fw ? QString("%1/%2").arg(fw->metaObject()->className(), fw->objectName()) : "null")
+                              << "appFocus:" << (QApplication::focusWidget() ? QApplication::focusWidget()->metaObject()->className() : "null")
+                              << "activeWindow:" << (QApplication::activeWindow() == &window)
+                              << "terminalVisible:" << terminal->isVisible()
+                              << "terminalPolicy:" << int(terminal->focusPolicy());
+            QWidget *w = &window; QStringList chain;
+            for (int i = 0; i < 8; ++i) { w = w->nextInFocusChain(); chain << QString("%1/%2(%3)").arg(w->metaObject()->className(), w->objectName()).arg(int(w->focusPolicy())); }
+            qInfo().noquote() << "DIAG focus chain:" << chain.join(" -> ");
+        }
         QCOMPARE(window.focusWidget(), terminal);
         settings.setValue(panelSetting, false);
         window.autoConnect(config);
