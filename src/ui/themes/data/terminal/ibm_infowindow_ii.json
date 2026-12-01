@@ -52,7 +52,7 @@
     },
     "id": "ibm_infowindow_ii",
     "selection": {
-        "background": "#ff0040",
+        "background": "#40ffff00",
         "fieldIndicator": "#400080ff",
         "foreground": "#ffffff"
     }
