@@ -28,6 +28,7 @@
 #include <QVBoxLayout>
 #include <QMap>
 #include <QWidget>
+#include <functional>
 #include <optional>
 
 namespace agent {
@@ -76,6 +77,10 @@ class QAgentPanelWidget : public QWidget {
     void disconnectScriptGeneration();
     void onScriptGenerationError(const QString &toolCallId, const QString &error);
     void appendScriptBlock(const QString &script);
+    void appendTranscript(QString html);
+    void appendTranscript(std::function<QString()> render);
+    void appendToolStatus(const QString &label, const QString &detailHtml = {});
+    void rebuildTranscript();
     void onReadFileToolCall(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
     void onAcceptFileWriteClicked();
@@ -97,6 +102,7 @@ class QAgentPanelWidget : public QWidget {
     QLabel *m_headerLabel;
     QPushButton *m_clearButton;
     QTextBrowser *m_chatHistory;
+    QList<std::function<QString()>> m_transcriptEntries;
     QPlainTextEdit *m_inputField;
 
     // Tool call action bar (visible only during pending tool calls)
