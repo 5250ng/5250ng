@@ -407,8 +407,14 @@ if %CREATE_INSTALLER%==1 (
     )
 
     if defined ISCC (
+        set "APP_VERSION="
+        for /f "tokens=2 delims==" %%V in ('findstr /B /L /C:"CMAKE_PROJECT_VERSION:STATIC=" "%BUILD_DIR%\CMakeCache.txt"') do set "APP_VERSION=%%V"
+        if not defined APP_VERSION (
+            echo [ERROR] Cannot read application version from %BUILD_DIR%\CMakeCache.txt
+            exit /b 1
+        )
         echo [INFO] Using Inno Setup: !ISCC!
-        "!ISCC!" /DMyAppVersion=0.5.0 installer\5250ng.iss
+        "!ISCC!" "/DMyAppVersion=!APP_VERSION!" installer\5250ng.iss
         if !errorlevel!==0 (
             echo [SUCCESS] Installer created at: installer\Output\5250ng-setup-x64.exe
         ) else (
