@@ -397,6 +397,8 @@ class Q5250ScreenWidget : public QWidget {
     QTimer m_historyTimer;   // snapshots a screen once it stops changing
     void pushScreenToHistory();
     ScreenBuffer *m_historyBuffer = nullptr; // the viewed snapshot, for painting
+    const core::ScreenSnapshot *viewedSnapshot() const;
+    QSize displayedGridSize() const;
     const ScreenBuffer *displayedBuffer();
 };
 
