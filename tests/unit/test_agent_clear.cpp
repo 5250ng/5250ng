@@ -18,11 +18,13 @@
 #include "agent/provider.h"
 #include "agent/providers/openai_provider.h"
 #include "agent/tool_definitions.h"
+#include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
 
@@ -318,6 +320,41 @@ class TestAgentClear : public QObject {
         QCOMPARE(provider.results.size(), 2);
         QVERIFY(!provider.results.last().success);
         QVERIFY(provider.results.last().output.contains("keyboard is in an error state"));
+    }
+
+    void themeChangesRecolorExistingTranscript() {
+        auto &theme = ui::themes::ThemeManager::instance();
+        theme.loadBuiltinThemes();
+        const QString previous = theme.currentThemeName();
+        const auto restoreTheme = qScopeGuard([&] { theme.setCurrentTheme(previous); });
+        QVERIFY(theme.setCurrentTheme("dark"));
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.appendAssistantMessage("Example `DSPJOB`.");
+        panel.appendError("An existing error");
+
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *document = transcript->document();
+        QCOMPARE(document->find("An existing error").charFormat().foreground().color(), QColor("#ff6b6b"));
+        QCOMPARE(document->find("DSPJOB").charFormat().foreground().color(), QColor("#d4d4d4"));
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(document->toPlainText().contains("Assistant is thinking."));
+        const QString before = document->toPlainText();
+
+        QVERIFY(theme.setCurrentTheme("light"));
+        QCOMPARE(document->toPlainText(), before);
+        QCOMPARE(document->find("An existing error").charFormat().foreground().color(), QColor("#c62828"));
+        QCOMPARE(document->find("DSPJOB").charFormat().foreground().color(), QColor("#1e1e1e"));
+        emit provider.responseReceived("New reply");
+        QVERIFY(!document->toPlainText().contains("Assistant is thinking"));
+        QVERIFY(document->toPlainText().contains("New reply"));
     }
 
   private:
