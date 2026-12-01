@@ -48,6 +48,7 @@ class QAgentPanelWidget : public QWidget {
     void setProvider(agent::Provider *provider);
     void refreshProviderSettings();
     void setDisplayWidget(Q5250ScreenWidget *display);
+    void setTerminalConnected(bool connected);
     void setScreenContext(const QString &screenText);
     void appendUserMessage(const QString &text);
     void appendAssistantMessage(const QString &text);
@@ -107,6 +108,7 @@ class QAgentPanelWidget : public QWidget {
     bool m_providerSettingsPending = false;
     bool m_providerSettingsApplyQueued = false;
     Q5250ScreenWidget *m_displayWidget = nullptr;
+    bool m_terminalConnected = false;
     agent::AgentScriptRunner *m_scriptRunner = nullptr;
     agent::ScriptGeneratorSubagent *m_scriptGenerator = nullptr;
     // Success and error handlers of the generation in progress

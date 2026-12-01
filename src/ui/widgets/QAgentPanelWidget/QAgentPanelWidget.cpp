@@ -337,6 +337,12 @@ void QAgentPanelWidget::setDisplayWidget(Q5250ScreenWidget *display) {
     m_displayWidget = display;
 }
 
+void QAgentPanelWidget::setTerminalConnected(bool connected) {
+    m_terminalConnected = connected;
+    if (!connected && m_scriptRunner && m_scriptRunner->isRunning())
+        m_scriptRunner->stop("The terminal session disconnected.");
+}
+
 void QAgentPanelWidget::setScreenContext(const QString &screenText) {
     m_screenContext = screenText;
 }
@@ -651,11 +657,24 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::onRunScriptClicked() {
-    if (!m_pendingToolCall || !m_displayWidget) return;
+    if (!m_pendingToolCall)
+        return;
+    if (!m_displayWidget || !m_terminalConnected) {
+        onScriptFinished(false, "The terminal session is not connected.");
+        return;
+    }
+    if (m_displayWidget->keyboardState() == KeyboardState::ErrorLocked) {
+        onScriptFinished(false, "The terminal keyboard is in an error state. Reset it and try again.");
+        return;
+    }
 
     m_acceptButton->setEnabled(false);
     m_acceptButton->setText("Running...");
-    m_cancelButton->setEnabled(false);
+    QObject::disconnect(m_cancelButton, &QAbstractButton::clicked, nullptr, nullptr);
+    connect(m_cancelButton, &QPushButton::clicked, this, &QAgentPanelWidget::onCancelScriptClicked,
+            Qt::SingleShotConnection);
+    m_cancelButton->setEnabled(true);
+    m_toolCallBar->show();
 
     // Create script runner if needed
     if (!m_scriptRunner) {
@@ -670,6 +689,10 @@ void QAgentPanelWidget::onRunScriptClicked() {
 
 void QAgentPanelWidget::onCancelScriptClicked() {
     if (!m_pendingToolCall) return;
+    if (m_scriptRunner && m_scriptRunner->isRunning()) {
+        m_scriptRunner->stop("Script cancelled by the user.");
+        return;
+    }
 
     QString toolCallId = m_pendingToolCall->call.id;
     m_pendingToolCall.reset();
