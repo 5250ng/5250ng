@@ -16,6 +16,8 @@
 
 #include "agent/markdown_converter.h"
 
+#include <QColor>
+#include <QTextCursor>
 #include <QTextDocument>
 #include <QtTest/QtTest>
 
@@ -28,6 +30,18 @@ class TestAgentMarkdown : public QObject {
         QTextDocument rendered;
         rendered.setHtml(agent::markdownToHtml(reply, "#333333", "#eeeeee"));
         QCOMPARE(rendered.toPlainText(), reply);
+    }
+
+    void inlineCodeUsesTheThemeColors() {
+        QTextDocument rendered;
+        rendered.setHtml(agent::markdownToHtml("Run `DSPJOB` now.", "#172033", "#f0e0d0"));
+        const QTextCursor code = rendered.find("DSPJOB");
+        QVERIFY(!code.isNull());
+        QCOMPARE(code.charFormat().background().color(), QColor("#172033"));
+        QCOMPARE(code.charFormat().foreground().color(), QColor("#f0e0d0"));
+        const QTextCursor normal = rendered.find("now.");
+        QVERIFY(!normal.isNull());
+        QVERIFY(normal.charFormat().background().style() == Qt::NoBrush);
     }
 
     void onlyMarkdownCreatesLinks() {
