@@ -1180,6 +1180,8 @@ void MainWindow::syncSessionActions(Session *s) {
         action->setChecked(enabled && checked);
     };
     set(m_hotspotsAction, display, display && display->hotspotsEnabled());
+    set(m_historyExportAction, display, false);
+    set(m_historyImportAction, display, false);
     set(m_cursorRulesAction, display, display && display->showCursorRules());
     set(m_showFieldProtectionAction, display, display && display->showFieldProtection());
     set(m_showInputFieldsAction, display, display && display->showInputFields());

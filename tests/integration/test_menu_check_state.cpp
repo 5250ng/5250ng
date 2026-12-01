@@ -72,6 +72,11 @@ class TestMenuCheckState : public QObject {
         QAction *rules = action(window, "Show &cursor rules");
         QVERIFY(rules);
         QVERIFY(!rules->isEnabled()); // no session yet
+        auto *exportHistory = action(window, "Export History...");
+        auto *importHistory = action(window, "Import History...");
+        QVERIFY(exportHistory && importHistory);
+        QVERIFY(!exportHistory->isEnabled());
+        QVERIFY(!importHistory->isEnabled());
 
         settings.setValue(panelSetting, true);
         window.autoConnect(config);
@@ -85,6 +90,8 @@ class TestMenuCheckState : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(connections, 2, 15000);
         auto *tabs = window.findChild<QTabWidget *>();
         QTRY_COMPARE_WITH_TIMEOUT(tabs->count(), 2, 5000);
+        QVERIFY(exportHistory->isEnabled());
+        QVERIFY(importHistory->isEnabled());
 
         auto *agentPanel = action(window, "&Agent Panel");
         QVERIFY(agentPanel);
@@ -121,6 +128,8 @@ class TestMenuCheckState : public QObject {
             QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0));
         QVERIFY(!rules->isEnabled());
         QVERIFY(!rules->isChecked());
+        QVERIFY(!exportHistory->isEnabled());
+        QVERIFY(!importHistory->isEnabled());
         QAction *hotspots = action(window, "&Hotspots");
         QVERIFY(hotspots && !hotspots->isEnabled());
     }

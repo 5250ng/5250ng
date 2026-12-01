@@ -143,6 +143,8 @@ class MainWindow : public MainWindowBase {
     void onHistoryBack();
     void onHistoryForward();
     void onHistoryExit();
+    void onExportHistory();
+    void onImportHistory();
     void updateEmptyState();
     void onQuickOpenChanged(const QString &sessionName);
     void rebuildQuickOpenMenu();
@@ -293,6 +295,8 @@ class MainWindow : public MainWindowBase {
     QAction *m_showInputFieldsAction;
     QAction *m_showCellGridAction;
     QAction *m_agentPanelAction;
+    QAction *m_historyExportAction = nullptr;
+    QAction *m_historyImportAction = nullptr;
     QAction *m_mcpEnableAction;
     QAction *m_mcpReadOnlyAction;
     QAction *m_matchReplaceEnableAction;

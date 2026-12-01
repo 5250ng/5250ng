@@ -489,7 +489,7 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
     }
 
     // Input fields overlay
-    if (m_showInputFields && m_screenBuffer->isInField(row, col)) {
+    if (!isViewingHistory() && m_showInputFields && m_screenBuffer->isInField(row, col)) {
         painter.fillRect(cellRect, m_fieldIndicatorColor);
     }
 
@@ -511,12 +511,13 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
 
     // Null bytes (0x00) render as a space so underline/colSep still draw
     QChar ch;
-    if (m_matchReplace && m_matchReplace->isEnabled() && m_matchReplace->hasOverlay(row, col)) {
+    if (!isViewingHistory() && m_matchReplace && m_matchReplace->isEnabled() &&
+        m_matchReplace->hasOverlay(row, col)) {
         ch = m_matchReplace->overlayChar(row, col);
     } else {
         // The session's own page: an MCP screenshot paints a background
         // tab too (#481)
-        ch = (cell.character == 0x00) ? QChar(' ') : m_codePage.toUnicode(cell.character);
+        ch = (cell.character == 0x00) ? QChar(' ') : displayedCodePage().toUnicode(cell.character);
     }
 
     painter.setPen(fgColor);
@@ -907,6 +908,7 @@ void Q5250ScreenWidget::pushScreenToHistory() {
     QPoint cur = m_screenBuffer->cursorPosition();
     snap.cursorRow = cur.y();
     snap.cursorCol = cur.x();
+    snap.codePage = m_codePage.id();
 
     // Serialize screen text as UTF-8
     QString text;
@@ -979,6 +981,14 @@ void Q5250ScreenWidget::historyForward() {
         viewHistoryScreen(m_historyIndex - 1);
 }
 
+bool Q5250ScreenWidget::importHistoryJson(const QString &path, QString &error) {
+    if (!m_screenHistory.importJson(path, error))
+        return false;
+    m_latestSnapshotIsLive = false;
+    exitHistoryView();
+    return true;
+}
+
 void Q5250ScreenWidget::invalidateLiveHistorySnapshot() {
     if (!m_latestSnapshotIsLive)
         return;
@@ -1008,6 +1018,9 @@ void Q5250ScreenWidget::notifyHistoryViewChanged() {
 void Q5250ScreenWidget::viewHistoryScreen(int index) {
     if (index < 0 || index >= m_screenHistory.count()) return;
     m_historyIndex = index;
+    const auto codePage = m_screenHistory.at(index).codePage;
+    if (!m_historyCodePage || m_historyCodePage->id() != codePage)
+        m_historyCodePage = std::make_unique<core::CodePage>(codePage);
     calculateCellSize();
     updateGeometry();
     updateCursorWidget();
@@ -1061,6 +1074,7 @@ const ScreenBuffer *Q5250ScreenWidget::displayedBuffer() {
  */
 void Q5250ScreenWidget::exitHistoryView() {
     m_historyIndex = -1;
+    m_historyCodePage.reset();
     calculateCellSize();
     updateGeometry();
     updateCursorWidget();

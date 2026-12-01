@@ -241,6 +241,10 @@ Browse, upload, and download files from the IBM i Integrated File System (IFS). 
 
 Open multiple connections in tabs. Each session has its own settings, theme, and connection profile. Sessions can be duplicated, renamed, and persist across restarts.
 
+Use **View → Export History…** to save the active tab's recorded screens as
+JSON. **View → Import History…** replaces the active tab's history. Use History
+Back and Forward to browse the imported screens.
+
 In **Connect… → Saved Sessions**, use **Export Profile…** and **Import Profile…**
 to move connection profiles between workstations. Exports omit credentials,
 session variables, and startup script contents. If the profile refers to local

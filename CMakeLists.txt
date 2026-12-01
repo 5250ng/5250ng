@@ -127,6 +127,7 @@ set(CORE_SOURCES
     src/core/hotspot_detector.cpp
     src/core/hotspot_detector.h
     src/core/screen_history.cpp
+    src/core/screen_history_json.cpp
     src/core/screen_history.h
     src/core/macro_recorder.cpp
     src/core/macro_recorder.h
@@ -529,6 +530,7 @@ if(BUILD_TESTS)
     add_tn5250_test(test_screen_buffer tests/unit/test_screen_buffer.cpp)
     add_tn5250_test(test_screen_history_snapshots tests/unit/test_screen_history_snapshots.cpp)
     add_tn5250_test(test_history_view tests/unit/test_history_view.cpp)
+    add_tn5250_test(test_history_json tests/unit/test_history_json.cpp)
 
     add_tn5250_test(test_system_name tests/unit/test_system_name.cpp)
     add_tn5250_test(test_keyboard_encoder tests/unit/test_keyboard_encoder.cpp)
