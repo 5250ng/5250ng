@@ -35,6 +35,7 @@
 #include <QGroupBox>
 #include <QSplitter>
 #include <QUrl>
+#include <QtUiStyle/StyledFileDialog.h>
 #include <QtUiStyle/StyledInputDialog.h>
 #include <QtUiStyle/StyledMessageBox.h>
 
@@ -112,6 +113,16 @@ void ConnectDialog::setupUI() {
     sessionButtonsLayout->addWidget(m_loadSessionButton);
     sessionButtonsLayout->addWidget(m_deleteSessionButton);
     sessionLayout->addLayout(sessionButtonsLayout);
+    auto *transferLayout = new QHBoxLayout();
+    auto *importSessionButton = new QPushButton("Import Profile...", this);
+    m_exportSessionButton = new QPushButton("Export Profile...", this);
+    m_exportSessionButton->setEnabled(false);
+    transferLayout->addWidget(importSessionButton);
+    transferLayout->addWidget(m_exportSessionButton);
+    sessionLayout->addLayout(transferLayout);
+    connect(importSessionButton, &QPushButton::clicked, this, &ConnectDialog::onImportSessionClicked);
+    connect(m_exportSessionButton, &QPushButton::clicked, this, &ConnectDialog::onExportSessionClicked);
+
 
     sessionGroup->setLayout(sessionLayout);
     const int savedSessionsPage = addPage(sessionGroup);
@@ -722,7 +733,7 @@ void ConnectDialog::loadSession(const QString &sessionName) {
 
 bool ConnectDialog::isSavedSessionName(const QString &name) {
     return !name.isEmpty() && name != "Current Session"
-        && name != "Command Line Session";
+        && name != "Command Line Session" && name != "(New Session)";
 }
 
 bool ConnectDialog::promptSaveSessionAs(QWidget *parent, session::SessionConfig &config) {
@@ -817,6 +828,7 @@ void ConnectDialog::saveCurrentAsSession() {
         m_sessionCombo->setCurrentText(sessionName);
     }
     m_deleteSessionButton->setEnabled(true);
+    m_exportSessionButton->setEnabled(true);
     qt_ui_style::StyledMessageBox::information(
         this, "Save Session",
         QString("Session '%1' saved successfully.").arg(sessionName)
@@ -906,7 +918,80 @@ void ConnectDialog::onLoadSessionClicked() {
     loadSession(sessionName);
 }
 
+void ConnectDialog::onImportSessionClicked() {
+    const QString title = "Import Session Profile";
+    const QString path = qt_ui_style::StyledFileDialog::getOpenFileName(
+        this, title, QString(), "Session profiles (*.json);;All files (*)");
+    if (path.isEmpty())
+        return;
+
+    session::SessionConfig config;
+    QString error;
+    QStringList dependencies;
+    if (!session::SessionManager::readImportedSession(path, config, dependencies, error)) {
+        qt_ui_style::StyledMessageBox::warning(this, title, error);
+        return;
+    }
+    if (!deviceSupportsScreenSize(this, title, config))
+        return;
+
+    if (!isSavedSessionName(config.name()) || session::SessionManager().sessionExists(config.name())) {
+        bool ok = false;
+        const QString name = qt_ui_style::StyledInputDialog::getText(
+            this, title, "This name is in use or reserved. Choose a new profile name.",
+            QLineEdit::Normal, config.name() + " (imported)", &ok).trimmed();
+        if (!ok || name.isEmpty())
+            return;
+        config.setName(name);
+    }
+
+    session::SessionManager manager;
+    if (!isSavedSessionName(config.name()) || manager.sessionExists(config.name())) {
+        qt_ui_style::StyledMessageBox::warning(this, title, "That profile name is in use or reserved.");
+        return;
+    }
+    if (!manager.saveSession(config)) {
+        qt_ui_style::StyledMessageBox::warning(this, title, "Could not save the imported profile.");
+        return;
+    }
+
+    if (m_sessionCombo->findText(config.name()) < 0)
+        m_sessionCombo->addItem(config.name());
+    m_sessionCombo->setCurrentText(config.name());
+
+    QString message = QString("Imported profile \"%1\".").arg(config.name());
+    if (!dependencies.isEmpty()) {
+        message += "\n\nConfigure these files on this workstation before connecting:\n";
+        message += dependencies.join('\n');
+    }
+    // The dependency paths come from the file and must render as plain text.
+    qt_ui_style::StyledMessageBox::information(
+        this, title, "<p>" + message.toHtmlEscaped().replace('\n', "<br>") + "</p>");
+}
+
+void ConnectDialog::onExportSessionClicked() {
+    const QString name = m_sessionCombo->currentText();
+    if (!isSavedSessionName(name))
+        return;
+
+    const QString title = "Export Session Profile";
+    const QString path = qt_ui_style::StyledFileDialog::getSaveFileName(
+        this, title, QDir::home().filePath("5250ng-session.json"), "Session profiles (*.json)");
+    if (path.isEmpty())
+        return;
+
+    session::SessionManager manager;
+    QString error;
+    if (!manager.exportSession(name, path, error)) {
+        qt_ui_style::StyledMessageBox::warning(this, title, error);
+        return;
+    }
+    qt_ui_style::StyledMessageBox::information(this, title,
+        "Profile exported. Credentials, session variables, and startup script contents are excluded.");
+}
+
 void ConnectDialog::onSessionComboChanged(const QString &sessionName) {
+    m_exportSessionButton->setEnabled(isSavedSessionName(sessionName));
     if (sessionName != "(New Session)") {
         loadSession(sessionName);
         m_deleteSessionButton->setEnabled(true);
@@ -1196,6 +1281,7 @@ void ConnectDialog::onDeleteSessionClicked() {
                 m_sessionCombo->removeItem(idx);
             }
             m_sessionCombo->setCurrentIndex(m_sessionCombo->findText("(New Session)"));
+            m_exportSessionButton->setEnabled(false);
         }
         // Start a new session from defaults rather than the deleted values
         m_currentConfig = session::SessionConfig();
