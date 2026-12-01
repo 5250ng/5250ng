@@ -45,6 +45,7 @@ class QAgentPanelWidget : public QWidget {
     explicit QAgentPanelWidget(QWidget *parent = nullptr);
 
     void setProvider(agent::Provider *provider);
+    void refreshProviderSettings();
     void setDisplayWidget(Q5250ScreenWidget *display);
     void setScreenContext(const QString &screenText);
     void appendUserMessage(const QString &text);
@@ -59,6 +60,7 @@ class QAgentPanelWidget : public QWidget {
 
   private:
     void setInputEnabled(bool enabled);
+    void applyProviderSettings();
     void submitMessage();
     void adjustFontSize(int delta);
     void showThinkingIndicator();
@@ -101,6 +103,8 @@ class QAgentPanelWidget : public QWidget {
     QPushButton *m_cancelButton;
 
     agent::Provider *m_provider = nullptr;
+    bool m_providerSettingsPending = false;
+    bool m_providerSettingsApplyQueued = false;
     Q5250ScreenWidget *m_displayWidget = nullptr;
     agent::AgentScriptRunner *m_scriptRunner = nullptr;
     agent::ScriptGeneratorSubagent *m_scriptGenerator = nullptr;
