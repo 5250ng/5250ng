@@ -229,8 +229,6 @@ QWidget *SettingsDialog::buildAgentPage() {
     m_agentApiKeyEdit->setEchoMode(QLineEdit::Password);
     m_agentApiKeyEdit->setPlaceholderText("Enter your API key...");
     keyRow->addWidget(m_agentApiKeyEdit, 1);
-    m_agentTestBtn = new QPushButton("Test", apiKeyPage);
-    keyRow->addWidget(m_agentTestBtn);
     apiKeyLayout->addLayout(keyRow);
     m_authStack->addWidget(apiKeyPage);
 
@@ -295,6 +293,9 @@ QWidget *SettingsDialog::buildAgentPage() {
     m_agentModelCombo = new QComboBox(page);
     modelRow->addWidget(m_agentModelCombo, 1);
     layout->addLayout(modelRow);
+
+    m_agentTestBtn = new QPushButton("Test Connection", page);
+    layout->addWidget(m_agentTestBtn, 0, Qt::AlignLeft);
 
     // Separator
     QFrame *sep2 = new QFrame(page);
@@ -372,6 +373,7 @@ QWidget *SettingsDialog::buildAgentPage() {
     int providerIdx = (cfg.activeProviderId() == "anthropic") ? 1 : 0;
     m_agentProviderCombo->setCurrentIndex(providerIdx);
     onAgentProviderChanged(providerIdx);
+    onAgentAuthTypeChanged(m_agentAuthTypeCombo->currentIndex());
 
     // Connections
     connect(m_agentProviderCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -866,13 +868,13 @@ void SettingsDialog::onAgentTestClicked() {
 
     connect(provider, &agent::Provider::responseReceived, this, [this, provider](const QString &) {
         m_agentTestBtn->setEnabled(true);
-        m_agentTestBtn->setText("Test");
+        m_agentTestBtn->setText("Test Connection");
         qt_ui_style::StyledMessageBox::information(this, "Test Connection", "Connection successful!");
         provider->deleteLater();
     });
     connect(provider, &agent::Provider::responseError, this, [this, provider](const QString &error) {
         m_agentTestBtn->setEnabled(true);
-        m_agentTestBtn->setText("Test");
+        m_agentTestBtn->setText("Test Connection");
         qt_ui_style::StyledMessageBox::warning(this, "Test Connection", "Connection failed:\n" + error);
         provider->deleteLater();
     });
