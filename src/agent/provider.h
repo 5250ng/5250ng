@@ -63,6 +63,8 @@ class Provider : public QObject {
   signals:
     void responseReceived(const QString &text);
     void responseError(const QString &error);
+    void authenticationFailed(const QString &error);
+    void tokenRefreshed();
     void streamingChunk(const QString &chunk);
     void toolCallReceived(const agent::ToolCall &call);
 

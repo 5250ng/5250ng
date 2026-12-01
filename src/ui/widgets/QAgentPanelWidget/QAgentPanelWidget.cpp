@@ -45,6 +45,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QUuid>
+#include <utility>
 
 namespace ui::widgets {
 
@@ -114,6 +115,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
         // the provider's request in flight, whose reply could otherwise be
         // shown, or run as a tool call, in the new conversation
         m_pendingToolCall.reset();
+        m_pendingAuthMessage.reset();
         if (m_scriptRunner && m_scriptRunner->isRunning())
             m_scriptRunner->stop();
         disconnectScriptGeneration();
@@ -254,18 +256,28 @@ void QAgentPanelWidget::submitMessage() {
     m_inputField->clear();
     emit messageSubmitted(text);
 
-    if (m_provider && m_provider->isConfigured()) {
-        setInputEnabled(false);
-        showThinkingIndicator();
-        QString systemContext = agent::AgentConfig::instance().systemPrompt();
-        if (!m_screenContext.isEmpty()) {
-            systemContext += "\n\n--- 5250 screen when the user sent their message ---\n";
-            systemContext += "This is a snapshot. Use read_screen for the current screen if available.\n";
-            systemContext += m_screenContext;
-        }
+    auto *oauth = m_provider ? qobject_cast<agent::OAuthAuth *>(m_provider->authMethod()) : nullptr;
+    const bool ready = m_provider && m_provider->isConfigured();
+    if (!ready && !(oauth && oauth->canRefresh())) {
+        appendError(oauth
+            ? "Sign in again in Settings → AI → Provider to use this OAuth provider."
+            : "Set up an AI provider in Settings → AI → Provider.");
+        return;
+    }
+
+    setInputEnabled(false);
+    showThinkingIndicator();
+    QString systemContext = agent::AgentConfig::instance().systemPrompt();
+    if (!m_screenContext.isEmpty()) {
+        systemContext += "\n\n--- 5250 screen when the user sent their message ---\n";
+        systemContext += "This is a snapshot. Use read_screen for the current screen if available.\n";
+        systemContext += m_screenContext;
+    }
+    if (ready) {
         m_provider->sendMessage(text, systemContext);
     } else {
-        appendError("Set up an AI provider in Settings \u2192 AI \u2192 Provider.");
+        m_pendingAuthMessage = AuthenticatedMessage{text, systemContext};
+        oauth->refreshAccessToken();
     }
 }
 
@@ -282,6 +294,7 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
         m_provider->cancel();
         m_provider->deleteLater();
         m_pendingToolCall.reset();
+        m_pendingAuthMessage.reset();
         if (m_scriptRunner && m_scriptRunner->isRunning())
             m_scriptRunner->stop();
         disconnectScriptGeneration();
@@ -307,13 +320,45 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
         });
         connect(m_provider, &agent::Provider::toolCallReceived, this,
                 &QAgentPanelWidget::onToolCallReceived);
+        connect(m_provider, &agent::Provider::tokenRefreshed, this, [this] {
+            auto pending = std::exchange(m_pendingAuthMessage, std::nullopt);
+            if (pending)
+                m_provider->sendMessage(pending->text, pending->context);
+        });
+        connect(m_provider, &agent::Provider::authenticationFailed, this, [this](const QString &error) {
+            const auto scroll = preserveTranscriptScroll(m_chatHistory);
+            const bool waiting = m_pendingAuthMessage.has_value();
+            if (waiting) {
+                m_pendingAuthMessage.reset();
+                removeThinkingIndicator();
+            }
+            appendError(error + " Sign in again in Settings → AI → Provider if the problem persists.");
+            if (waiting)
+                setInputEnabled(true);
+        });
     }
 }
 
 void QAgentPanelWidget::refreshProviderSettings() {
+    bool retireOAuth = false;
     if (m_provider) {
-        if (auto *oauth = qobject_cast<agent::OAuthAuth *>(m_provider->authMethod()))
-            oauth->stopRefreshing();
+        if (auto *oauth = qobject_cast<agent::OAuthAuth *>(m_provider->authMethod())) {
+            const auto &config = agent::AgentConfig::instance();
+            const bool anthropic = m_provider->id() == "anthropic";
+            const auto authType = anthropic ? config.anthropicAuthType() : config.openaiAuthType();
+            const auto desired = anthropic ? config.anthropicOAuthConfig() : config.openaiOAuthConfig();
+            retireOAuth = m_provider->id() != config.activeProviderId() ||
+                authType != agent::AuthType::OAuth || !oauth->usesStoredCredentialsFor(desired);
+            if (retireOAuth)
+                oauth->stopRefreshing();
+        }
+    }
+    if (retireOAuth && m_pendingAuthMessage) {
+        const auto scroll = preserveTranscriptScroll(m_chatHistory);
+        m_pendingAuthMessage.reset();
+        removeThinkingIndicator();
+        appendError("Authentication settings changed. Send the message again.");
+        m_inputField->setEnabled(true);
     }
     m_providerSettingsPending = true;
     if (m_inputField->isEnabled() && !m_pendingToolCall)

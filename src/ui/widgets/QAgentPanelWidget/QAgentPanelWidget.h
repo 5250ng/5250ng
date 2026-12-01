@@ -107,6 +107,11 @@ class QAgentPanelWidget : public QWidget {
     agent::Provider *m_provider = nullptr;
     bool m_providerSettingsPending = false;
     bool m_providerSettingsApplyQueued = false;
+    struct AuthenticatedMessage {
+        QString text;
+        QString context;
+    };
+    std::optional<AuthenticatedMessage> m_pendingAuthMessage;
     Q5250ScreenWidget *m_displayWidget = nullptr;
     bool m_terminalConnected = false;
     agent::AgentScriptRunner *m_scriptRunner = nullptr;

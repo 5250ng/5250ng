@@ -24,6 +24,7 @@
 #include <QtUiStyle/BaseFramelessDialog.h>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -92,6 +93,8 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     void onOAuthSignOutClicked();
     void finishOAuthSignIn(bool deferDeletion = false);
     void updateOAuthStatus();
+    agent::OAuthConfig oauthFields() const;
+    bool savedTokenMatchesOAuthFields(const QString &providerId, QDateTime &expiresAt) const;
     void onMacrosSaveClicked();
     void saveScriptEditorSettings();
     void saveScriptExecutionSettings();
