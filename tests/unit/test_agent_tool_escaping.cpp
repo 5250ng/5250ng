@@ -29,6 +29,7 @@
 #include <QStandardPaths>
 #include <QTextBrowser>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest/QtTest>
 #include <filesystem>
 
@@ -65,6 +66,8 @@ class TestAgentToolEscaping : public QObject {
     void cleanup();
 
     void typeTextIsTypedLiterally();
+    void inputBecomingErrorLockedFailsTheScript_data();
+    void inputBecomingErrorLockedFailsTheScript();
     void sendKeysQuotedTextAndArrowKeys();
     void writeFileIsByteExact();
     void fileApprovalShowsAbsoluteTargetAndFullContent();
@@ -141,6 +144,26 @@ void TestAgentToolEscaping::typeTextIsTypedLiterally() {
     const agent::ToolResult r = runTool(agent::kToolTypeText, {{"text", text}});
     QVERIFY2(r.success, qPrintable(r.output));
     QCOMPARE(fieldText(), text);
+}
+
+void TestAgentToolEscaping::inputBecomingErrorLockedFailsTheScript_data() {
+    QTest::addColumn<QString>("action");
+    QTest::newRow("type") << QString("TYPE \"should not be typed\"");
+    QTest::newRow("aid") << QString("PRESS ENTER");
+}
+
+void TestAgentToolEscaping::inputBecomingErrorLockedFailsTheScript() {
+    QFETCH(QString, action);
+    QTimer::singleShot(20, m_screen, [this] {
+        m_screen->setKeyboardState(KeyboardState::ErrorLocked);
+    });
+    QSignalSpy sent(m_screen, &ui::widgets::Q5250ScreenWidget::inputReady);
+    const auto result = runTool(agent::kToolRunScript,
+        {{"script", "WAIT 80\n" + action + "\n"}});
+    QVERIFY(!result.success);
+    QVERIFY(result.output.contains("keyboard is in an error state"));
+    QVERIFY(fieldText().isEmpty());
+    QCOMPARE(sent.count(), 0);
 }
 
 void TestAgentToolEscaping::sendKeysQuotedTextAndArrowKeys() {
