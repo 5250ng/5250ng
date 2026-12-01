@@ -421,12 +421,12 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter) {
     }
 
     // Hotspot underlines
-    if (m_hotspotDetector.isEnabled()) {
+    if (m_hotspotDetector.isEnabled() && !isViewingHistory()) {
         renderHotspots(painter);
     }
 
     // Cursor rules overlay (dashed crosshair aligned with cursor cell)
-    if (m_showCursorRules) {
+    if (m_showCursorRules && !isViewingHistory()) {
         renderCursorRules(painter);
     }
 
@@ -582,7 +582,7 @@ QPoint Q5250ScreenWidget::screenOffset() const {
     }
 
     // Use floating-point cell dimensions for precise centering
-    int screenWidth = qRound(m_cellWidthF * m_screenBuffer->cols());
+    int screenWidth = qRound(m_cellWidthF * displayedGridSize().width());
 
     QSize widgetSize = size();
     int offsetX = (widgetSize.width() - screenWidth) / 2;
@@ -623,8 +623,9 @@ QPoint Q5250ScreenWidget::screenToCell(const QPoint &screenPos) const {
         return low;
     };
 
-    const int col = cellAtPixel(pixel.x(), m_cellWidthF, m_screenBuffer->cols());
-    const int row = cellAtPixel(pixel.y(), m_cellHeightF, m_screenBuffer->rows());
+    const QSize grid = displayedGridSize();
+    const int col = cellAtPixel(pixel.x(), m_cellWidthF, grid.width());
+    const int row = cellAtPixel(pixel.y(), m_cellHeightF, grid.height());
     return col < 0 || row < 0 ? QPoint(-1, -1) : QPoint(col, row);
 }
 
@@ -678,8 +679,9 @@ void Q5250ScreenWidget::renderCellGrid(QPainter &painter) {
         return;
     }
 
-    int rows = m_screenBuffer->rows();
-    int cols = m_screenBuffer->cols();
+    const QSize grid = displayedGridSize();
+    const int rows = grid.height();
+    const int cols = grid.width();
 
     int screenWidth = qRound(m_cellWidthF * cols);
     int screenHeight = qRound(m_cellHeightF * rows);
@@ -928,6 +930,10 @@ void Q5250ScreenWidget::pushScreenToHistory() {
 void Q5250ScreenWidget::viewHistoryScreen(int index) {
     if (index < 0 || index >= m_screenHistory.count()) return;
     m_historyIndex = index;
+    calculateCellSize();
+    updateGeometry();
+    updateCursorWidget();
+    emit cellSizeChanged();
     emit historyViewChanged(index, m_screenHistory.count());
     update();
 }
@@ -936,13 +942,29 @@ void Q5250ScreenWidget::viewHistoryScreen(int index) {
  * @brief The buffer the screen paints: the snapshot being viewed in history
  * view, otherwise the live screen.
  */
-const ScreenBuffer *Q5250ScreenWidget::displayedBuffer() {
+const core::ScreenSnapshot *Q5250ScreenWidget::viewedSnapshot() const {
     if (!isViewingHistory() || m_historyIndex >= m_screenHistory.count())
+        return nullptr;
+    const core::ScreenSnapshot &snapshot = m_screenHistory.at(m_historyIndex);
+    const qsizetype cells = qsizetype(snapshot.rows) * snapshot.cols;
+    if (cells <= 0 || snapshot.rawCells.size() != cells * qsizetype(sizeof(ScreenCell)))
+        return nullptr;
+    return &snapshot;
+}
+
+QSize Q5250ScreenWidget::displayedGridSize() const {
+    if (const auto *snapshot = viewedSnapshot())
+        return QSize(snapshot->cols, snapshot->rows);
+    if (m_screenBuffer)
+        return QSize(m_screenBuffer->cols(), m_screenBuffer->rows());
+    return QSize();
+}
+
+const ScreenBuffer *Q5250ScreenWidget::displayedBuffer() {
+    const auto *snapshot = viewedSnapshot();
+    if (!snapshot)
         return m_screenBuffer;
-    const core::ScreenSnapshot &snap = m_screenHistory.at(m_historyIndex);
-    const qsizetype cells = qsizetype(snap.rows) * snap.cols;
-    if (cells <= 0 || snap.rawCells.size() != cells * qsizetype(sizeof(ScreenCell)))
-        return m_screenBuffer;
+    const auto &snap = *snapshot;
     if (!m_historyBuffer)
         m_historyBuffer = new ScreenBuffer(snap.rows, snap.cols, this);
     else if (m_historyBuffer->rows() != snap.rows || m_historyBuffer->cols() != snap.cols)
@@ -961,6 +983,10 @@ const ScreenBuffer *Q5250ScreenWidget::displayedBuffer() {
  */
 void Q5250ScreenWidget::exitHistoryView() {
     m_historyIndex = -1;
+    calculateCellSize();
+    updateGeometry();
+    updateCursorWidget();
+    emit cellSizeChanged();
     emit historyViewChanged(-1, m_screenHistory.count());
     update();
 }

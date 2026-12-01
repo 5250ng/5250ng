@@ -56,7 +56,7 @@ void Q5250ScreenWidget::updateCursorWidget() {
     if (!m_cursorWidget || !m_screenBuffer) {
         return;
     }
-    if (!m_cursorEnabled) {
+    if (!m_cursorEnabled || isViewingHistory()) {
         m_cursorWidget->setVisible(false);
         return;
     }

@@ -19,6 +19,7 @@
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QMouseEvent>
 #include <QtTest/QtTest>
 
 using ui::widgets::KeyboardState;
@@ -43,6 +44,7 @@ class TestHistoryView : public QObject {
     void testInputRefusedWhileViewing();
     void testClickDoesNotMoveLiveCursor();
     void testClickUsesRenderedCellBounds();
+    void testWideSnapshotFitsAndCanBeSelected();
     void testDroppedSnapshotReturnsToLiveScreen();
 
   private:
@@ -177,6 +179,37 @@ void TestHistoryView::testClickUsesRenderedCellBounds() {
     QVERIFY(margin > 0);
     QTest::mouseClick(m_widget, Qt::LeftButton, Qt::NoModifier, QPoint(margin - 1, 30));
     QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(1, 0));
+}
+
+void TestHistoryView::testWideSnapshotFitsAndCanBeSelected() {
+    m_widget->setCursorEnabled(false);
+    m_widget->setGridMode(ui::themes::TerminalTheme::Wide);
+    m_widget->resize(840, 480);
+    m_widget->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_widget));
+
+    m_widget->setScreenSize(27, 132);
+    drawScreen(QString(130, ' ') + "AB");
+    const auto original = paint();
+    m_widget->setScreenSize(24, 80);
+    drawScreen("LIVE");
+
+    m_widget->viewHistoryScreen(1);
+    QCOMPARE(m_widget->cellWidthF(), qreal(840) / 132);
+    QCOMPARE(paint(), original);
+
+    const QPoint start(830, 5);
+    const QPoint end(838, 5);
+    QTest::mousePress(m_widget, Qt::LeftButton, Qt::NoModifier, start);
+    QMouseEvent move(QEvent::MouseMove, end, m_widget->mapToGlobal(end),
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_widget, &move);
+    QTest::mouseRelease(m_widget, Qt::LeftButton, Qt::NoModifier, end);
+    m_widget->copySelection();
+    QCOMPARE(QApplication::clipboard()->text(), QString("AB"));
+
+    m_widget->exitHistoryView();
+    QCOMPARE(m_widget->cellWidthF(), qreal(840) / 80);
 }
 
 void TestHistoryView::testClickDoesNotMoveLiveCursor() {
