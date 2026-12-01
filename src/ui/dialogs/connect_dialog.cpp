@@ -15,7 +15,6 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "connect_dialog.h"
-#include "ui/themes/manager.h"
 #include "ui/widgets/QScriptEditorWidget/ScriptSyntaxHighlighter.h"
 #include "5250script/script_parser.h"
 #include "5250script/script_utils.h"
@@ -27,6 +26,7 @@
 #include "ui/themes/terminal_theme_manager.h"
 #include <QDesktopServices>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -40,6 +40,32 @@
 #include <QtUiStyle/StyledFileDialog.h>
 #include <QtUiStyle/StyledInputDialog.h>
 #include <QtUiStyle/StyledMessageBox.h>
+
+namespace {
+
+class StartupScriptPreview : public QPlainTextEdit {
+  public:
+    explicit StartupScriptPreview(QWidget *parent)
+        : QPlainTextEdit(parent), m_highlighter(new ui::widgets::ScriptSyntaxHighlighter(document())) {
+        syncPalette();
+    }
+
+  protected:
+    void changeEvent(QEvent *event) override {
+        QPlainTextEdit::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)
+            syncPalette();
+    }
+
+  private:
+    void syncPalette() {
+        m_highlighter->setDarkPalette(palette().color(QPalette::Base).lightness() < 128);
+    }
+
+    ui::widgets::ScriptSyntaxHighlighter *m_highlighter;
+};
+
+} // namespace
 
 // A custom device type that names a known model cannot show a larger screen
 // than that model supports (issue #411). Warns and returns false when the
@@ -456,16 +482,9 @@ void ConnectDialog::setupUI() {
     m_scriptOnReconnectCheck->setChecked(true);
     scriptLayout->addRow("", m_scriptOnReconnectCheck);
 
-    m_scriptPreview = new QPlainTextEdit(this);
+    m_scriptPreview = new StartupScriptPreview(this);
     m_scriptPreview->setObjectName("startupScriptPreview");
     m_scriptPreview->setAccessibleName("Startup script preview");
-    auto *previewHighlighter = new ui::widgets::ScriptSyntaxHighlighter(m_scriptPreview->document());
-    const auto syncPreviewColors = [preview = m_scriptPreview, previewHighlighter] {
-        previewHighlighter->setDarkPalette(preview->palette().color(QPalette::Base).lightness() < 128);
-    };
-    syncPreviewColors();
-    connect(&ui::themes::ThemeManager::instance(), &ui::themes::ThemeManager::themeChanged,
-            m_scriptPreview, syncPreviewColors);
     m_scriptPreview->setReadOnly(true);
     m_scriptPreview->setLineWrapMode(QPlainTextEdit::NoWrap);
     m_scriptPreview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
