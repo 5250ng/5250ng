@@ -250,6 +250,10 @@ void OpenAiProvider::processResponseBody(const QByteArray &responseData) {
             emit responseError(QStringLiteral("The response was cut off (%1) before its tool call "
                                               "was complete; the tool call was not run.")
                                    .arg(finishReason.isEmpty() ? QStringLiteral("no finish reason") : finishReason));
+        } else if (finishReason == "length") {
+            if (!content.isEmpty())
+                emit responseReceived(content);
+            emit responseError("The reply reached a token limit and may be incomplete.");
         } else if (content.isEmpty()) {
             emit responseError(QStringLiteral("No response from %1.").arg(displayName()));
         } else {
