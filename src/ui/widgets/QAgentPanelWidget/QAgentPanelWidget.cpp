@@ -35,6 +35,8 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QPointer>
+#include <QScopeGuard>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QShortcut>
@@ -47,8 +49,19 @@ namespace ui::widgets {
 // Helpers
 // ---------------------------------------------------------------------------
 
+static auto preserveTranscriptScroll(QTextBrowser *browser) {
+    QPointer<QScrollBar> scrollBar(browser->verticalScrollBar());
+    const int position = scrollBar->value();
+    const bool followEnd = position == scrollBar->maximum();
+    return qScopeGuard([scrollBar, position, followEnd] {
+        if (scrollBar)
+            scrollBar->setValue(followEnd ? scrollBar->maximum() : position);
+    });
+}
+
 static void appendHtml(QTextBrowser *browser, const QString &html) {
-    QTextCursor cursor = browser->textCursor();
+    const auto scroll = preserveTranscriptScroll(browser);
+    QTextCursor cursor(browser->document());
     cursor.movePosition(QTextCursor::End);
     if (!browser->document()->isEmpty()) {
         cursor.insertBlock();
@@ -58,9 +71,6 @@ static void appendHtml(QTextBrowser *browser, const QString &html) {
         cursor.setBlockFormat(spacer);
     }
     cursor.insertHtml(html);
-    browser->setTextCursor(cursor);
-    browser->verticalScrollBar()->setValue(
-        browser->verticalScrollBar()->maximum());
 }
 
 // ---------------------------------------------------------------------------
@@ -275,11 +285,13 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
     m_provider = provider;
     if (m_provider) {
         connect(m_provider, &agent::Provider::responseReceived, this, [this](const QString &text) {
+            const auto scroll = preserveTranscriptScroll(m_chatHistory);
             removeThinkingIndicator();
             appendAssistantMessage(text);
             setInputEnabled(true);
         });
         connect(m_provider, &agent::Provider::responseError, this, [this](const QString &error) {
+            const auto scroll = preserveTranscriptScroll(m_chatHistory);
             removeThinkingIndicator();
             appendError(error);
             setInputEnabled(true);
@@ -494,6 +506,7 @@ void QAgentPanelWidget::onAnchorClicked(const QUrl &url) {
 // ---------------------------------------------------------------------------
 
 void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
     removeThinkingIndicator();
 
     // Display any text the LLM emitted alongside the tool call
@@ -1656,7 +1669,8 @@ void QAgentPanelWidget::showThinkingIndicator() {
     auto &tm = ui::themes::ThemeManager::instance();
     QString labelColor = tm.color("agent.assistant.label", "#50c878");
 
-    QTextCursor cursor = m_chatHistory->textCursor();
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
+    QTextCursor cursor(m_chatHistory->document());
     cursor.movePosition(QTextCursor::End);
     if (!m_chatHistory->document()->isEmpty())
         cursor.insertBlock();
@@ -1665,8 +1679,6 @@ void QAgentPanelWidget::showThinkingIndicator() {
     cursor.insertHtml(
         QStringLiteral("<i style='color:%1;'>Assistant is thinking.</i>")
             .arg(labelColor));
-    m_chatHistory->verticalScrollBar()->setValue(
-        m_chatHistory->verticalScrollBar()->maximum());
 
     m_thinkingDots = 1;
     m_thinkingTimer->start();
