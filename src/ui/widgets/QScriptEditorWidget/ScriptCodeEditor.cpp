@@ -291,23 +291,39 @@ void ScriptCodeEditor::updateCompletion(bool explicitRequest) {
     const QTextBlock block = cursor.block();
     const auto result = core::scripting::complete(toPlainText(), block.blockNumber() + 1,
                                                   cursor.positionInBlock());
+    const QString line = block.text();
     // A space typed into indentation is not a request for statements
-    const bool onlyIndentation = block.text().left(cursor.positionInBlock()).trimmed().isEmpty();
-    if (result.items.isEmpty() || (!explicitRequest && result.prefix.isEmpty() && onlyIndentation)) {
+    const bool onlyIndentation = line.left(cursor.positionInBlock()).trimmed().isEmpty();
+    if (cursor.hasSelection() || result.items.isEmpty() ||
+        (!explicitRequest && result.prefix.isEmpty() && onlyIndentation)) {
+        m_completionRevision = -1;
         m_completer->popup()->hide();
         return;
     }
 
+    int end = cursor.positionInBlock();
+    while (end < line.size() && (line[end].isLetterOrNumber() || line[end] == '_'))
+        ++end;
+    int next = end;
+    while (next < line.size() && line[next].isSpace())
+        ++next;
+    const bool followedByArguments = next < line.size() && line[next] == '(';
+
     m_completionModel->clear();
     for (const auto &item : result.items) {
         auto *row = new QStandardItem(item.label);
-        row->setData(item.insertText, Qt::UserRole);
+        const bool keepArguments = followedByArguments &&
+            item.kind == core::scripting::CompletionItem::Kind::Function;
+        row->setData(keepArguments ? item.label : item.insertText, Qt::UserRole);
         if (!item.detail.isEmpty())
             row->setToolTip(item.detail);
         row->setEditable(false);
         m_completionModel->appendRow(row);
     }
     m_completionStart = block.position() + result.replaceStart;
+    m_completionEnd = block.position() + end;
+    m_completionCaret = cursor.position();
+    m_completionRevision = document()->revision();
 
     QAbstractItemView *popup = m_completer->popup();
     QRect rect = cursorRect();
@@ -318,6 +334,11 @@ void ScriptCodeEditor::updateCompletion(bool explicitRequest) {
 
 void ScriptCodeEditor::insertCompletion(const QString &insertText) {
     QTextCursor cursor = textCursor();
+    if (document()->revision() != m_completionRevision ||
+        cursor.position() != m_completionCaret || cursor.hasSelection())
+        return;
+
+    cursor.setPosition(m_completionEnd);
     cursor.setPosition(m_completionStart, QTextCursor::KeepAnchor);
     cursor.insertText(insertText);
 
