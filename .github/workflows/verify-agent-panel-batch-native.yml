@@ -1,0 +1,63 @@
+name: Verify the agent panel on Windows and macOS
+on:
+  push:
+    branches: [verify-agent-panel-batch-native]
+permissions:
+  contents: read
+jobs:
+  macos:
+    name: Agent panel on macOS Intel
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.3'
+          host: mac
+          target: desktop
+          arch: clang_64
+          cache: true
+      - run: brew install openssl@3 cmake
+      - name: Configure tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            '-DCMAKE_CXX_FLAGS_RELEASE=-O0 -DNDEBUG'
+      - name: Build affected tests
+        run: cmake --build build --parallel 4 --target test_agent_tool_escaping test_agent_clear test_local_ai_provider test_reconnect_keeps_tab
+      - name: Run affected tests
+        run: ctest --test-dir build --output-on-failure --timeout 120 -R '^(test_agent_tool_escaping|test_agent_clear|test_local_ai_provider|test_reconnect_keeps_tab)$'
+  windows:
+    name: Agent panel on Windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          cache: true
+      - name: Configure with the runner's OpenSSL SDK
+        run: |
+          cmake -S . -B build -A x64 -DBUILD_TESTS=ON "-DOPENSSL_ROOT_DIR=$env:ProgramFiles\OpenSSL" "-DCMAKE_CXX_FLAGS=/MP"
+      - name: Build affected tests
+        run: cmake --build build --parallel 4 --config Release --target test_agent_tool_escaping test_agent_clear test_local_ai_provider test_reconnect_keeps_tab
+      - name: Run affected tests
+        run: |
+          ctest --test-dir build -C Release --output-on-failure --timeout 120 -R '^(test_agent_tool_escaping|test_agent_clear|test_local_ai_provider|test_reconnect_keeps_tab)$'
+          $result = $LASTEXITCODE
+          if ($result -ne 0) {
+            $env:QTEST_FUNCTION_TIMEOUT = '20000'
+            Push-Location build/Release
+            foreach ($test in @('test_agent_tool_escaping', 'test_agent_clear', 'test_local_ai_provider', 'test_reconnect_keeps_tab')) {
+              & ".\$test.exe" -o "$test.log,txt"
+              if (Test-Path "$test.log") { Get-Content "$test.log" }
+            }
+            Pop-Location
+          }
+          exit $result
