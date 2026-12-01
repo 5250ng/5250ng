@@ -166,7 +166,10 @@ class TestLocalAiProvider : public QObject {
         QCOMPARE(request.headers.value("authorization"), QString("Bearer local-key"));
         const auto payload = QJsonDocument::fromJson(request.body).object();
         QCOMPARE(payload.value("model").toString(), QString("script-model"));
-        const auto text = payload.value("messages").toArray().last().toObject().value("content").toString();
+        const auto messages = payload.value("messages").toArray();
+        const auto systemPrompt = messages.first().toObject().value("content").toString();
+        QVERIFY(systemPrompt.contains("Do not use PAUSE or INPUT in an agent script."));
+        const auto text = messages.last().toObject().value("content").toString();
         QVERIFY(text.contains("sample screen"));
     }
 
