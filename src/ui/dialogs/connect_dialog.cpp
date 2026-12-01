@@ -256,7 +256,7 @@ void ConnectDialog::setupUI() {
     m_connectTimeoutSpin->setRange(session::SessionConfig::kMinConnectTimeoutSeconds,
                                    session::SessionConfig::kMaxConnectTimeoutSeconds);
     m_connectTimeoutSpin->setSuffix(" s");
-    m_connectTimeoutSpin->setToolTip("How long to wait for the connection and TLS handshake");
+    m_connectTimeoutSpin->setToolTip("Timeout for TCP/TLS setup and, separately, for Telnet negotiation");
     reliabilityLayout->addRow("Connect timeout:", m_connectTimeoutSpin);
 
     m_keepaliveSpin = new QSpinBox(this);
