@@ -14,10 +14,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "agent/config.h"
 #include "session/config.h"
 #include "ui/main_window.h"
 
 #include <QAction>
+#include <QLabel>
+#include <QScopeGuard>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTcpServer>
@@ -79,6 +83,56 @@ class TestMenuCheckState : public QObject {
         QVERIFY(!rules->isChecked());
         QAction *hotspots = action(window, "&Hotspots");
         QVERIFY(hotspots && !hotspots->isEnabled());
+    }
+
+    void mcpListenFailureClearsCheckedState() {
+        QTcpServer blocker;
+        QVERIFY(blocker.listen(QHostAddress::LocalHost, 0));
+        auto &cfg = agent::AgentConfig::instance();
+        QSettings settings;
+        const QString key = QStringLiteral("AI/mcpServerPort");
+        const auto previousPort = settings.value(key);
+        const auto reset = qScopeGuard([&] {
+            if (previousPort.isValid())
+                settings.setValue(key, previousPort);
+            else
+                settings.remove(key);
+            cfg.setMcpServerEnabled(false);
+            cfg.load();
+        });
+        settings.setValue(key, blocker.serverPort());
+
+        QString errorMessage;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &dismiss, [&] {
+            auto *dialog = QApplication::activeModalWidget();
+            if (!dialog || dialog->windowTitle() != "MCP Server")
+                return;
+            for (auto *label : dialog->findChildren<QLabel *>())
+                errorMessage += label->text();
+            dialog->close();
+        });
+        dismiss.start(20);
+
+        cfg.setMcpServerEnabled(true); // As with --enable-mcp-server on startup.
+        MainWindow window;
+        QAction *enabled = action(window, "&Enabled");
+        QVERIFY(enabled);
+        QVERIFY(!enabled->isChecked());
+        QVERIFY(!cfg.mcpServerEnabled());
+        QTRY_VERIFY(errorMessage.contains("MCP server failed to start"));
+
+        errorMessage.clear();
+        enabled->trigger();
+        QVERIFY(!enabled->isChecked());
+        QVERIFY(!cfg.mcpServerEnabled());
+        QTRY_VERIFY(errorMessage.contains("MCP server failed to start"));
+
+        blocker.close();
+        enabled->trigger();
+        QVERIFY(enabled->isChecked());
+        QVERIFY(cfg.mcpServerEnabled());
+        enabled->trigger();
     }
 
   private:

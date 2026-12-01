@@ -232,6 +232,7 @@ class MainWindow : public MainWindowBase {
     // The saved profile of the tab's session as serialized JSON, or empty
     static QByteArray savedProfileJson(const Session *s);
 
+    void setMcpServerEnabled(bool enabled);
     void runStartupScript(Session *session);
     void scheduleStartupScript(Session *session);
     void applyThemeToSession(Session *session, const QString &themeId);
