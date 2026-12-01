@@ -82,7 +82,10 @@ class ScriptCodeEditor : public QPlainTextEdit {
     ScriptSyntaxHighlighter *m_highlighter = nullptr;
     QCompleter *m_completer = nullptr;
     QStandardItemModel *m_completionModel = nullptr;
-    int m_completionStart = 0;  // document position the completion replaces from
+    int m_completionStart = 0;
+    int m_completionEnd = 0;
+    int m_completionCaret = 0;
+    int m_completionRevision = -1;
     QTimer *m_lintTimer = nullptr;
     QVector<core::scripting::Diagnostic> m_diagnostics;
 };
