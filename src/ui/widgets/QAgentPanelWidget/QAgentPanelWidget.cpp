@@ -27,6 +27,7 @@
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
+#include "ui/widgets/QScriptEditorWidget/ScriptSyntaxHighlighter.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -455,7 +456,7 @@ void QAgentPanelWidget::appendScriptBlock(const QString &script) {
     QString codeBg   = tm.color("agent.code.background", "#1a1a2e");
     QString codeText = tm.color("agent.code.text", "#d4d4d4");
 
-    QString escaped = script.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+    const QString escaped = ScriptSyntaxHighlighter::scriptToHtml(script, QColor(codeBg));
 
     QString html = QStringLiteral(
         "<table width='100%' cellpadding='8' cellspacing='0'>"
@@ -486,9 +487,12 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         ? QStringLiteral("\xe2\x96\xb6")   // ▶
         : QStringLiteral("\xe2\x96\xbc");   // ▼
 
-    QString content = block.collapsed
-        ? collapsedBlockPreviewHtml(block.fullHtml, codeBg, codeText, labelClr, blockId)
-        : block.fullHtml;
+    const QString fullHtml = block.highlightScript
+        ? ScriptSyntaxHighlighter::scriptToHtml(block.content, QColor(codeBg))
+        : block.content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+    const QString content = block.collapsed
+        ? collapsedBlockPreviewHtml(fullHtml, codeBg, codeText, labelClr, blockId)
+        : fullHtml;
 
     return QStringLiteral(
         "<table width='100%' cellpadding='6' cellspacing='0'>"
@@ -507,11 +511,13 @@ QString QAgentPanelWidget::registerCopyLink(const QString &text) {
     return QStringLiteral("agent-copy:") + id;
 }
 
-void QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content) {
+void QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content,
+                                               bool highlightScript) {
     int blockId = m_nextBlockId++;
     CollapsibleBlock block;
     block.title = title;
-    block.fullHtml = content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+    block.content = content;
+    block.highlightScript = highlightScript;
     block.copyUrl = registerCopyLink(content);
     block.collapsed = true;
     m_collapsibleBlocks.insert(blockId, block);
@@ -870,7 +876,7 @@ void QAgentPanelWidget::disconnectScriptGeneration() {
 void QAgentPanelWidget::onScriptGenerated(const QString &toolCallId,
                                           const QString &script) {
     // Show subagent output in a collapsible block (folded by default)
-    appendCollapsibleBlock("Script generation output", script);
+    appendCollapsibleBlock("Script generation output", script, true);
 
     if (m_provider) {
         agent::ToolResult result;

@@ -15,6 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "connect_dialog.h"
+#include "ui/themes/manager.h"
+#include "ui/widgets/QScriptEditorWidget/ScriptSyntaxHighlighter.h"
 #include "5250script/script_parser.h"
 #include "5250script/script_utils.h"
 #include "core/codepage.h"
@@ -455,6 +457,15 @@ void ConnectDialog::setupUI() {
     scriptLayout->addRow("", m_scriptOnReconnectCheck);
 
     m_scriptPreview = new QPlainTextEdit(this);
+    m_scriptPreview->setObjectName("startupScriptPreview");
+    m_scriptPreview->setAccessibleName("Startup script preview");
+    auto *previewHighlighter = new ui::widgets::ScriptSyntaxHighlighter(m_scriptPreview->document());
+    const auto syncPreviewColors = [preview = m_scriptPreview, previewHighlighter] {
+        previewHighlighter->setDarkPalette(preview->palette().color(QPalette::Base).lightness() < 128);
+    };
+    syncPreviewColors();
+    connect(&ui::themes::ThemeManager::instance(), &ui::themes::ThemeManager::themeChanged,
+            m_scriptPreview, syncPreviewColors);
     m_scriptPreview->setReadOnly(true);
     m_scriptPreview->setLineWrapMode(QPlainTextEdit::NoWrap);
     m_scriptPreview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));

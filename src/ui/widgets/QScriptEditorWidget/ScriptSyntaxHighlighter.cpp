@@ -18,6 +18,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QTextDocument>
+#include <QTextLayout>
 
 namespace ui::widgets {
 
@@ -35,6 +36,32 @@ void ScriptSyntaxHighlighter::setDarkPalette(bool dark) {
     m_dark = dark;
     buildFormats();
     rehighlight();
+}
+
+QString ScriptSyntaxHighlighter::scriptToHtml(const QString &script, const QColor &background) {
+    QTextDocument document;
+    document.setPlainText(script);
+    ScriptSyntaxHighlighter highlighter(&document);
+    highlighter.setDarkPalette(background.lightness() < 128);
+    highlighter.rehighlight();
+
+    QStringList lines;
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        const QString text = block.text();
+        QString line;
+        int position = 0;
+        for (const auto &range : block.layout()->formats()) {
+            line += text.mid(position, range.start - position).toHtmlEscaped();
+            const QString italic = range.format.fontItalic() ? QStringLiteral("font-style:italic;") : QString();
+            line += QStringLiteral("<span style='color:%1;%2'>%3</span>")
+                .arg(range.format.foreground().color().name(), italic,
+                     text.mid(range.start, range.length).toHtmlEscaped());
+            position = range.start + range.length;
+        }
+        line += text.mid(position).toHtmlEscaped();
+        lines.append(line);
+    }
+    return lines.join(QStringLiteral("<br/>"));
 }
 
 void ScriptSyntaxHighlighter::setDiagnostics(const QVector<Diagnostic> &diagnostics) {
@@ -93,11 +120,11 @@ void ScriptSyntaxHighlighter::buildFormats() {
         m_warningColor = QColor("#CCA700");
     } else {
         set(TokenCategory::Command, fmt("#2E7D32"));
-        set(TokenCategory::Control, fmt("#E65100"));
+        set(TokenCategory::Control, fmt("#F57C00"));
         set(TokenCategory::AidKey, fmt("#C62828"));
-        set(TokenCategory::LocalKey, fmt("#AD1457"));
-        set(TokenCategory::CharKey, fmt("#6A1B9A"));
-        set(TokenCategory::SubKeyword, fmt("#00838F"));
+        set(TokenCategory::LocalKey, fmt("#C2185B"));
+        set(TokenCategory::CharKey, fmt("#7B1FA2"));
+        set(TokenCategory::SubKeyword, fmt("#0097A7"));
         set(TokenCategory::Operator, fmt("#455A64"));
         set(TokenCategory::Variable, fmt("#C62828"));
         set(TokenCategory::Function, fmt("#795E26"));
