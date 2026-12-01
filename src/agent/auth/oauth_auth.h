@@ -42,7 +42,7 @@ class OAuthAuth : public AuthMethod {
     void logout() override;
 
     /// Load tokens from persistent storage.
-    void loadFromStorage();
+    void loadFromStorage(bool enableRefresh = true);
 
     /// Attempt to refresh the access token using the refresh token.
     /// Emits tokenRefreshed() on success, authenticationFailed() on failure.

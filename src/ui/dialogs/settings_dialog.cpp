@@ -833,26 +833,36 @@ void SettingsDialog::onAgentAuthTypeChanged(int index) {
 }
 
 void SettingsDialog::onAgentTestClicked() {
-    QString providerId = m_agentProviderCombo->currentData().toString();
-    QString apiKey = m_agentApiKeyEdit->text().trimmed();
-    QString model = m_agentModelCombo->currentText();
-
-    if (apiKey.isEmpty()) {
+    const QString providerId = m_agentProviderCombo->currentData().toString();
+    const auto authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
+    const QString apiKey = m_agentApiKeyEdit->text().trimmed();
+    if (authType == agent::AuthType::ApiKey && apiKey.isEmpty()) {
         qt_ui_style::StyledMessageBox::warning(this, "Test Connection", "Please enter an API key first.");
         return;
     }
 
+    agent::Provider *provider = providerId == "openai"
+        ? static_cast<agent::Provider *>(new agent::OpenAiProvider(this))
+        : new agent::AnthropicProvider(this);
+    provider->setModel(m_agentModelCombo->currentText());
+
+    if (authType == agent::AuthType::OAuth) {
+        // A connection test uses the saved access token and never refreshes it.
+        auto *auth = new agent::OAuthAuth({}, providerId, provider);
+        auth->loadFromStorage(/*enableRefresh*/ false);
+        if (!auth->isAuthenticated()) {
+            delete provider;
+            qt_ui_style::StyledMessageBox::warning(
+                this, "Test Connection", "Please sign in with OAuth first.");
+            return;
+        }
+        provider->setAuthMethod(auth);
+    } else {
+        provider->setApiKey(apiKey);
+    }
+
     m_agentTestBtn->setEnabled(false);
     m_agentTestBtn->setText("Testing...");
-
-    agent::Provider *provider = nullptr;
-    if (providerId == "openai") {
-        provider = new agent::OpenAiProvider(this);
-    } else {
-        provider = new agent::AnthropicProvider(this);
-    }
-    provider->setApiKey(apiKey);
-    provider->setModel(model);
 
     connect(provider, &agent::Provider::responseReceived, this, [this, provider](const QString &) {
         m_agentTestBtn->setEnabled(true);

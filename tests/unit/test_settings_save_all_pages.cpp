@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "agent/auth/auth_method.h"
 #include "core/macro_config.h"
 #include "core/script_config.h"
 #include "ui/dialogs/settings_dialog.h"
@@ -23,6 +24,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLabel>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
@@ -97,6 +99,37 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(core::ScriptConfig::instance().expectTimeoutMs(), 12345);
         QCOMPARE(ui::themes::savedAppTheme(), theme);
         QCOMPARE(applied.size(), 0);
+    }
+
+    void testConnectionRequiresSignInWhenOAuthIsSelected() {
+        SettingsDialog dialog;
+        QComboBox *authTypeCombo = nullptr;
+        for (auto *combo : dialog.findChildren<QComboBox *>()) {
+            if (combo->findText("OAuth (Browser Sign-in)") >= 0)
+                authTypeCombo = combo;
+        }
+        QVERIFY(authTypeCombo);
+        authTypeCombo->setCurrentIndex(authTypeCombo->findData(int(agent::AuthType::OAuth)));
+
+        QPushButton *test = nullptr;
+        for (auto *button : dialog.findChildren<QPushButton *>())
+            if (button->text() == "Test")
+                test = button;
+        QVERIFY(test);
+
+        QString message;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &dismiss, [&] {
+            auto *modal = QApplication::activeModalWidget();
+            if (!modal || modal->windowTitle() != "Test Connection")
+                return;
+            for (auto *label : modal->findChildren<QLabel *>())
+                message += label->text();
+            modal->close();
+        });
+        dismiss.start(20);
+        test->click();
+        QVERIFY(message.contains("Please sign in with OAuth first."));
     }
 
   private:
