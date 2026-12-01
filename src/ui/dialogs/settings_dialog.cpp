@@ -458,8 +458,6 @@ QWidget *SettingsDialog::buildToolsPage() {
     for (int i = 0; i < m_toolNames.size(); ++i) {
         const QString &name = m_toolNames[i];
         agent::ToolConfig tc = cfg.toolConfig(name);
-        QString defaultDesc = defaultDescriptionForTool(name);
-        QString displayDesc = tc.customDescription.isEmpty() ? defaultDesc : tc.customDescription;
 
         // Enabled checkbox item
         auto *checkItem = new QTableWidgetItem();
@@ -473,16 +471,8 @@ QWidget *SettingsDialog::buildToolsPage() {
         nameItem->setFont(boldFont);
         m_toolsTable->setItem(i, 1, nameItem);
 
-        // Description (truncated, gray italic if default)
-        auto *descItem = new QTableWidgetItem(displayDesc);
-        if (tc.customDescription.isEmpty()) {
-            QFont italicFont = descItem->font();
-            italicFont.setItalic(true);
-            descItem->setFont(italicFont);
-            descItem->setForeground(QColor(128, 128, 128));
-        }
-        descItem->setToolTip(displayDesc);
-        m_toolsTable->setItem(i, 2, descItem);
+        m_toolsTable->setItem(i, 2, new QTableWidgetItem);
+        updateToolDescription(i, tc.customDescription);
 
         // Parameters summary
         QJsonObject schema = schemaForTool(name);
@@ -515,6 +505,7 @@ QWidget *SettingsDialog::buildToolsPage() {
 
     detailLayout->addWidget(new QLabel("<b>Custom Description</b> (overrides default when set):", page));
     m_toolDetailCustomDesc = new QTextEdit(page);
+    m_toolDetailCustomDesc->setAcceptRichText(false);
     m_toolDetailCustomDesc->setMaximumHeight(80);
     m_toolDetailCustomDesc->setPlaceholderText("Leave empty to use default description");
     detailLayout->addWidget(m_toolDetailCustomDesc);
@@ -530,17 +521,36 @@ QWidget *SettingsDialog::buildToolsPage() {
     connect(m_toolsTable, &QTableWidget::currentCellChanged,
             this, [this](int, int, int, int) { onToolsTableSelectionChanged(); });
 
-    // Select first row
-    if (m_toolsTable->rowCount() > 0)
-        m_toolsTable->selectRow(0);
-    onToolsTableSelectionChanged();
+    connect(m_toolDetailCustomDesc, &QTextEdit::textChanged, this, [this]() {
+        const int row = m_toolsTable->currentRow();
+        if (row >= 0)
+            updateToolDescription(row, m_toolDetailCustomDesc->toPlainText());
+    });
+
+    m_toolsTable->setCurrentCell(0, 1);
 
     return page;
 }
 
+void SettingsDialog::updateToolDescription(int row, const QString &description) {
+    auto *item = m_toolsTable->item(row, 2);
+    const bool usesDefault = description.trimmed().isEmpty();
+    const QString displayText = usesDefault
+        ? defaultDescriptionForTool(m_toolNames[row])
+        : description;
+    item->setData(Qt::UserRole, description);
+    item->setText(displayText);
+    item->setToolTip(displayText);
+    QFont font = item->font();
+    font.setItalic(usesDefault);
+    item->setFont(font);
+}
+
 void SettingsDialog::onToolsTableSelectionChanged() {
-    int row = m_toolsTable->currentRow();
-    if (row < 0 || row >= m_toolNames.size()) {
+    const QSignalBlocker blockEditor(m_toolDetailCustomDesc);
+    const int row = m_toolsTable->currentRow();
+    m_toolDetailCustomDesc->setEnabled(row >= 0);
+    if (row < 0) {
         m_toolDetailDefaultDesc->clear();
         m_toolDetailCustomDesc->clear();
         m_toolDetailParams->clear();
@@ -548,12 +558,8 @@ void SettingsDialog::onToolsTableSelectionChanged() {
     }
 
     const QString &name = m_toolNames[row];
-    auto &cfg = agent::AgentConfig::instance();
-    agent::ToolConfig tc = cfg.toolConfig(name);
-
     m_toolDetailDefaultDesc->setText(defaultDescriptionForTool(name));
-    m_toolDetailCustomDesc->setPlainText(tc.customDescription);
-    m_toolDetailCustomDesc->setPlaceholderText(defaultDescriptionForTool(name));
+    m_toolDetailCustomDesc->setPlainText(m_toolsTable->item(row, 2)->data(Qt::UserRole).toString());
 
     // Build parameters detail
     QJsonObject schema = schemaForTool(name);
@@ -1098,19 +1104,12 @@ void SettingsDialog::onSaveClicked() {
 
 void SettingsDialog::savePage(QWidget *currentPage) {
     if (currentPage == m_toolsPage) {
-        // Save all tools from the table + detail panel
         auto &cfg = agent::AgentConfig::instance();
-        int selectedRow = m_toolsTable->currentRow();
-        for (int i = 0; i < m_toolNames.size(); ++i) {
+        for (int i = 0; i < m_toolsTable->rowCount(); ++i) {
             agent::ToolConfig tc;
-            tc.enabled = (m_toolsTable->item(i, 0)->checkState() == Qt::Checked);
-            // If this row is selected, read custom desc from the detail editor
-            if (i == selectedRow) {
-                tc.customDescription = m_toolDetailCustomDesc->toPlainText().trimmed();
-            } else {
-                tc.customDescription = cfg.toolConfig(m_toolNames[i]).customDescription;
-            }
-            cfg.setToolConfig(m_toolNames[i], tc);
+            tc.enabled = m_toolsTable->item(i, 0)->checkState() == Qt::Checked;
+            tc.customDescription = m_toolsTable->item(i, 2)->data(Qt::UserRole).toString().trimmed();
+            cfg.setToolConfig(m_toolsTable->item(i, 1)->text(), tc);
         }
         cfg.save();
         emit agentConfigChanged();
