@@ -48,6 +48,10 @@ class OAuthAuth : public AuthMethod {
     /// Emits tokenRefreshed() on success, authenticationFailed() on failure.
     void refreshAccessToken();
 
+    /// Retire this credential's refresh work while its active access token
+    /// is still needed to finish an existing turn.
+    void stopRefreshing();
+
     QString providerId() const { return m_providerId; }
 
   private:
@@ -61,6 +65,7 @@ class OAuthAuth : public AuthMethod {
     QDateTime m_expiresAt;
     QNetworkAccessManager m_nam;
     QTimer m_refreshTimer;
+    QNetworkReply *m_refreshReply = nullptr;
 };
 
 } // namespace agent

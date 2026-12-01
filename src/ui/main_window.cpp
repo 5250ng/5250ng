@@ -1008,9 +1008,7 @@ void MainWindow::refreshAgentProviders() {
     cfg.load();
     for (Session *session : m_sessions) {
         if (!session->agentPanel) continue;
-        session->agentPanel->setProvider(
-            agent::createConfiguredProvider(cfg, session->agentPanel));
-        session->agentPanel->setDisplayWidget(session->displayWidget);
+        session->agentPanel->refreshProviderSettings();
     }
 }
 
