@@ -27,6 +27,8 @@
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
+#include <QApplication>
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
@@ -42,6 +44,7 @@
 #include <QShortcut>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QUuid>
 
 namespace ui::widgets {
 
@@ -103,6 +106,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
         // m_collapsibleBlocks entries are unreachable; release the payloads
         // so the map does not grow monotonically across Clear clicks.
         m_collapsibleBlocks.clear();
+        m_copyableContent.clear();
         m_thinkingTimer->stop();
         // Nothing from the cleared conversation may answer afterwards: drop
         // the pending tool call before stopping the runner (stop() reports
@@ -133,13 +137,16 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     // --- Chat history ---
     m_chatHistory = new QTextBrowser(this);
     m_chatHistory->setReadOnly(true);
+    m_chatHistory->setOpenLinks(false);
     m_chatHistory->setOpenExternalLinks(false);
+    m_chatHistory->setAccessibleName("Agent transcript");
     connect(m_chatHistory, &QTextBrowser::anchorClicked,
             this, &QAgentPanelWidget::onAnchorClicked);
-    m_chatHistory->setFocusPolicy(Qt::NoFocus);
-    m_chatHistory->setTextInteractionFlags(
-        Qt::TextBrowserInteraction | Qt::LinksAccessibleByMouse);
-    m_chatHistory->setStyleSheet("QTextBrowser { border: none; padding: 4px; }");
+    m_chatHistory->setFocusPolicy(Qt::StrongFocus);
+    m_chatHistory->setTextInteractionFlags(Qt::TextBrowserInteraction | Qt::TextSelectableByKeyboard);
+    m_chatHistory->setStyleSheet(
+        "QTextBrowser { border: 1px solid transparent; padding: 4px; }"
+        "QTextBrowser:focus { border-color: palette(highlight); }");
     layout->addWidget(m_chatHistory, 1);
 
     // --- Tool call action bar (hidden by default) ---
@@ -175,6 +182,8 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     m_inputField->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_inputField->installEventFilter(this);
     setFocusProxy(m_inputField);
+    m_inputField->setTabChangesFocus(true);
+    QWidget::setTabOrder(m_inputField, m_chatHistory);
     inputWrapperLayout->addWidget(m_inputField);
 
     layout->addWidget(inputWrapper);
@@ -377,7 +386,8 @@ void QAgentPanelWidget::appendAssistantMessage(const QString &text) {
     QString codeBg   = tm.color("agent.code.background", "#1a1a2e");
     QString codeText = tm.color("agent.code.text", "#d4d4d4");
 
-    QString renderedBody = agent::markdownToHtml(text, codeBg, codeText);
+    QString renderedBody = agent::markdownToHtml(text, codeBg, codeText,
+        [this](const QString &code) { return registerCopyLink(code); });
 
     QString html = QStringLiteral("<div style='text-align:justify;'>%1</div>")
                        .arg(renderedBody);
@@ -405,9 +415,10 @@ void QAgentPanelWidget::appendScriptBlock(const QString &script) {
     QString html = QStringLiteral(
         "<table width='100%' cellpadding='8' cellspacing='0'>"
         "<tr><td style='background-color:%1; color:%2; font-family:monospace;'>"
-        "<b>5250script:</b><br/><span style='white-space:pre-wrap;'>%3</span>"
+        "<b>5250script:</b> &nbsp; <a href='%4'>Copy</a><br/>"
+        "<span style='white-space:pre-wrap;'>%3</span>"
         "</td></tr></table>")
-        .arg(codeBg, codeText, escaped);
+        .arg(codeBg, codeText, escaped, registerCopyLink(script));
 
     appendHtml(m_chatHistory, html);
 }
@@ -438,20 +449,25 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         "<table width='100%' cellpadding='6' cellspacing='0'>"
         "<tr><td style='background-color:%1; border-left: 3px solid %2;'>"
         "<a href='toggle:%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
-        "%4 %5</a><br/>"
+        "%4 %5</a> &nbsp; <a href='%8' style='color:%2;'>Copy</a><br/>"
         "<span style='color:%6; font-family:monospace; font-size:12px; white-space:pre-wrap;'>%7</span>"
         "</td></tr></table>")
-        .arg(codeBg, labelClr)
-        .arg(blockId)
-        .arg(arrow, block.title.toHtmlEscaped(), codeText, content);
+        .arg(codeBg, labelClr, QString::number(blockId), arrow,
+             block.title.toHtmlEscaped(), codeText, content, block.copyUrl);
 }
 
-void QAgentPanelWidget::appendCollapsibleBlock(const QString &title,
-                                                const QString &contentHtml) {
+QString QAgentPanelWidget::registerCopyLink(const QString &text) {
+    const QString id = QUuid::createUuid().toString(QUuid::Id128);
+    m_copyableContent.insert(id, text);
+    return QStringLiteral("agent-copy:") + id;
+}
+
+void QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content) {
     int blockId = m_nextBlockId++;
     CollapsibleBlock block;
     block.title = title;
-    block.fullHtml = contentHtml;
+    block.fullHtml = content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+    block.copyUrl = registerCopyLink(content);
     block.collapsed = true;
     m_collapsibleBlocks.insert(blockId, block);
 
@@ -492,6 +508,12 @@ void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
 }
 
 void QAgentPanelWidget::onAnchorClicked(const QUrl &url) {
+    if (url.scheme() == QStringLiteral("agent-copy")) {
+        const auto copy = m_copyableContent.constFind(url.path());
+        if (copy != m_copyableContent.cend())
+            QApplication::clipboard()->setText(copy.value());
+        return;
+    }
     if (url.scheme() == QStringLiteral("toggle")) {
         bool ok;
         int blockId = url.path().toInt(&ok);
@@ -803,8 +825,7 @@ void QAgentPanelWidget::disconnectScriptGeneration() {
 void QAgentPanelWidget::onScriptGenerated(const QString &toolCallId,
                                           const QString &script) {
     // Show subagent output in a collapsible block (folded by default)
-    QString escaped = script.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
-    appendCollapsibleBlock("Script generation output", escaped);
+    appendCollapsibleBlock("Script generation output", script);
 
     if (m_provider) {
         agent::ToolResult result;
@@ -956,8 +977,7 @@ void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
     appendHtml(m_chatHistory,
         QStringLiteral("<span style='white-space:pre-wrap;'><b>Write file:</b> %1<br/>%2</span>")
             .arg(displayPath(requestedPath), details.join(QStringLiteral("<br/>"))));
-    appendCollapsibleBlock("File content",
-        content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>")));
+    appendCollapsibleBlock("File content", content);
 
     arguments["path"] = destination;
     agent::ToolCall approvedCall = call;

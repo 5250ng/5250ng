@@ -19,8 +19,10 @@
 #include "core/ebcdic.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QClipboard>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -68,6 +70,7 @@ class TestAgentToolEscaping : public QObject {
     void fileApprovalShowsAbsoluteTargetAndFullContent();
     void danglingFileDestinationIsRefused();
     void scriptPreviewPreservesWhitespace();
+    void keyboardCanCopyExactScriptText();
     void writeFileWithoutContentIsRefused();
     void typeTextNewlineDoesNotInjectStatements();
     void waitForTextMatchesLiterally();
@@ -249,6 +252,45 @@ void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
     QVERIFY(transcript->toPlainText().contains(script));
+    QVERIFY(m_provider->results.isEmpty());
+}
+
+void TestAgentToolEscaping::keyboardCanCopyExactScriptText() {
+    QWidget window;
+    QVBoxLayout layout(&window);
+    QLineEdit terminal;
+    layout.addWidget(&terminal);
+    layout.addWidget(m_panel);
+    const auto releasePanel = qScopeGuard([&] { m_panel->setParent(nullptr); });
+    window.resize(520, 360);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QCOMPARE(transcript->focusPolicy(), Qt::StrongFocus);
+    QVERIFY(transcript->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard));
+
+    const QString script = QStringLiteral("IF 1 == 1\n    ABORT \"x  y\"\nENDIF");
+    agent::ToolCall call;
+    call.id = "script-copy";
+    call.name = agent::kToolRunScript;
+    call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{"script", script}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    auto *clipboard = QApplication::clipboard();
+    const QString previous = clipboard->text();
+    const auto restoreClipboard = qScopeGuard([&] { clipboard->setText(previous); });
+    clipboard->setText("old clipboard");
+    terminal.setFocus();
+    QTRY_VERIFY(terminal.hasFocus());
+    for (int i = 0; i < 4 && !transcript->hasFocus(); ++i)
+        QTest::keyClick(window.focusWidget(), Qt::Key_Tab);
+    QVERIFY(transcript->hasFocus());
+    QTest::keyClick(transcript, Qt::Key_Return);
+    if (clipboard->text() != script) {
+        QTest::keyClick(transcript, Qt::Key_Tab);
+        QTest::keyClick(transcript, Qt::Key_Return);
+    }
+    QCOMPARE(clipboard->text(), script);
     QVERIFY(m_provider->results.isEmpty());
 }
 
