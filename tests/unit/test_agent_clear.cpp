@@ -33,6 +33,7 @@ class FakeProvider : public agent::Provider {
     int cleared = 0;
     QString currentModel;
     QString currentKey;
+    QString lastSystemContext;
     bool useOpenAiIdentity = false;
 
     QString id() const override { return useOpenAiIdentity ? QString("openai") : QString("fake"); }
@@ -41,7 +42,9 @@ class FakeProvider : public agent::Provider {
     }
     QString displayName() const override { return QStringLiteral("Fake"); }
     QStringList availableModels() const override { return {}; }
-    void sendMessage(const QString &, const QString &) override {}
+    void sendMessage(const QString &, const QString &systemContext) override {
+        lastSystemContext = systemContext;
+    }
     void sendToolResult(const agent::ToolResult &result) override { resultIds << result.toolCallId; }
     void clearHistory() override { ++cleared; }
     void cancel() override { ++cancels; }
@@ -174,6 +177,21 @@ class TestAgentClear : public QObject {
         QCOMPARE(window.focusWidget(), &terminal);
         emit provider.responseError("An error");
         QCOMPARE(window.focusWidget(), &terminal);
+    }
+
+    void submittedScreenIsLabelledAsASnapshot() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setScreenContext("Sample sign-on screen");
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        input->setPlainText("Explain the terminal");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(provider.lastSystemContext.contains("5250 screen when the user sent their message"));
+        QVERIFY(provider.lastSystemContext.contains("Sample sign-on screen"));
+        QVERIFY(!provider.lastSystemContext.contains("--- Current 5250 Screen ---"));
     }
 
   private:

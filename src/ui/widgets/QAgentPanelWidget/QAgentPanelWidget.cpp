@@ -241,7 +241,9 @@ void QAgentPanelWidget::submitMessage() {
         showThinkingIndicator();
         QString systemContext = agent::AgentConfig::instance().systemPrompt();
         if (!m_screenContext.isEmpty()) {
-            systemContext += "\n\n--- Current 5250 Screen ---\n" + m_screenContext;
+            systemContext += "\n\n--- 5250 screen when the user sent their message ---\n";
+            systemContext += "This is a snapshot. Use read_screen for the current screen if available.\n";
+            systemContext += m_screenContext;
         }
         m_provider->sendMessage(text, systemContext);
     } else {
