@@ -323,30 +323,31 @@ MainWindow::MainWindow(QWidget *parent)
             }
         }
     });
+    connect(m_mcpServer, &mcp::McpServer::error, this, [this](const QString &error) {
+        // Defer the dialog so the window and menu state are ready on startup.
+        QTimer::singleShot(0, this, [this, error] {
+            qt_ui_style::StyledMessageBox::warning(this, "MCP Server", error);
+        });
+    });
     auto &agentCfg = agent::AgentConfig::instance();
     agentCfg.load();
-    // Start server if enabled via CLI flag or auto-start setting
-    if (agentCfg.mcpServerEnabled() || agentCfg.mcpAutoStart()) {
-        agentCfg.setMcpServerEnabled(true);
-        m_mcpServer->start(agentCfg.mcpServerPort());
-    }
-    // Sync menu checkbox with state
-    m_mcpEnableAction->setChecked(agentCfg.mcpServerEnabled());
+    setMcpServerEnabled(agentCfg.mcpServerEnabled() || agentCfg.mcpAutoStart());
 }
 
 void MainWindow::onMcpToggleEnabled() {
+    setMcpServerEnabled(m_mcpEnableAction->isChecked());
+}
+
+void MainWindow::setMcpServerEnabled(bool enabled) {
     auto &cfg = agent::AgentConfig::instance();
-    bool enable = m_mcpEnableAction->isChecked();
+    if (enabled)
+        m_mcpServer->start(cfg.mcpServerPort());
+    else
+        m_mcpServer->stop();
 
-    cfg.setMcpServerEnabled(enable);
-
-    if (enable) {
-        if (!m_mcpServer->isRunning())
-            m_mcpServer->start(cfg.mcpServerPort());
-    } else {
-        if (m_mcpServer->isRunning())
-            m_mcpServer->stop();
-    }
+    const bool running = m_mcpServer->isRunning();
+    cfg.setMcpServerEnabled(running);
+    m_mcpEnableAction->setChecked(running);
 }
 
 void MainWindow::onMcpShowLogs() {
