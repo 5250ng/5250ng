@@ -22,6 +22,7 @@
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
 
@@ -218,6 +219,45 @@ class TestAgentClear : public QObject {
         QVERIFY(!transcript->toPlainText().contains("Assistant is thinking"));
         QVERIFY(transcript->toPlainText().contains("Keep this earlier reply."));
         QVERIFY(transcript->toPlainText().contains("New reply"));
+    }
+
+    void newTranscriptContentOnlyFollowsTheBottom() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.resize(420, 260);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(transcript && input);
+        for (int i = 0; i < 30; ++i)
+            panel.appendAssistantMessage(QString("Reply %1").arg(i));
+        auto *scrollBar = transcript->verticalScrollBar();
+        QVERIFY(scrollBar->maximum() > 0);
+        const int earlier = scrollBar->maximum() / 2;
+        scrollBar->setValue(earlier);
+
+        panel.appendAssistantMessage("Another reply");
+        QCOMPARE(scrollBar->value(), earlier);
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(scrollBar->value(), earlier);
+        emit provider.responseReceived("Finished");
+        QCOMPARE(scrollBar->value(), earlier);
+
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        const int onePixelFromBottom = scrollBar->maximum() - 1;
+        scrollBar->setValue(onePixelFromBottom);
+        emit provider.responseReceived(QString("A long reply.\n\n").repeated(40));
+        QCOMPARE(scrollBar->value(), onePixelFromBottom);
+        QVERIFY(scrollBar->value() < scrollBar->maximum());
+
+        scrollBar->setValue(scrollBar->maximum());
+        panel.appendAssistantMessage("Follow this reply");
+        QCOMPARE(scrollBar->value(), scrollBar->maximum());
     }
 
   private:
