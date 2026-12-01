@@ -41,6 +41,7 @@
  - [x] Screen overlays: cursor rules (crosshair), field protection, input field indicators, cell grid
  - [x] Code page support: `CP037`, `CP273`, `CP277`, `CP278`, `CP280`, `CP284`, `CP285`, `CP297`, `CP500`, `CP870`, `CP420`, `CP424`, `CP838`
  - [x] Hotspot detection, screen history/scrollback, regex match & replace, session logging
+ - [x] Per-session approval policy for host-requested PC commands (STRPCCMD)
  - [x] Session logging with configurable verbosity (screens only, screens + keys, full protocol)
  - [x] Session replay from pcap/pcapng capture files with original timing
  - [x] Screenshot capture to PNG
@@ -173,6 +174,41 @@ Options:
     ```
     ./build/bin/5250ng --replay-pcap session-capture.pcapng
     ```
+
+### Host-requested PC commands (STRPCCMD)
+
+Set the policy for a trusted host in its connection profile under
+**Connection → PC Commands**.
+
+| Policy | What 5250ng does |
+|---|---|
+| Deny silently | Refuses the request. |
+| Deny and alert (default) | Refuses the request and shows the attempted command. |
+| Allow with confirmation | Shows the command and asks for approval before launching it. |
+| Allow without prompting | Gives the host permission to launch programs under your local account without asking. This option is insecure. |
+
+IBM i CL normally converts an unquoted `PCCMD` value to uppercase. Put
+apostrophes around the value to preserve its case. Enter the apostrophes
+yourself in the F4 prompter.
+
+```text
+STRPCCMD PCCMD('date') PAUSE(*NO)
+STRPCCMD PCCMD(date) PAUSE(*NO)
+```
+
+The first form sends `date` to 5250ng. The second sends `DATE`. 5250ng
+preserves the case it receives. Executable lookup typically distinguishes
+case on Linux and on case-sensitive macOS volumes. Windows lookup usually
+ignores case.
+
+5250ng splits the received value into a program and arguments on whitespace.
+Use double quotes around an argument that contains spaces, inside the CL
+apostrophes, as in `PCCMD('viewer "My Report.txt"')`. An unmatched double quote
+refuses the request. 5250ng launches the program directly, so shell operators
+are passed as arguments.
+
+See IBM’s [STRPCCMD reference](https://www.ibm.com/docs/en/i/7.5.0?topic=ssw_ibm_i_75%2Fcl%2Fstrpccmd.html)
+and [CL character-string rules](https://www.ibm.com/docs/en/i/7.4.0?topic=values-character-strings).
 
 ### Collecting logs for a bug report
 
