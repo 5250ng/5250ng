@@ -44,6 +44,69 @@ class TestAgentMarkdown : public QObject {
         QVERIFY(normal.charFormat().background().style() == Qt::NoBrush);
     }
 
+    void fencedCodeCopyUsesExactPlainText() {
+        QStringList copied;
+        const QString html = agent::markdownToHtml(
+            "Example\n\n```text\n  a  b\n\n<c>\n```\n", "#172033", "#f0e0d0",
+            [&copied](const QString &code) {
+                copied.append(code);
+                return QStringLiteral("copy:test");
+            });
+        QCOMPARE(copied, QStringList{QString("  a  b\n\n<c>")});
+        QTextDocument rendered;
+        rendered.setHtml(html);
+        QVERIFY(rendered.toPlainText().contains("Copy"));
+        QVERIFY(rendered.toPlainText().contains("  a  b"));
+    }
+
+    void adjacentFencesAndIndentedCodeHaveSeparateCopies() {
+        QStringList copied;
+        agent::markdownToHtml(
+            "```text\nfirst\n```\n\n```text\nsecond\n```\n\n    indented\n",
+            "#172033", "#f0e0d0", [&copied](const QString &code) {
+                copied.append(code);
+                return QStringLiteral("copy:test");
+            });
+        QCOMPARE(copied, (QStringList{"first", "second", "indented"}));
+    }
+
+    void aLiteralFenceDoesNotMergeLaterCodeBlocks() {
+        QStringList copied;
+        agent::markdownToHtml(
+            "    ```text\n    a literal fence\n    ```\n\n"
+            "```text\nfirst\n```\n\n```text\nsecond\n```\n",
+            "#172033", "#f0e0d0", [&copied](const QString &code) {
+                copied.append(code);
+                return QStringLiteral("copy:test");
+            });
+        QCOMPARE(copied, (QStringList{"```text\na literal fence\n```", "first", "second"}));
+    }
+
+    void unclosedLiteralFenceDoesNotHideLaterFenceBoundaries() {
+        QStringList copied;
+        agent::markdownToHtml(
+            "    ~~~text\n    a literal fence\n\n"
+            "```text\nfirst\n```\n\n```text\nsecond\n```\n",
+            "#172033", "#f0e0d0", [&copied](const QString &code) {
+                copied.append(code);
+                return QStringLiteral("copy:test");
+            });
+        QCOMPARE(copied, (QStringList{"~~~text\na literal fence", "first", "second"}));
+    }
+
+    void literalAndNestedFenceCanUseIdenticalMarkers() {
+        QStringList copied;
+        agent::markdownToHtml(
+            "    ```text\n    a literal fence\n    ```\n\n"
+            "100. list\n\n     ```text\n     first\n     ```\n\n"
+            "     ```text\n     second\n     ```\n",
+            "#172033", "#f0e0d0", [&copied](const QString &code) {
+                copied.append(code);
+                return QStringLiteral("copy:test");
+            });
+        QCOMPARE(copied, (QStringList{"```text\na literal fence\n```", "first", "second"}));
+    }
+
     void onlyMarkdownCreatesLinks() {
         const QString reply = R"(<a href="docs:guide">Literal markup</a> and [guide](https://example.test/guide).)";
         const QString html = agent::markdownToHtml(reply, "#333333", "#eeeeee");
