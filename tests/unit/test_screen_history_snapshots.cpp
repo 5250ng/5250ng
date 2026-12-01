@@ -55,6 +55,27 @@ class TestScreenHistorySnapshots : public QObject {
         QCOMPARE(widget.screenHistory()->count(), 1);
     }
 
+    void formattingChangeWithIdenticalTextIsRecorded() {
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        auto *buffer = widget.screenBuffer();
+        auto *history = widget.screenHistory();
+
+        const auto character = core::EBCDIC::charToEBCDIC('A');
+        auto attrs = buffer->attributes(0, 0);
+        buffer->writeChar(0, 0, character, attrs);
+        QTRY_COMPARE_WITH_TIMEOUT(history->count(), 1, 2000);
+
+        attrs.reverse = true;
+        buffer->writeChar(0, 0, character, attrs);
+        QTRY_COMPARE_WITH_TIMEOUT(history->count(), 2, 2000);
+        QCOMPARE(history->at(0).cellData, history->at(1).cellData);
+
+        buffer->writeChar(0, 0, character, attrs);
+        QTest::qWait(300);
+        QCOMPARE(history->count(), 2);
+    }
+
   private:
     // Writes the text cell by cell, as the host data stream does
     static void drawScreen(Q5250ScreenWidget &widget, const QString &text) {

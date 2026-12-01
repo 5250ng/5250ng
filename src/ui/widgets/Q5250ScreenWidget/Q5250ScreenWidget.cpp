@@ -16,6 +16,7 @@
 
 #include "Q5250ScreenWidget.h"
 
+#include <algorithm>
 #include <type_traits>
 #include "logger/logger.h"
 #include <QApplication>
@@ -868,9 +869,6 @@ void Q5250ScreenWidget::pushScreenToHistory() {
         for (int c = 0; c < snap.cols; ++c)
             text.append(m_codePage.toUnicode(m_screenBuffer->displayedCharacter(r, c)));
     snap.cellData = text.toUtf8();
-    // A screen that settled back to what was recorded last is not new
-    if (m_screenHistory.count() > 0 && m_screenHistory.at(0).cellData == snap.cellData)
-        return;
     static_assert(std::is_trivially_copyable_v<ScreenCell> && alignof(ScreenCell) == 1);
     snap.rawCells.resize(qsizetype(snap.rows) * snap.cols * qsizetype(sizeof(ScreenCell)));
     auto *raw = reinterpret_cast<ScreenCell *>(snap.rawCells.data());
@@ -883,6 +881,25 @@ void Q5250ScreenWidget::pushScreenToHistory() {
             cell.character = m_screenBuffer->displayedCharacter(r, c);
             raw[r * snap.cols + c] = cell;
         }
+    if (!m_screenHistory.isEmpty()) {
+        const auto &previous = m_screenHistory.at(0);
+        if (previous.rows == snap.rows && previous.cols == snap.cols &&
+            previous.cellData == snap.cellData && previous.rawCells.size() == snap.rawCells.size()) {
+            const auto *old = reinterpret_cast<const ScreenCell *>(previous.rawCells.constData());
+            // Compare named presentation attributes without reading bitfield padding.
+            const auto sameCell = [](const ScreenCell &left, const ScreenCell &right) {
+                const auto &a = left.attributes;
+                const auto &b = right.attributes;
+                return left.character == right.character && a.color == b.color &&
+                    a.reverse == b.reverse && a.blink == b.blink && a.underline == b.underline &&
+                    a.protected_field == b.protected_field && a.nonDisplay == b.nonDisplay &&
+                    a.colSep == b.colSep;
+            };
+            if (std::equal(raw, raw + snap.rows * snap.cols, old, sameCell))
+                return;
+        }
+    }
+
     // At full depth the push drops the oldest snapshot
     const bool viewedDropped = isViewingHistory() &&
                                m_screenHistory.count() >= m_screenHistory.maxDepth() &&
