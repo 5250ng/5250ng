@@ -87,13 +87,13 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     m_clearButton->setFixedHeight(22);
     m_clearButton->setStyleSheet("font-size: 11px; padding: 2px 8px;");
     connect(m_clearButton, &QPushButton::clicked, this, [this]() {
+        m_thinkingBlock = {};
         m_chatHistory->clear();
         // The visible transcript is gone, so the anchors that referenced
         // m_collapsibleBlocks entries are unreachable; release the payloads
         // so the map does not grow monotonically across Clear clicks.
         m_collapsibleBlocks.clear();
         m_thinkingTimer->stop();
-        m_thinkingBlockPosition = -1;
         // Nothing from the cleared conversation may answer afterwards: drop
         // the pending tool call before stopping the runner (stop() reports
         // finished synchronously, which would send its result), and abort
@@ -192,9 +192,8 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
         m_thinkingDots = (m_thinkingDots % 3) + 1;
         QString dots = QString(".").repeated(m_thinkingDots);
 
-        if (m_thinkingBlockPosition >= 0) {
-            QTextCursor cursor(m_chatHistory->document());
-            cursor.setPosition(m_thinkingBlockPosition);
+        if (m_thinkingBlock.isValid()) {
+            QTextCursor cursor(m_thinkingBlock);
             cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
             cursor.removeSelectedText();
             auto &tm = ui::themes::ThemeManager::instance();
@@ -1662,7 +1661,7 @@ void QAgentPanelWidget::showThinkingIndicator() {
     if (!m_chatHistory->document()->isEmpty())
         cursor.insertBlock();
 
-    m_thinkingBlockPosition = cursor.position();
+    m_thinkingBlock = cursor.block();
     cursor.insertHtml(
         QStringLiteral("<i style='color:%1;'>Assistant is thinking.</i>")
             .arg(labelColor));
@@ -1675,18 +1674,16 @@ void QAgentPanelWidget::showThinkingIndicator() {
 
 void QAgentPanelWidget::removeThinkingIndicator() {
     m_thinkingTimer->stop();
-    if (m_thinkingBlockPosition < 0) return;
+    if (!m_thinkingBlock.isValid()) return;
 
-    QTextCursor cursor(m_chatHistory->document());
-    cursor.setPosition(m_thinkingBlockPosition);
-    cursor.movePosition(QTextCursor::StartOfBlock);
+    QTextCursor cursor(m_thinkingBlock);
+    m_thinkingBlock = {};
     cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     cursor.removeSelectedText();
     if (!cursor.atStart() && cursor.block().text().isEmpty()) {
         cursor.deletePreviousChar();
     }
 
-    m_thinkingBlockPosition = -1;
 }
 
 // ---------------------------------------------------------------------------

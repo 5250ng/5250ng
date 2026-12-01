@@ -194,6 +194,32 @@ class TestAgentClear : public QObject {
         QVERIFY(!provider.lastSystemContext.contains("--- Current 5250 Screen ---"));
     }
 
+    void thinkingIndicatorSurvivesEarlierTranscriptEdits() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(input && transcript);
+        panel.appendAssistantMessage("Keep this earlier reply.");
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(transcript->toPlainText().contains("Assistant is thinking."));
+
+        QTextCursor earlier(transcript->document());
+        earlier.insertText(QString(160, QChar('x')));
+        earlier.insertBlock();
+        QTRY_VERIFY(transcript->toPlainText().contains("Assistant is thinking.."));
+        QVERIFY(transcript->toPlainText().contains("Keep this earlier reply."));
+        QCOMPARE(transcript->toPlainText().count("Assistant is thinking"), 1);
+
+        emit provider.responseReceived("New reply");
+        QVERIFY(!transcript->toPlainText().contains("Assistant is thinking"));
+        QVERIFY(transcript->toPlainText().contains("Keep this earlier reply."));
+        QVERIFY(transcript->toPlainText().contains("New reply"));
+    }
+
   private:
     static QPushButton *findButton(QWidget &parent, const QString &text) {
         for (QPushButton *b : parent.findChildren<QPushButton *>())
