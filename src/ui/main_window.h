@@ -266,6 +266,8 @@ class MainWindow : public MainWindowBase {
         QString label;
         QString logPath; // empty when the log was not running
         core::SessionLogger::Verbosity logVerbosity = core::SessionLogger::ScreensAndKeys;
+        QPointer<ui::widgets::QAgentPanelWidget> agentPanel;
+        bool agentPanelVisible = false;
     };
     std::optional<ReopenedTab> m_reopenTabOnce;
     // The MCP tab onReconnect() is closing to reopen under the same id: the

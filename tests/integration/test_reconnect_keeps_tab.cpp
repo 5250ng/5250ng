@@ -14,10 +14,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "agent/providers/openai_provider.h"
+#include "agent/tool_definitions.h"
 #include "mcp/McpServer.h"
 #include "session/config.h"
 #include "session/manager.h"
 #include "ui/main_window.h"
+#include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 
 #include <QApplication>
 #include <QStandardPaths>
@@ -25,6 +28,16 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QtTest/QtTest>
+
+// Keep the real provider's conversation state while capturing tool results locally.
+class ReconnectProvider : public agent::OpenAiProvider {
+  public:
+    using agent::OpenAiProvider::OpenAiProvider;
+    QList<agent::ToolResult> results;
+    void sendToolResult(const agent::ToolResult &result) override { results.append(result); }
+    void seedHistory() { m_conversationHistory.append(QStringLiteral("One prior turn")); }
+    qsizetype historySize() const { return m_conversationHistory.size(); }
+};
 
 // Issue #470: Reconnect closed the tab and opened a new one at the end of
 // the tab bar, under the profile's name instead of the tab's label.
@@ -65,6 +78,18 @@ class TestReconnectKeepsTab : public QObject {
         tabs->setTabText(0, QStringLiteral("Renamed")); // as Rename does
         QWidget *second = tabs->widget(1);
         tabs->setCurrentIndex(0);
+        auto *panel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
+        QVERIFY(panel);
+        panel->show();
+        auto *provider = new ReconnectProvider(panel);
+        provider->seedHistory();
+        panel->setProvider(provider);
+        panel->appendAssistantMessage("A previous reply");
+        agent::ToolCall call;
+        call.id = "pending-approval";
+        call.name = agent::kToolRunScript;
+        call.arguments = R"({"script":"WAIT 100"})";
+        emit provider->toolCallReceived(call);
 
         QVERIFY(QMetaObject::invokeMethod(window, "onReconnect"));
         QTRY_COMPARE_WITH_TIMEOUT(connections, 3, 15000);
@@ -73,6 +98,15 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->tabText(0), QStringLiteral("Renamed"));
         QCOMPARE(tabs->widget(1), second); // the other tab did not move
         QCOMPARE(tabs->currentIndex(), 0);
+        auto *reopenedPanel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
+        QCOMPARE(reopenedPanel, panel);
+        QVERIFY(!reopenedPanel->isHidden());
+        QVERIFY(reopenedPanel->findChild<QTextBrowser *>()->toPlainText().contains("A previous reply"));
+        QCOMPARE(provider->historySize(), qsizetype(1));
+        QCOMPARE(provider->results.size(), 1);
+        QCOMPARE(provider->results.first().toolCallId, call.id);
+        QVERIFY(!provider->results.first().success);
+        QVERIFY(provider->results.first().output.contains("reconnected"));
 
         QTest::qWait(200); // let the closed tab finish its deferred teardown
         delete window;
