@@ -1707,8 +1707,6 @@ void QAgentPanelWidget::setInputEnabled(bool enabled) {
     }
 
     m_inputField->setEnabled(enabled);
-    if (enabled)
-        m_inputField->setFocus();
 }
 
 void QAgentPanelWidget::adjustFontSize(int delta) {
