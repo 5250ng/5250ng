@@ -15,7 +15,10 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "markdown_converter.h"
+#include <QColor>
 #include <QRegularExpression>
+#include <QTextBlock>
+#include <QTextCursor>
 #include <QTextDocument>
 
 namespace agent {
@@ -26,6 +29,26 @@ QString markdownToHtml(const QString &markdown,
     QTextDocument doc;
     const QTextDocument::MarkdownFeatures features(QTextDocument::MarkdownDialectGitHub);
     doc.setMarkdown(markdown, features | QTextDocument::MarkdownNoHTML);
+
+    // QTextDocument exports inline code as styled text runs, not <code>.
+    QList<QPair<int, int>> inlineCodeRanges;
+    for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (fragment.charFormat().fontFixedPitch())
+                inlineCodeRanges.append({fragment.position(), fragment.length()});
+        }
+    }
+    QTextCharFormat inlineCodeFormat;
+    inlineCodeFormat.setBackground(QColor(codeBgColor));
+    inlineCodeFormat.setForeground(QColor(codeTextColor));
+    QTextCursor cursor(&doc);
+    for (const auto &[position, length] : inlineCodeRanges) {
+        cursor.setPosition(position);
+        cursor.setPosition(position + length, QTextCursor::KeepAnchor);
+        cursor.mergeCharFormat(inlineCodeFormat);
+    }
+
     QString html = doc.toHtml();
 
     // Strip the outer wrapper that QTextDocument::toHtml() produces.
@@ -57,15 +80,6 @@ QString markdownToHtml(const QString &markdown,
     // Handle bare <pre> without attributes
     html.replace(QStringLiteral("<pre>"),
                  QStringLiteral("<pre %1>").arg(preStyle));
-
-    // Style inline <code> elements
-    QString codeStyle = QStringLiteral(
-        "style=\"background-color:%1; color:%2; padding:1px 4px; "
-        "font-family:'Courier New',monospace;\"")
-        .arg(codeBgColor, codeTextColor);
-    html.replace(QStringLiteral("<code "), QStringLiteral("<code ") + codeStyle + ' ');
-    html.replace(QStringLiteral("<code>"),
-                 QStringLiteral("<code %1>").arg(codeStyle));
 
     return html;
 }
