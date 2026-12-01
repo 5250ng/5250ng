@@ -20,6 +20,7 @@
 #include "agent/tool_definitions.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QLineEdit>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
@@ -153,6 +154,26 @@ class TestAgentClear : public QObject {
         QVERIFY(partial >= 0);
         QVERIFY(error > partial);
         QVERIFY(boundary > error);
+    }
+
+    void aReplyKeepsFocusOnTheTerminal() {
+        QWidget window;
+        QVBoxLayout layout(&window);
+        QLineEdit terminal;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        layout.addWidget(&terminal);
+        layout.addWidget(&panel);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        terminal.setFocus();
+        QTRY_COMPARE(window.focusWidget(), &terminal);
+
+        emit provider.responseReceived("A reply");
+        QCOMPARE(window.focusWidget(), &terminal);
+        emit provider.responseError("An error");
+        QCOMPARE(window.focusWidget(), &terminal);
     }
 
   private:
