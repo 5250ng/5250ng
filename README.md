@@ -282,6 +282,16 @@ or `python3 tools/mcp_client.py --profile "My profile" --login` to open one and 
 
 The integrated AI assistant supports OpenAI and Anthropic providers with API key or OAuth 2.0 authentication. It can generate 5250script from natural language descriptions and execute it on the terminal.
 
+For a self-hosted server such as [Ollama](https://docs.ollama.com/api/openai-compatibility)
+or [LM Studio](https://lmstudio.ai/docs/developer/openai-compat), open
+**Settings → AI → Provider** and select **Local (OpenAI-compatible)**.
+Enter the server URL, such as `http://localhost:11434/v1`, and the exact model
+name served by your installation. Enter an API key only if the server requires
+one. Click **Test Connection**, then **Save**. Agent Panel chat and script
+generation both use that server and model. Choose a tool-capable model for
+agent tools, or disable the tools under **Settings → AI → Tools** for plain
+chat with models that reject tool requests.
+
 </details>
 
 <details>

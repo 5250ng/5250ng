@@ -21,7 +21,6 @@
 #include "core/macro_config.h"
 #include "core/script_config.h"
 #include "ui/themes/app_theme_setting.h"
-#include "agent/auth/api_key_auth.h"
 #include "agent/auth/oauth_auth.h"
 #include "agent/auth/token_storage.h"
 #include "agent/providers/anthropic_provider.h"
@@ -107,7 +106,7 @@ void SettingsDialog::setupUI() {
 
     auto *ai = addSection("AI");
     addPage(ai, "Agent Panel", m_agentPanelPage = buildAgentPanelPage());
-    addPage(ai, "Provider", m_providerPage = buildProviderPage());
+    m_providerItem = addPage(ai, "Provider", m_providerPage = buildProviderPage());
     addPage(ai, "Instructions", m_instructionsPage = buildInstructionsPage());
     addPage(ai, "Approvals", m_approvalsPage = buildApprovalsPage());
 
@@ -182,23 +181,37 @@ QWidget *SettingsDialog::buildProviderPage() {
 
     auto *providerForm = new QFormLayout();
     m_agentProviderCombo = new QComboBox(page);
+    m_agentProviderCombo->setObjectName("agentProvider");
     m_agentProviderCombo->addItem("OpenAI", "openai");
     m_agentProviderCombo->addItem("Claude (Anthropic)", "anthropic");
+    m_agentProviderCombo->addItem("Local (OpenAI-compatible)", agent::kLocalProviderId);
     providerForm->addRow("Provider:", m_agentProviderCombo);
+    m_localServerUrlEdit = new QLineEdit(page);
+    m_localServerUrlEdit->setObjectName("localAgentServerUrl");
+    m_localServerUrlEdit->setPlaceholderText("http://localhost:11434/v1");
+    m_localServerUrlLabel = new QLabel("Server URL:", page);
+    m_localServerUrlLabel->setBuddy(m_localServerUrlEdit);
+    providerForm->addRow(m_localServerUrlLabel, m_localServerUrlEdit);
     m_agentModelCombo = new QComboBox(page);
+    m_agentModelCombo->setObjectName("agentModel");
+    m_agentModelCombo->setInsertPolicy(QComboBox::NoInsert);
     providerForm->addRow("Model:", m_agentModelCombo);
     m_agentAuthTypeCombo = new QComboBox(page);
     m_agentAuthTypeCombo->addItem("API Key", static_cast<int>(agent::AuthType::ApiKey));
     m_agentAuthTypeCombo->addItem("OAuth (Browser Sign-in)", static_cast<int>(agent::AuthType::OAuth));
     providerForm->addRow("Authentication:", m_agentAuthTypeCombo);
+    m_agentAuthLabel = providerForm->labelForField(m_agentAuthTypeCombo);
     layout->addLayout(providerForm);
 
     auto *apiKeyPage = m_apiKeyPage = new QWidget(page);
     auto *apiKeyLayout = new QFormLayout(apiKeyPage);
     apiKeyLayout->setContentsMargins(0, 0, 0, 0);
     m_agentApiKeyEdit = new QLineEdit(apiKeyPage);
+    m_agentApiKeyEdit->setObjectName("agentApiKey");
     m_agentApiKeyEdit->setEchoMode(QLineEdit::Password);
-    apiKeyLayout->addRow("API key:", m_agentApiKeyEdit);
+    m_agentApiKeyLabel = new QLabel(apiKeyPage);
+    m_agentApiKeyLabel->setBuddy(m_agentApiKeyEdit);
+    apiKeyLayout->addRow(m_agentApiKeyLabel, m_agentApiKeyEdit);
     layout->addWidget(apiKeyPage);
 
     auto *oauthPage = m_oauthPage = new QWidget(page);
@@ -233,11 +246,18 @@ QWidget *SettingsDialog::buildProviderPage() {
 
     layout->addWidget(oauthPage);
 
+    m_localProviderError = new QLabel(page);
+    m_localProviderError->setObjectName("localAgentProviderError");
+    m_localProviderError->setWordWrap(true);
+    m_localProviderError->hide();
+    layout->addWidget(m_localProviderError);
+
     m_agentTestBtn = new QPushButton("Test Connection", page);
     layout->addWidget(m_agentTestBtn, 0, Qt::AlignLeft);
     layout->addStretch();
 
-    const int providerIdx = cfg.activeProviderId() == "anthropic" ? 1 : 0;
+    const int savedProviderIndex = m_agentProviderCombo->findData(cfg.activeProviderId());
+    const int providerIdx = qMax(0, savedProviderIndex);
     m_agentProviderCombo->setCurrentIndex(providerIdx);
     onAgentProviderChanged(providerIdx);
 
@@ -246,6 +266,8 @@ QWidget *SettingsDialog::buildProviderPage() {
     connect(m_agentAuthTypeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &SettingsDialog::onAgentAuthTypeChanged);
     connect(m_agentTestBtn, &QPushButton::clicked, this, &SettingsDialog::onAgentTestClicked);
+    connect(m_localServerUrlEdit, &QLineEdit::textChanged, m_localProviderError, &QLabel::hide);
+    connect(m_agentModelCombo, &QComboBox::editTextChanged, m_localProviderError, &QLabel::hide);
     connect(m_oauthSignInBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignInClicked);
     connect(m_oauthSignOutBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignOutClicked);
 
@@ -715,12 +737,34 @@ void SettingsDialog::onMcpSaveClicked() {
     cfg.save();
 }
 
+bool SettingsDialog::ProviderDraft::operator==(const ProviderDraft &other) const {
+    return apiKey == other.apiKey && model == other.model && authType == other.authType &&
+        serverUrl == other.serverUrl && oauth.clientId == other.oauth.clientId &&
+        oauth.authorizationEndpoint == other.oauth.authorizationEndpoint &&
+        oauth.tokenEndpoint == other.oauth.tokenEndpoint && oauth.scope == other.oauth.scope;
+}
+
+SettingsDialog::ProviderDraft SettingsDialog::savedProviderDraft(const QString &providerId) const {
+    const auto &cfg = agent::AgentConfig::instance();
+    if (providerId == agent::kLocalProviderId) {
+        const auto local = cfg.localProvider();
+        return {local.apiKey, local.model, agent::AuthType::ApiKey, {}, local.serverUrl};
+    }
+    if (providerId == "anthropic")
+        return {cfg.anthropicApiKey(), cfg.anthropicModel(), cfg.anthropicAuthType(), cfg.anthropicOAuthConfig(), {}};
+    return {cfg.openaiApiKey(), cfg.openaiModel(), cfg.openaiAuthType(), cfg.openaiOAuthConfig(), {}};
+}
+
 void SettingsDialog::rememberProviderDraft() {
     if (m_currentProviderId.isEmpty())
         return;
     auto &draft = m_providerDrafts[m_currentProviderId];
     draft.apiKey = m_agentApiKeyEdit->text();
     draft.model = m_agentModelCombo->currentText();
+    if (m_currentProviderId == agent::kLocalProviderId) {
+        draft.serverUrl = m_localServerUrlEdit->text();
+        return;
+    }
     draft.authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
     draft.oauth.clientId = m_oauthClientIdEdit->text();
     draft.oauth.authorizationEndpoint = m_oauthAuthEndpointEdit->text();
@@ -730,36 +774,45 @@ void SettingsDialog::rememberProviderDraft() {
 
 void SettingsDialog::onAgentProviderChanged(int index) {
     rememberProviderDraft();
+    finishAgentTest();
     finishOAuthSignIn();
     m_currentProviderId = m_agentProviderCombo->itemData(index).toString();
-    const auto &cfg = agent::AgentConfig::instance();
     const bool openAi = m_currentProviderId == "openai";
+    const bool local = m_currentProviderId == agent::kLocalProviderId;
+
+    m_localProviderError->hide();
+    m_localServerUrlLabel->setVisible(local);
+    m_localServerUrlEdit->setVisible(local);
+    m_agentAuthLabel->setVisible(!local);
+    m_agentAuthTypeCombo->setVisible(!local);
+    m_agentApiKeyLabel->setText(local ? "API key (optional):" : "API key:");
 
     m_agentModelCombo->clear();
+    m_agentModelCombo->setEditable(local);
     if (openAi) {
         agent::OpenAiProvider provider;
         m_agentModelCombo->addItems(provider.availableModels());
-    } else {
+    } else if (!local) {
         agent::AnthropicProvider provider;
         m_agentModelCombo->addItems(provider.availableModels());
     }
 
     auto draft = m_providerDrafts.constFind(m_currentProviderId);
     if (draft == m_providerDrafts.cend()) {
-        m_providerDrafts.insert(m_currentProviderId, {
-            openAi ? cfg.openaiApiKey() : cfg.anthropicApiKey(),
-            openAi ? cfg.openaiModel() : cfg.anthropicModel(),
-            openAi ? cfg.openaiAuthType() : cfg.anthropicAuthType(),
-            openAi ? cfg.openaiOAuthConfig() : cfg.anthropicOAuthConfig()
-        });
+        m_providerDrafts.insert(m_currentProviderId, savedProviderDraft(m_currentProviderId));
         draft = m_providerDrafts.constFind(m_currentProviderId);
     }
-    const int modelIndex = m_agentModelCombo->findText(draft->model);
-    if (modelIndex >= 0) {
-        m_agentModelCombo->setCurrentIndex(modelIndex);
-    } else if (!draft->model.isEmpty()) {
-        m_agentModelCombo->addItem(draft->model);
-        m_agentModelCombo->setCurrentIndex(m_agentModelCombo->count() - 1);
+    if (local) {
+        m_localServerUrlEdit->setText(draft->serverUrl);
+        m_agentModelCombo->setEditText(draft->model);
+    } else {
+        const int modelIndex = m_agentModelCombo->findText(draft->model);
+        if (modelIndex >= 0) {
+            m_agentModelCombo->setCurrentIndex(modelIndex);
+        } else if (!draft->model.isEmpty()) {
+            m_agentModelCombo->addItem(draft->model);
+            m_agentModelCombo->setCurrentIndex(m_agentModelCombo->count() - 1);
+        }
     }
 
     m_agentApiKeyEdit->setText(draft->apiKey);
@@ -773,31 +826,63 @@ void SettingsDialog::onAgentProviderChanged(int index) {
     m_oauthAuthEndpointEdit->setText(draft->oauth.authorizationEndpoint);
     m_oauthTokenEndpointEdit->setText(draft->oauth.tokenEndpoint);
     m_oauthScopeEdit->setText(draft->oauth.scope);
-    m_oauthNote->setVisible(!openAi);
-    updateOAuthStatus();
+    m_oauthNote->setVisible(!openAi && !local);
+    if (!local)
+        updateOAuthStatus();
 }
 
 void SettingsDialog::onAgentAuthTypeChanged(int index) {
-    const bool usesOAuth = m_agentAuthTypeCombo->itemData(index).toInt() == int(agent::AuthType::OAuth);
+    const bool usesOAuth = m_currentProviderId != agent::kLocalProviderId &&
+        m_agentAuthTypeCombo->itemData(index).toInt() == int(agent::AuthType::OAuth);
     m_apiKeyPage->setVisible(!usesOAuth);
     m_oauthPage->setVisible(usesOAuth);
 }
 
+bool SettingsDialog::validateLocalProvider() {
+    const bool validUrl = !agent::OpenAiProvider::localChatEndpoint(m_localServerUrlEdit->text()).isEmpty();
+    const bool hasModel = !m_agentModelCombo->currentText().trimmed().isEmpty();
+    if (validUrl && hasModel) {
+        m_localProviderError->hide();
+        return true;
+    }
+
+    m_categoryTree->setCurrentItem(m_providerItem);
+    m_localProviderError->setText(validUrl
+        ? "Enter the model name served by your local AI server."
+        : "Enter an HTTP or HTTPS server URL without credentials, a query, or a fragment.");
+    m_localProviderError->show();
+    QWidget *field = validUrl ? m_agentModelCombo->lineEdit() : m_localServerUrlEdit;
+    field->setFocus();
+    return false;
+}
+
 void SettingsDialog::onAgentTestClicked() {
     const QString providerId = m_agentProviderCombo->currentData().toString();
+    const bool local = providerId == agent::kLocalProviderId;
+    if (local && !validateLocalProvider())
+        return;
+
     const auto authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
     const QString apiKey = m_agentApiKeyEdit->text().trimmed();
-    if (authType == agent::AuthType::ApiKey && apiKey.isEmpty()) {
+    if (!local && authType == agent::AuthType::ApiKey && apiKey.isEmpty()) {
         qt_ui_style::StyledMessageBox::warning(this, "Test Connection", "Please enter an API key first.");
         return;
     }
 
-    agent::Provider *provider = providerId == "openai"
-        ? static_cast<agent::Provider *>(new agent::OpenAiProvider(this))
-        : new agent::AnthropicProvider(this);
-    provider->setModel(m_agentModelCombo->currentText());
+    agent::OpenAiProvider *localProvider = nullptr;
+    agent::Provider *provider;
+    if (local) {
+        localProvider = new agent::OpenAiProvider(m_localServerUrlEdit->text(), this);
+        provider = localProvider;
+    } else if (providerId == "openai") {
+        provider = new agent::OpenAiProvider(this);
+    } else {
+        provider = new agent::AnthropicProvider(this);
+    }
+    const QString model = m_agentModelCombo->currentText();
+    provider->setModel(local ? model.trimmed() : model);
 
-    if (authType == agent::AuthType::OAuth) {
+    if (!local && authType == agent::AuthType::OAuth) {
         // A connection test uses the saved access token and never refreshes it.
         auto *auth = new agent::OAuthAuth({}, providerId, provider);
         auth->loadFromStorage(/*enableRefresh*/ false);
@@ -812,31 +897,53 @@ void SettingsDialog::onAgentTestClicked() {
         provider->setApiKey(apiKey);
     }
 
+    m_agentTestProvider = provider;
     m_agentTestBtn->setEnabled(false);
     m_agentTestBtn->setText("Testing...");
 
-    connect(provider, &agent::Provider::responseReceived, this, [this, provider](const QString &) {
-        m_agentTestBtn->setEnabled(true);
-        m_agentTestBtn->setText("Test Connection");
+    connect(provider, &agent::Provider::responseReceived, this, [this](const QString &) {
+        finishAgentTest();
         qt_ui_style::StyledMessageBox::information(this, "Test Connection", "Connection successful!");
-        provider->deleteLater();
     });
-    connect(provider, &agent::Provider::responseError, this, [this, provider](const QString &error) {
-        m_agentTestBtn->setEnabled(true);
-        m_agentTestBtn->setText("Test Connection");
+    const auto showError = [this](const QString &error) {
+        finishAgentTest();
         qt_ui_style::StyledMessageBox::warning(this, "Test Connection", "Connection failed:\n" + error);
-        provider->deleteLater();
+    };
+    connect(provider, &agent::Provider::responseError, this, showError);
+    connect(provider, &agent::Provider::toolCallReceived, this, [showError](const agent::ToolCall &) {
+        showError("The provider returned a tool call during the connection test.");
     });
 
-    provider->sendMessage("Say OK.", "Reply with only the word OK.");
+    if (localProvider)
+        localProvider->testLocalConnection();
+    else
+        provider->sendMessage("Say OK.", "Reply with only the word OK.");
+}
+
+void SettingsDialog::finishAgentTest() {
+    if (!m_agentTestProvider)
+        return;
+
+    disconnect(m_agentTestProvider, nullptr, this, nullptr);
+    m_agentTestProvider->cancel();
+    m_agentTestProvider->deleteLater();
+    m_agentTestProvider = nullptr;
+    m_agentTestBtn->setEnabled(true);
+    m_agentTestBtn->setText("Test Connection");
 }
 
 void SettingsDialog::saveProviderSettings() {
     auto &cfg = agent::AgentConfig::instance();
+    const QString previousProvider = cfg.activeProviderId();
+    const auto previousSettings = savedProviderDraft(m_currentProviderId);
     rememberProviderDraft();
     cfg.setActiveProviderId(m_currentProviderId);
     for (auto it = m_providerDrafts.cbegin(); it != m_providerDrafts.cend(); ++it) {
         const auto &draft = it.value();
+        if (it.key() == agent::kLocalProviderId) {
+            cfg.setLocalProvider({draft.serverUrl.trimmed(), draft.model.trimmed(), draft.apiKey.trimmed()});
+            continue;
+        }
         auto oauth = draft.oauth;
         oauth.clientId = oauth.clientId.trimmed();
         oauth.authorizationEndpoint = oauth.authorizationEndpoint.trimmed();
@@ -855,7 +962,11 @@ void SettingsDialog::saveProviderSettings() {
         }
     }
     cfg.save();
-    emit agentConfigChanged();
+    const auto currentSettings = savedProviderDraft(m_currentProviderId);
+    const bool newOAuthToken = m_oauthTokenChanges.remove(m_currentProviderId) &&
+        currentSettings.authType == agent::AuthType::OAuth;
+    if (previousProvider != m_currentProviderId || !(previousSettings == currentSettings) || newOAuthToken)
+        emit agentConfigChanged();
 }
 
 void SettingsDialog::saveApprovals() {
@@ -910,9 +1021,11 @@ void SettingsDialog::onOAuthSignInClicked() {
     m_oauthSignInBtn->setText("Waiting for browser...");
     m_oauthStatusLabel->setText("Opening browser...");
 
-    connect(m_activeOAuth, &agent::AuthMethod::authenticationSucceeded, this, [this]() {
+    connect(m_activeOAuth, &agent::AuthMethod::authenticationSucceeded, this, [this, providerId]() {
         finishOAuthSignIn(/*deferDeletion=*/true);
         updateOAuthStatus();
+        // Keep the new token and edited OAuth endpoints together when applying them to open tabs.
+        m_oauthTokenChanges.insert(providerId);
         qt_ui_style::StyledMessageBox::information(this, "OAuth", "Successfully signed in!");
     });
     connect(m_activeOAuth, &agent::AuthMethod::authenticationFailed, this, [this](const QString &error) {
@@ -929,6 +1042,7 @@ void SettingsDialog::onOAuthSignOutClicked() {
     QString providerId = m_agentProviderCombo->currentData().toString();
     finishOAuthSignIn();
     agent::TokenStorage::instance().clearTokens(providerId);
+    m_oauthTokenChanges.insert(providerId);
     updateOAuthStatus();
     qt_ui_style::StyledMessageBox::information(this, "OAuth", "Signed out.");
 }
@@ -1000,6 +1114,10 @@ void SettingsDialog::onCategoryChanged(QTreeWidgetItem *current,
 }
 
 void SettingsDialog::onSaveClicked() {
+    if (m_currentProviderId == agent::kLocalProviderId && m_visitedPages.contains(m_providerPage) &&
+        !validateLocalProvider())
+        return;
+
     // Save every page the user opened in this dialog, not only the one on
     // screen; pages never opened keep their stored values as they are.
     for (int i = 0; i < m_pages->count(); ++i) {
@@ -1026,7 +1144,6 @@ void SettingsDialog::savePage(QWidget *currentPage) {
             cfg.setToolConfig(m_toolsTable->item(i, 1)->text(), tc);
         }
         cfg.save();
-        emit agentConfigChanged();
         return;
     }
 

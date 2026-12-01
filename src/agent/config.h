@@ -28,6 +28,12 @@ struct ToolConfig {
     QString customDescription; // empty = use default from tool_definitions.h
 };
 
+struct LocalProviderConfig {
+    QString serverUrl;
+    QString model;
+    QString apiKey;
+};
+
 class AgentConfig {
   public:
     static AgentConfig &instance();
@@ -49,6 +55,9 @@ class AgentConfig {
 
     QString anthropicModel() const { return m_anthropicModel; }
     void setAnthropicModel(const QString &model) { m_anthropicModel = model; }
+
+    LocalProviderConfig localProvider() const { return m_localProvider; }
+    void setLocalProvider(const LocalProviderConfig &provider) { m_localProvider = provider; }
 
     bool showPanelForNewSessions() const { return m_showPanelForNewSessions; }
     void setShowPanelForNewSessions(bool show) { m_showPanelForNewSessions = show; }
@@ -108,6 +117,7 @@ class AgentConfig {
     QString m_openaiModel;
     QString m_anthropicApiKey;
     QString m_anthropicModel;
+    LocalProviderConfig m_localProvider;
     QString m_systemPrompt;
     bool m_showPanelForNewSessions = false;
 

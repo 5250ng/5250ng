@@ -18,12 +18,9 @@
 
 #include <utility>
 #include "agent/config.h"
+#include "agent/provider.h"
 #include "ui/dialogs/mcp_log_viewer.h"
 #include "ui/dialogs/mcp_password_prompt_dialog.h"
-#include "agent/auth/api_key_auth.h"
-#include "agent/auth/oauth_auth.h"
-#include "agent/providers/anthropic_provider.h"
-#include "agent/providers/openai_provider.h"
 #include "core/ebcdic.h"
 #include "core/system_name.h"
 #include "logger/logger.h"
@@ -568,31 +565,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             auto &cfg = agent::AgentConfig::instance();
             cfg.load();
             setAgentPanelVisible(session, !config.isReplay() && cfg.showPanelForNewSessions());
-            agent::Provider *provider = nullptr;
-            if (cfg.activeProviderId() == "anthropic") {
-                auto *p = new agent::AnthropicProvider(session->agentPanel);
-                p->setModel(cfg.anthropicModel());
-                if (cfg.anthropicAuthType() == agent::AuthType::OAuth) {
-                    auto *auth = new agent::OAuthAuth(cfg.anthropicOAuthConfig(), "anthropic", p);
-                    auth->loadFromStorage();
-                    p->setAuthMethod(auth);
-                } else {
-                    p->setApiKey(cfg.anthropicApiKey());
-                }
-                provider = p;
-            } else {
-                auto *p = new agent::OpenAiProvider(session->agentPanel);
-                p->setModel(cfg.openaiModel());
-                if (cfg.openaiAuthType() == agent::AuthType::OAuth) {
-                    auto *auth = new agent::OAuthAuth(cfg.openaiOAuthConfig(), "openai", p);
-                    auth->loadFromStorage();
-                    p->setAuthMethod(auth);
-                } else {
-                    p->setApiKey(cfg.openaiApiKey());
-                }
-                provider = p;
-            }
-            session->agentPanel->setProvider(provider);
+            session->agentPanel->setProvider(
+                agent::createConfiguredProvider(cfg, session->agentPanel));
             session->agentPanel->setDisplayWidget(session->displayWidget);
 
             // Feed screen content to agent panel on screen changes
@@ -1034,31 +1008,8 @@ void MainWindow::refreshAgentProviders() {
     cfg.load();
     for (Session *session : m_sessions) {
         if (!session->agentPanel) continue;
-        agent::Provider *provider = nullptr;
-        if (cfg.activeProviderId() == "anthropic") {
-            auto *p = new agent::AnthropicProvider(session->agentPanel);
-            p->setModel(cfg.anthropicModel());
-            if (cfg.anthropicAuthType() == agent::AuthType::OAuth) {
-                auto *auth = new agent::OAuthAuth(cfg.anthropicOAuthConfig(), "anthropic", p);
-                auth->loadFromStorage();
-                p->setAuthMethod(auth);
-            } else {
-                p->setApiKey(cfg.anthropicApiKey());
-            }
-            provider = p;
-        } else {
-            auto *p = new agent::OpenAiProvider(session->agentPanel);
-            p->setModel(cfg.openaiModel());
-            if (cfg.openaiAuthType() == agent::AuthType::OAuth) {
-                auto *auth = new agent::OAuthAuth(cfg.openaiOAuthConfig(), "openai", p);
-                auth->loadFromStorage();
-                p->setAuthMethod(auth);
-            } else {
-                p->setApiKey(cfg.openaiApiKey());
-            }
-            provider = p;
-        }
-        session->agentPanel->setProvider(provider);
+        session->agentPanel->setProvider(
+            agent::createConfiguredProvider(cfg, session->agentPanel));
         session->agentPanel->setDisplayWidget(session->displayWidget);
     }
 }

@@ -90,6 +90,9 @@ void AgentConfig::load() {
     m_openaiModel = settings.value("openaiModel", m_openaiModel).toString();
     m_anthropicApiKey = settings.value("anthropicApiKey").toString();
     m_anthropicModel = settings.value("anthropicModel", m_anthropicModel).toString();
+    m_localProvider.serverUrl = settings.value("localServerUrl").toString();
+    m_localProvider.model = settings.value("localModel").toString();
+    m_localProvider.apiKey = settings.value("localApiKey").toString();
     m_showPanelForNewSessions = settings.value("showPanelForNewSessions", false).toBool();
     m_systemPrompt = settings.value("systemPrompt", m_systemPrompt).toString();
 
@@ -132,6 +135,9 @@ void AgentConfig::save() {
     settings.setValue("openaiModel", m_openaiModel);
     settings.setValue("anthropicApiKey", m_anthropicApiKey);
     settings.setValue("anthropicModel", m_anthropicModel);
+    settings.setValue("localServerUrl", m_localProvider.serverUrl);
+    settings.setValue("localModel", m_localProvider.model);
+    settings.setValue("localApiKey", m_localProvider.apiKey);
     settings.setValue("systemPrompt", m_systemPrompt);
     settings.setValue("showPanelForNewSessions", m_showPanelForNewSessions);
 

@@ -28,11 +28,19 @@ class OpenAiProvider : public Provider {
 
   public:
     explicit OpenAiProvider(QObject *parent = nullptr);
+    OpenAiProvider(const QString &localServerUrl, QObject *parent);
 
-    QString id() const override { return QStringLiteral("openai"); }
-    QString displayName() const override { return QStringLiteral("OpenAI"); }
+    static QUrl defaultChatEndpoint();
+    static QUrl localChatEndpoint(const QString &serverUrl);
+
+    QString id() const override { return m_local ? kLocalProviderId : QStringLiteral("openai"); }
+    QString displayName() const override {
+        return m_local ? QStringLiteral("Local AI server") : QStringLiteral("OpenAI");
+    }
+    QUrl inferenceEndpoint() const override { return m_endpoint; }
     QStringList availableModels() const override;
     void sendMessage(const QString &userMessage, const QString &systemContext) override;
+    void testLocalConnection();
     void sendToolResult(const ToolResult &result) override;
     void clearHistory() override;
     void cancel() override;
@@ -48,9 +56,12 @@ class OpenAiProvider : public Provider {
     void processResponseBody(const QByteArray &responseData);
 
   private:
-    void sendRequest();
+    void sendMessage(const QString &userMessage, const QString &systemContext, bool includeTools);
+    void sendRequest(bool includeTools = true);
     void handleResponse(QNetworkReply *reply);
 
+    const bool m_local = false;
+    const QUrl m_endpoint;
     QNetworkAccessManager m_nam;
     QNetworkReply *m_activeReply = nullptr;
     QString m_apiKey;
