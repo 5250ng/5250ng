@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include "agent/auth/auth_method.h"
+#include "agent/auth/oauth_config.h"
 #include "session_settings_dialog.h"
 #include "ui/themes/manager.h"
 #include "ui/themes/terminal_theme.h"
@@ -78,6 +80,7 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     void onAgentSaveClicked();
     void onOAuthSignInClicked();
     void onOAuthSignOutClicked();
+    void finishOAuthSignIn(bool deferDeletion = false);
     void updateOAuthStatus();
     void onMacrosSaveClicked();
     void onScriptsSaveClicked();
@@ -148,6 +151,16 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QTextEdit *m_toolDetailCustomDesc;
     QLabel *m_toolDetailParams;
     QStringList m_toolNames;
+
+    struct ProviderDraft {
+        QString apiKey;
+        QString model;
+        agent::AuthType authType = agent::AuthType::ApiKey;
+        agent::OAuthConfig oauth;
+    };
+    void rememberProviderDraft();
+    QMap<QString, ProviderDraft> m_providerDrafts;
+    QString m_currentProviderId;
 
     agent::OAuthAuth *m_activeOAuth = nullptr;
     QSet<QWidget *> m_visitedPages; // pages shown since the dialog opened

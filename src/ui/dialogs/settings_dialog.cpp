@@ -31,6 +31,7 @@
 #include <QDir>
 #include <QFormLayout>
 #include <QStandardPaths>
+#include <QSignalBlocker>
 #include <QUrl>
 #include <QtUiStyle/StyledMessageBox.h>
 #include <QGroupBox>
@@ -151,6 +152,7 @@ void SettingsDialog::setupUI() {
     QHBoxLayout *btnLayout = new QHBoxLayout();
     btnLayout->addStretch();
     m_saveBtn = new QPushButton("Save", this);
+    m_saveBtn->setObjectName("settingsSaveButton");
     connect(m_saveBtn, &QPushButton::clicked, this,
             &SettingsDialog::onSaveClicked);
     btnLayout->addWidget(m_saveBtn);
@@ -373,7 +375,6 @@ QWidget *SettingsDialog::buildAgentPage() {
     int providerIdx = (cfg.activeProviderId() == "anthropic") ? 1 : 0;
     m_agentProviderCombo->setCurrentIndex(providerIdx);
     onAgentProviderChanged(providerIdx);
-    onAgentAuthTypeChanged(m_agentAuthTypeCombo->currentIndex());
 
     // Connections
     connect(m_agentProviderCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -786,47 +787,64 @@ void SettingsDialog::onMcpSaveClicked() {
     cfg.save();
 }
 
+void SettingsDialog::rememberProviderDraft() {
+    if (m_currentProviderId.isEmpty())
+        return;
+    auto &draft = m_providerDrafts[m_currentProviderId];
+    draft.apiKey = m_agentApiKeyEdit->text();
+    draft.model = m_agentModelCombo->currentText();
+    draft.authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
+    draft.oauth.clientId = m_oauthClientIdEdit->text();
+    draft.oauth.authorizationEndpoint = m_oauthAuthEndpointEdit->text();
+    draft.oauth.tokenEndpoint = m_oauthTokenEndpointEdit->text();
+    draft.oauth.scope = m_oauthScopeEdit->text();
+}
+
 void SettingsDialog::onAgentProviderChanged(int index) {
-    auto &cfg = agent::AgentConfig::instance();
-    QString providerId = m_agentProviderCombo->itemData(index).toString();
+    rememberProviderDraft();
+    finishOAuthSignIn();
+    m_currentProviderId = m_agentProviderCombo->itemData(index).toString();
+    const auto &cfg = agent::AgentConfig::instance();
+    const bool openAi = m_currentProviderId == "openai";
 
     m_agentModelCombo->clear();
-    if (providerId == "openai") {
-        agent::OpenAiProvider tmp;
-        m_agentModelCombo->addItems(tmp.availableModels());
-        m_agentApiKeyEdit->setText(cfg.openaiApiKey());
-        int modelIdx = m_agentModelCombo->findText(cfg.openaiModel());
-        if (modelIdx >= 0) m_agentModelCombo->setCurrentIndex(modelIdx);
-
-        // Set auth type
-        int authIdx = (cfg.openaiAuthType() == agent::AuthType::OAuth) ? 1 : 0;
-        m_agentAuthTypeCombo->setCurrentIndex(authIdx);
-
-        // Load OAuth config
-        auto oauthCfg = cfg.openaiOAuthConfig();
-        m_oauthClientIdEdit->setText(oauthCfg.clientId);
-        m_oauthAuthEndpointEdit->setText(oauthCfg.authorizationEndpoint);
-        m_oauthTokenEndpointEdit->setText(oauthCfg.tokenEndpoint);
-        m_oauthScopeEdit->setText(oauthCfg.scope);
+    if (openAi) {
+        agent::OpenAiProvider provider;
+        m_agentModelCombo->addItems(provider.availableModels());
     } else {
-        agent::AnthropicProvider tmp;
-        m_agentModelCombo->addItems(tmp.availableModels());
-        m_agentApiKeyEdit->setText(cfg.anthropicApiKey());
-        int modelIdx = m_agentModelCombo->findText(cfg.anthropicModel());
-        if (modelIdx >= 0) m_agentModelCombo->setCurrentIndex(modelIdx);
-
-        // Set auth type
-        int authIdx = (cfg.anthropicAuthType() == agent::AuthType::OAuth) ? 1 : 0;
-        m_agentAuthTypeCombo->setCurrentIndex(authIdx);
-
-        // Load OAuth config
-        auto oauthCfg = cfg.anthropicOAuthConfig();
-        m_oauthClientIdEdit->setText(oauthCfg.clientId);
-        m_oauthAuthEndpointEdit->setText(oauthCfg.authorizationEndpoint);
-        m_oauthTokenEndpointEdit->setText(oauthCfg.tokenEndpoint);
-        m_oauthScopeEdit->setText(oauthCfg.scope);
+        agent::AnthropicProvider provider;
+        m_agentModelCombo->addItems(provider.availableModels());
     }
 
+    auto draft = m_providerDrafts.constFind(m_currentProviderId);
+    if (draft == m_providerDrafts.cend()) {
+        m_providerDrafts.insert(m_currentProviderId, {
+            openAi ? cfg.openaiApiKey() : cfg.anthropicApiKey(),
+            openAi ? cfg.openaiModel() : cfg.anthropicModel(),
+            openAi ? cfg.openaiAuthType() : cfg.anthropicAuthType(),
+            openAi ? cfg.openaiOAuthConfig() : cfg.anthropicOAuthConfig()
+        });
+        draft = m_providerDrafts.constFind(m_currentProviderId);
+    }
+    const int modelIndex = m_agentModelCombo->findText(draft->model);
+    if (modelIndex >= 0) {
+        m_agentModelCombo->setCurrentIndex(modelIndex);
+    } else if (!draft->model.isEmpty()) {
+        m_agentModelCombo->addItem(draft->model);
+        m_agentModelCombo->setCurrentIndex(m_agentModelCombo->count() - 1);
+    }
+
+    m_agentApiKeyEdit->setText(draft->apiKey);
+    const int authIndex = m_agentAuthTypeCombo->findData(int(draft->authType));
+    {
+        const QSignalBlocker authSignal(m_agentAuthTypeCombo);
+        m_agentAuthTypeCombo->setCurrentIndex(authIndex);
+    }
+    onAgentAuthTypeChanged(authIndex);
+    m_oauthClientIdEdit->setText(draft->oauth.clientId);
+    m_oauthAuthEndpointEdit->setText(draft->oauth.authorizationEndpoint);
+    m_oauthTokenEndpointEdit->setText(draft->oauth.tokenEndpoint);
+    m_oauthScopeEdit->setText(draft->oauth.scope);
     updateOAuthStatus();
 }
 
@@ -884,33 +902,26 @@ void SettingsDialog::onAgentTestClicked() {
 
 void SettingsDialog::onAgentSaveClicked() {
     auto &cfg = agent::AgentConfig::instance();
-    QString providerId = m_agentProviderCombo->currentData().toString();
-    cfg.setActiveProviderId(providerId);
-
-    auto authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
-
-    if (providerId == "openai") {
-        cfg.setOpenaiApiKey(m_agentApiKeyEdit->text().trimmed());
-        cfg.setOpenaiModel(m_agentModelCombo->currentText());
-        cfg.setOpenaiAuthType(authType);
-        agent::OAuthConfig oauthCfg;
-        oauthCfg.clientId = m_oauthClientIdEdit->text().trimmed();
-        oauthCfg.authorizationEndpoint = m_oauthAuthEndpointEdit->text().trimmed();
-        oauthCfg.tokenEndpoint = m_oauthTokenEndpointEdit->text().trimmed();
-        oauthCfg.scope = m_oauthScopeEdit->text().trimmed();
-        oauthCfg.providerName = "OpenAI";
-        cfg.setOpenaiOAuthConfig(oauthCfg);
-    } else {
-        cfg.setAnthropicApiKey(m_agentApiKeyEdit->text().trimmed());
-        cfg.setAnthropicModel(m_agentModelCombo->currentText());
-        cfg.setAnthropicAuthType(authType);
-        agent::OAuthConfig oauthCfg;
-        oauthCfg.clientId = m_oauthClientIdEdit->text().trimmed();
-        oauthCfg.authorizationEndpoint = m_oauthAuthEndpointEdit->text().trimmed();
-        oauthCfg.tokenEndpoint = m_oauthTokenEndpointEdit->text().trimmed();
-        oauthCfg.scope = m_oauthScopeEdit->text().trimmed();
-        oauthCfg.providerName = "Claude (Anthropic)";
-        cfg.setAnthropicOAuthConfig(oauthCfg);
+    rememberProviderDraft();
+    cfg.setActiveProviderId(m_currentProviderId);
+    for (auto it = m_providerDrafts.cbegin(); it != m_providerDrafts.cend(); ++it) {
+        const auto &draft = it.value();
+        auto oauth = draft.oauth;
+        oauth.clientId = oauth.clientId.trimmed();
+        oauth.authorizationEndpoint = oauth.authorizationEndpoint.trimmed();
+        oauth.tokenEndpoint = oauth.tokenEndpoint.trimmed();
+        oauth.scope = oauth.scope.trimmed();
+        if (it.key() == "openai") {
+            cfg.setOpenaiApiKey(draft.apiKey.trimmed());
+            cfg.setOpenaiModel(draft.model);
+            cfg.setOpenaiAuthType(draft.authType);
+            cfg.setOpenaiOAuthConfig(oauth);
+        } else {
+            cfg.setAnthropicApiKey(draft.apiKey.trimmed());
+            cfg.setAnthropicModel(draft.model);
+            cfg.setAnthropicAuthType(draft.authType);
+            cfg.setAnthropicOAuthConfig(oauth);
+        }
     }
     cfg.setSystemPrompt(m_agentSystemPromptEdit->toPlainText());
 
@@ -961,9 +972,6 @@ void SettingsDialog::onOAuthSignInClicked() {
 
     QString providerId = m_agentProviderCombo->currentData().toString();
 
-    if (m_activeOAuth) {
-        m_activeOAuth->deleteLater();
-    }
     m_activeOAuth = new agent::OAuthAuth(oauthCfg, providerId, this);
 
     m_oauthSignInBtn->setEnabled(false);
@@ -971,14 +979,12 @@ void SettingsDialog::onOAuthSignInClicked() {
     m_oauthStatusLabel->setText("Opening browser...");
 
     connect(m_activeOAuth, &agent::AuthMethod::authenticationSucceeded, this, [this]() {
-        m_oauthSignInBtn->setEnabled(true);
-        m_oauthSignInBtn->setText("Sign In with Browser");
+        finishOAuthSignIn(/*deferDeletion=*/true);
         updateOAuthStatus();
         qt_ui_style::StyledMessageBox::information(this, "OAuth", "Successfully signed in!");
     });
     connect(m_activeOAuth, &agent::AuthMethod::authenticationFailed, this, [this](const QString &error) {
-        m_oauthSignInBtn->setEnabled(true);
-        m_oauthSignInBtn->setText("Sign In with Browser");
+        finishOAuthSignIn(/*deferDeletion=*/true);
         m_oauthStatusLabel->setText("Not signed in");
         m_oauthStatusLabel->setStyleSheet("color: red; font-style: italic;");
         qt_ui_style::StyledMessageBox::warning(this, "OAuth", "Sign in failed:\n" + error);
@@ -989,14 +995,24 @@ void SettingsDialog::onOAuthSignInClicked() {
 
 void SettingsDialog::onOAuthSignOutClicked() {
     QString providerId = m_agentProviderCombo->currentData().toString();
+    finishOAuthSignIn();
     agent::TokenStorage::instance().clearTokens(providerId);
-    if (m_activeOAuth) {
-        m_activeOAuth->logout();
-        m_activeOAuth->deleteLater();
-        m_activeOAuth = nullptr;
-    }
     updateOAuthStatus();
     qt_ui_style::StyledMessageBox::information(this, "OAuth", "Signed out.");
+}
+
+void SettingsDialog::finishOAuthSignIn(bool deferDeletion) {
+    if (!m_activeOAuth)
+        return;
+
+    m_activeOAuth->disconnect(this);
+    if (deferDeletion)
+        m_activeOAuth->deleteLater();
+    else
+        delete m_activeOAuth;
+    m_activeOAuth = nullptr;
+    m_oauthSignInBtn->setEnabled(true);
+    m_oauthSignInBtn->setText("Sign In with Browser");
 }
 
 void SettingsDialog::updateOAuthStatus() {
