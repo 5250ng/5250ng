@@ -16,6 +16,10 @@
 
 #include "../main_window.h"
 
+#include <QFileDialog>
+#include <QPointer>
+#include <QtUiStyle/StyledMessageBox.h>
+
 void MainWindow::onHistoryBack() {
     if (m_displayWidget)
         m_displayWidget->historyBack();
@@ -30,4 +34,43 @@ void MainWindow::onHistoryExit() {
     if (m_displayWidget && m_displayWidget->isViewingHistory()) {
         m_displayWidget->exitHistoryView();
     }
+}
+
+void MainWindow::onExportHistory() {
+    const QPointer<ui::widgets::Q5250ScreenWidget> display = m_displayWidget;
+    if (!display)
+        return;
+
+    if (display->screenHistory()->isEmpty()) {
+        qt_ui_style::StyledMessageBox::information(this, "Export History",
+                                                  "This tab has no recorded screens.");
+        return;
+    }
+    const QString hostname = m_currentSession.hostname();
+    QFileDialog dialog(this, "Export History", {}, "JSON (*.json)");
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDefaultSuffix("json");
+    dialog.selectFile("screen-history.json");
+    if (dialog.exec() != QDialog::Accepted || !display)
+        return;
+
+    const QString path = dialog.selectedFiles().value(0);
+    QString error;
+    if (!display->screenHistory()->exportJson(path, hostname, error))
+        qt_ui_style::StyledMessageBox::warning(this, "Export History", error);
+}
+
+void MainWindow::onImportHistory() {
+    const QPointer<ui::widgets::Q5250ScreenWidget> display = m_displayWidget;
+    if (!display)
+        return;
+
+    const QString path = QFileDialog::getOpenFileName(this, "Import History", {},
+                                                     "JSON (*.json)");
+    if (path.isEmpty() || !display)
+        return;
+
+    QString error;
+    if (!display->importHistoryJson(path, error))
+        qt_ui_style::StyledMessageBox::warning(this, "Import History", error);
 }

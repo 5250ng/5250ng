@@ -111,6 +111,7 @@ void Q5250ScreenWidget::copySelection() {
     const ScreenBuffer *buffer = displayedBuffer();
     int maxRows = buffer->rows();
     int maxCols = buffer->cols();
+    const auto &codePage = displayedCodePage();
 
     for (int row = startRow; row <= endRow && row < maxRows; ++row) {
         QString line;
@@ -118,7 +119,7 @@ void Q5250ScreenWidget::copySelection() {
             if (row >= 0 && col >= 0) {
                 // As the screen shows it: non-display (password) cells blank
                 uint8_t ebcdicChar = buffer->displayedCharacter(row, col);
-                QChar ch = m_codePage.toUnicode(ebcdicChar);
+                QChar ch = codePage.toUnicode(ebcdicChar);
 
                 // Only replace null bytes and EBCDIC spaces with ASCII space to
                 // preserve formatting Keep all other characters including non-printable
