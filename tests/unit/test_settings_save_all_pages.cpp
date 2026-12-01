@@ -17,6 +17,7 @@
 #include "agent/auth/oauth_auth.h"
 #include "agent/auth/token_storage.h"
 #include "agent/config.h"
+#include "agent/tool_definitions.h"
 #include "core/macro_config.h"
 #include "core/script_config.h"
 #include "ui/dialogs/settings_dialog.h"
@@ -221,6 +222,40 @@ class TestSettingsSaveAllPages : public QObject {
         const auto secondTool = cfg.toolConfig(tools->item(1, 1)->text());
         QCOMPARE(secondTool.customDescription, QString("Second description"));
         QVERIFY(!secondTool.enabled);
+    }
+
+    void toolSettingsIncludeEveryProviderTool() {
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "MCP Server", "Tools"));
+        auto *table = currentPage(dialog)->findChild<QTableWidget *>();
+        QVERIFY(table);
+        const auto &definitions = agent::providerToolDefinitions();
+        QCOMPARE(table->rowCount(), definitions.size());
+        for (int row = 0; row < table->rowCount(); ++row)
+            QCOMPARE(table->item(row, 1)->text(), definitions.at(row).name);
+
+        const auto typeText = table->findItems(agent::kToolTypeText, Qt::MatchExactly);
+        QCOMPARE(typeText.size(), 1);
+        auto *enabled = table->item(typeText.first()->row(), 0);
+        const auto previousState = enabled->checkState();
+        const auto newState = previousState == Qt::Checked ? Qt::Unchecked : Qt::Checked;
+        enabled->setCheckState(newState);
+        QVERIFY(save(dialog));
+
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.load();
+        QCOMPARE(cfg.toolConfig(agent::kToolTypeText).enabled, newState == Qt::Checked);
+        const auto containsTypeText = [](const QJsonArray &tools, bool wrapped) {
+            for (const auto &item : tools) {
+                const auto tool = item.toObject();
+                const auto definition = wrapped ? tool.value("function").toObject() : tool;
+                if (definition.value("name").toString() == agent::kToolTypeText)
+                    return true;
+            }
+            return false;
+        };
+        QCOMPARE(containsTypeText(agent::anthropicToolsArray(), false), newState == Qt::Checked);
+        QCOMPARE(containsTypeText(agent::openaiToolsArray(), true), newState == Qt::Checked);
     }
 
     void testConnectionRequiresSignInWhenOAuthIsSelected() {

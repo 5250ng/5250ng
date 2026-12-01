@@ -87,15 +87,6 @@ void SettingsDialog::setupUI() {
     mcpItem->setExpanded(true);
     m_categoryTree->setCurrentItem(themeItem);
 
-    m_toolNames = {
-        agent::kToolConnect, agent::kToolGenerateScript,
-        agent::kToolGetCursorPosition, agent::kToolGetFieldAt,
-        agent::kToolListFiles, agent::kToolLogin,
-        agent::kToolReadFile, agent::kToolReadScreen,
-        agent::kToolRunScript, agent::kToolSendKeys,
-        agent::kToolWriteFile};
-    m_toolNames.sort();
-
     // Right: pages wrapped in a frame to match the category tree style
     m_pages = new QStackedWidget(this);
     m_themePage = buildThemePage();
@@ -388,36 +379,6 @@ QWidget *SettingsDialog::buildAgentPage() {
     return page;
 }
 
-static QString defaultDescriptionForTool(const QString &name) {
-    if (name == agent::kToolConnect)           return agent::kToolConnectDescription;
-    if (name == agent::kToolGenerateScript)    return agent::kToolGenerateScriptDescription;
-    if (name == agent::kToolGetCursorPosition) return agent::kToolGetCursorPositionDescription;
-    if (name == agent::kToolGetFieldAt)        return agent::kToolGetFieldAtDescription;
-    if (name == agent::kToolListFiles)         return agent::kToolListFilesDescription;
-    if (name == agent::kToolLogin)            return agent::kToolLoginDescription;
-    if (name == agent::kToolReadFile)          return agent::kToolReadFileDescription;
-    if (name == agent::kToolReadScreen)        return agent::kToolReadScreenDescription;
-    if (name == agent::kToolRunScript)         return agent::kToolRunScriptDescription;
-    if (name == agent::kToolSendKeys)          return agent::kToolSendKeysDescription;
-    if (name == agent::kToolWriteFile)         return agent::kToolWriteFileDescription;
-    return {};
-}
-
-static QJsonObject schemaForTool(const QString &name) {
-    if (name == agent::kToolConnect)           return agent::toolConnectSchema();
-    if (name == agent::kToolGenerateScript)    return agent::toolGenerateScriptSchema();
-    if (name == agent::kToolGetCursorPosition) return agent::toolGetCursorPositionSchema();
-    if (name == agent::kToolGetFieldAt)        return agent::toolGetFieldAtSchema();
-    if (name == agent::kToolListFiles)         return agent::toolListFilesSchema();
-    if (name == agent::kToolLogin)            return agent::toolLoginSchema();
-    if (name == agent::kToolReadFile)          return agent::toolReadFileSchema();
-    if (name == agent::kToolReadScreen)        return agent::toolReadScreenSchema();
-    if (name == agent::kToolRunScript)         return agent::toolRunScriptSchema();
-    if (name == agent::kToolSendKeys)          return agent::toolSendKeysSchema();
-    if (name == agent::kToolWriteFile)         return agent::toolWriteFileSchema();
-    return {};
-}
-
 QWidget *SettingsDialog::buildToolsPage() {
     auto &cfg = agent::AgentConfig::instance();
 
@@ -444,8 +405,10 @@ QWidget *SettingsDialog::buildToolsPage() {
     });
 
     // Table
-    m_toolsTable = new QTableWidget(m_toolNames.size(), 4, page);
-    m_toolsTable->setHorizontalHeaderLabels({"", "Tool", "Description", "Parameters"});
+    const auto &tools = agent::providerToolDefinitions();
+    m_toolsTable = new QTableWidget(tools.size(), 4, page);
+    m_toolsTable->setAccessibleName("Agent tools");
+    m_toolsTable->setHorizontalHeaderLabels({"Enabled", "Tool", "Description", "Parameters"});
     m_toolsTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_toolsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_toolsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
@@ -455,8 +418,9 @@ QWidget *SettingsDialog::buildToolsPage() {
     m_toolsTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_toolsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
 
-    for (int i = 0; i < m_toolNames.size(); ++i) {
-        const QString &name = m_toolNames[i];
+    for (int i = 0; i < tools.size(); ++i) {
+        const auto &tool = tools[i];
+        const QString &name = tool.name;
         agent::ToolConfig tc = cfg.toolConfig(name);
 
         // Enabled checkbox item
@@ -475,7 +439,7 @@ QWidget *SettingsDialog::buildToolsPage() {
         updateToolDescription(i, tc.customDescription);
 
         // Parameters summary
-        QJsonObject schema = schemaForTool(name);
+        QJsonObject schema = tool.schema();
         QJsonObject props = schema["properties"].toObject();
         QJsonArray required = schema["required"].toArray();
         QStringList paramList;
@@ -536,7 +500,7 @@ void SettingsDialog::updateToolDescription(int row, const QString &description) 
     auto *item = m_toolsTable->item(row, 2);
     const bool usesDefault = description.trimmed().isEmpty();
     const QString displayText = usesDefault
-        ? defaultDescriptionForTool(m_toolNames[row])
+        ? agent::providerToolDefinitions()[row].defaultDescription
         : description;
     item->setData(Qt::UserRole, description);
     item->setText(displayText);
@@ -557,12 +521,12 @@ void SettingsDialog::onToolsTableSelectionChanged() {
         return;
     }
 
-    const QString &name = m_toolNames[row];
-    m_toolDetailDefaultDesc->setText(defaultDescriptionForTool(name));
+    const auto &tool = agent::providerToolDefinitions()[row];
+    m_toolDetailDefaultDesc->setText(tool.defaultDescription);
     m_toolDetailCustomDesc->setPlainText(m_toolsTable->item(row, 2)->data(Qt::UserRole).toString());
 
     // Build parameters detail
-    QJsonObject schema = schemaForTool(name);
+    QJsonObject schema = tool.schema();
     QJsonObject props = schema["properties"].toObject();
     QJsonArray required = schema["required"].toArray();
     if (props.isEmpty()) {

@@ -1021,6 +1021,7 @@ if(BUILD_TESTS)
     add_executable(test_secret_settings_permissions
         tests/unit/test_secret_settings_permissions.cpp
         src/agent/config.cpp
+        src/agent/tool_definitions.cpp
         src/agent/auth/token_storage.cpp)
     target_link_libraries(test_secret_settings_permissions PRIVATE tn5250_core Qt6::Test)
     add_test(NAME test_secret_settings_permissions COMMAND test_secret_settings_permissions)

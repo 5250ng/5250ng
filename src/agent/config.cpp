@@ -109,20 +109,13 @@ void AgentConfig::load() {
         m_mcpServerPort = static_cast<quint16>(settings.value("mcpServerPort", 9250).toUInt());
 
     // Per-tool config
-    const QStringList toolNames = {
-        kToolConnect, kToolFindText, kToolGenerateScript,
-        kToolGetCursorPosition, kToolGetFieldAt, kToolGetScreenSize,
-        kToolListFiles, kToolLogin, kToolMoveCursor,
-        kToolReadFile, kToolReadLine, kToolReadRegion, kToolReadScreen,
-        kToolRunScript, kToolSendKeys, kToolSetCursorPosition,
-        kToolTypeText, kToolWaitForText, kToolWriteFile};
     settings.beginGroup("tools");
-    for (const QString &name : toolNames) {
-        settings.beginGroup(name);
+    for (const auto &tool : providerToolDefinitions()) {
+        settings.beginGroup(tool.name);
         ToolConfig tc;
         tc.enabled = settings.value("enabled", true).toBool();
         tc.customDescription = settings.value("customDescription").toString();
-        m_toolConfigs[name] = tc;
+        m_toolConfigs[tool.name] = tc;
         settings.endGroup();
     }
     settings.endGroup();
