@@ -15,6 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "../main_window.h"
+#include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 
 void MainWindow::onReconnect() {
     if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
@@ -41,6 +43,15 @@ void MainWindow::onReconnect() {
         reopen.logPath = s->sessionLogger->filePath();
         reopen.logVerbosity = s->sessionLogger->verbosity();
     }
+    if (auto *panel = s->agentPanel) {
+        reopen.agentPanel = panel;
+        reopen.agentPanelVisible = !panel->isHidden();
+        if (s->displayWidget)
+            QObject::disconnect(s->displayWidget->screenBuffer(), nullptr, panel, nullptr);
+        panel->prepareForReconnect();
+        panel->hide();
+        panel->setParent(this);
+    }
     const QString mcpSessionId = s->mcpControlled ? s->mcpSessionId : QString();
     m_closingForReconnect = s;
     onCloseTabRequested(oldIndex);
@@ -49,4 +60,6 @@ void MainWindow::onReconnect() {
     m_inheritProfileSnapshotOnce = snapshot;
     m_reopenTabOnce = reopen;
     connectToServer(config, mcpSessionId);
+    if (reopen.agentPanel && reopen.agentPanel->parentWidget() == this)
+        reopen.agentPanel->deleteLater();
 }
