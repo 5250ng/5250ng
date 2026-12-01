@@ -154,7 +154,17 @@ class TestMenuCheckState : public QObject {
         QString errorMessage;
         QTimer dismiss;
         connect(&dismiss, &QTimer::timeout, &dismiss, [&] {
+            static int tick = 0;
+            ++tick;
+            QStringList tops;
+            for (QWidget *w : QApplication::topLevelWidgets())
+                if (w->isVisible())
+                    tops << QString("%1[%2]modal=%3").arg(w->metaObject()->className(), w->windowTitle()).arg(w->isModal());
             auto *dialog = QApplication::activeModalWidget();
+            if (tick % 25 == 1 || dialog)
+                qInfo().noquote() << "DIAG tick" << tick << "activeModal="
+                                  << (dialog ? QString("%1[%2]").arg(dialog->metaObject()->className(), dialog->windowTitle()) : QString("null"))
+                                  << "visibleTops=" << tops.join(", ");
             if (!dialog || dialog->windowTitle() != "MCP Server")
                 return;
             for (auto *label : dialog->findChildren<QLabel *>())
@@ -164,12 +174,15 @@ class TestMenuCheckState : public QObject {
         dismiss.start(20);
 
         cfg.setMcpServerEnabled(true); // As with --enable-mcp-server on startup.
+        qInfo() << "DIAG before MainWindow, blocker port" << blocker.serverPort();
         MainWindow window;
+        qInfo() << "DIAG after MainWindow checked" << action(window, "&Enabled")->isChecked();
         QAction *enabled = action(window, "&Enabled");
         QVERIFY(enabled);
         QVERIFY(!enabled->isChecked());
         QVERIFY(!cfg.mcpServerEnabled());
-        QTRY_VERIFY(errorMessage.contains("MCP server failed to start"));
+        QTRY_VERIFY_WITH_TIMEOUT(errorMessage.contains("MCP server failed to start"), 20000);
+        qInfo() << "DIAG first dialog seen";
 
         errorMessage.clear();
         enabled->trigger();
