@@ -36,6 +36,8 @@ class TestHistoryView : public QObject {
     void cleanup();
 
     void testHistoryViewPaintsSnapshot();
+    void testHistoryNavigationSkipsTheLiveScreen();
+    void testClearedLiveScreenKeepsNewestHistoryBrowsable();
     void testExitPaintsLiveScreenAgain();
     void testKeyReturnsToLiveScreen();
     void testNewSnapshotKeepsViewedScreen();
@@ -94,6 +96,48 @@ void TestHistoryView::testHistoryViewPaintsSnapshot() {
 
     m_widget->viewHistoryScreen(1); // index 0 is the newest snapshot
     QCOMPARE(paint(), first);
+}
+
+void TestHistoryView::testHistoryNavigationSkipsTheLiveScreen() {
+    drawScreen("FIRST SCREEN");
+    const auto first = paint();
+    m_widget->historyBack();
+    QVERIFY(!m_widget->isViewingHistory());
+
+    drawScreen("SECOND SCREEN");
+    const auto second = paint();
+    drawScreen("THIRD SCREEN");
+    const auto live = paint();
+    QSignalSpy footer(m_widget, &Q5250ScreenWidget::historyViewChanged);
+
+    m_widget->historyBack();
+    QCOMPARE(paint(), second);
+    QCOMPARE(footer.last().at(0).toInt(), 0);
+    QCOMPARE(footer.last().at(1).toInt(), 2);
+
+    m_widget->historyBack();
+    QCOMPARE(paint(), first);
+    m_widget->historyBack();
+    QCOMPARE(paint(), first);
+    m_widget->historyForward();
+    QCOMPARE(paint(), second);
+    m_widget->historyForward();
+    QVERIFY(!m_widget->isViewingHistory());
+    QCOMPARE(paint(), live);
+}
+
+void TestHistoryView::testClearedLiveScreenKeepsNewestHistoryBrowsable() {
+    drawScreen("LAST HOST SCREEN");
+    const auto lastHostScreen = paint();
+    m_widget->screenBuffer()->clear();
+    m_widget->invalidateLiveHistorySnapshot();
+    const auto cleared = paint();
+
+    m_widget->historyBack();
+    QCOMPARE(paint(), lastHostScreen);
+    m_widget->historyForward();
+    QVERIFY(!m_widget->isViewingHistory());
+    QCOMPARE(paint(), cleared);
 }
 
 void TestHistoryView::testExitPaintsLiveScreenAgain() {

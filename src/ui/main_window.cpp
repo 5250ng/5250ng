@@ -662,6 +662,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     if (session->displayWidget && session->displayWidget->screenBuffer()) {
                         session->displayWidget->screenBuffer()->clear();
                         session->displayWidget->screenBuffer()->clearFields();
+                        session->displayWidget->invalidateLiveHistorySnapshot();
                         session->displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
                         session->displayWidget->updateScreen();
                     }
