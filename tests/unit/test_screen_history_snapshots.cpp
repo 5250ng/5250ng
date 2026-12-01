@@ -34,10 +34,8 @@ class TestScreenHistorySnapshots : public QObject {
         history->clear();
 
         drawScreen(widget, QStringLiteral("FIRST SCREEN"));
-        QTRY_COMPARE_WITH_TIMEOUT(history->count(), 1, 2000);
+        QCOMPARE(history->count(), 1);
         drawScreen(widget, QStringLiteral("SECOND SCREEN"));
-        QTRY_COMPARE_WITH_TIMEOUT(history->count(), 2, 2000);
-        QTest::qWait(300);
         QCOMPARE(history->count(), 2);
         QVERIFY(QString::fromUtf8(history->at(0).cellData).contains("SECOND SCREEN"));
         QVERIFY(QString::fromUtf8(history->at(1).cellData).contains("FIRST SCREEN"));
@@ -49,9 +47,8 @@ class TestScreenHistorySnapshots : public QObject {
         widget.setScreenSize(24, 80);
         widget.screenHistory()->clear();
         drawScreen(widget, QStringLiteral("SAME"));
-        QTRY_COMPARE_WITH_TIMEOUT(widget.screenHistory()->count(), 1, 2000);
+        QCOMPARE(widget.screenHistory()->count(), 1);
         drawScreen(widget, QStringLiteral("SAME"));
-        QTest::qWait(300);
         QCOMPARE(widget.screenHistory()->count(), 1);
     }
 
@@ -63,16 +60,21 @@ class TestScreenHistorySnapshots : public QObject {
 
         const auto character = core::EBCDIC::charToEBCDIC('A');
         auto attrs = buffer->attributes(0, 0);
+        widget.beginHostScreenUpdate();
         buffer->writeChar(0, 0, character, attrs);
-        QTRY_COMPARE_WITH_TIMEOUT(history->count(), 1, 2000);
+        widget.endHostScreenUpdate();
+        QCOMPARE(history->count(), 1);
 
         attrs.reverse = true;
+        widget.beginHostScreenUpdate();
         buffer->writeChar(0, 0, character, attrs);
-        QTRY_COMPARE_WITH_TIMEOUT(history->count(), 2, 2000);
+        widget.endHostScreenUpdate();
+        QCOMPARE(history->count(), 2);
         QCOMPARE(history->at(0).cellData, history->at(1).cellData);
 
+        widget.beginHostScreenUpdate();
         buffer->writeChar(0, 0, character, attrs);
-        QTest::qWait(300);
+        widget.endHostScreenUpdate();
         QCOMPARE(history->count(), 2);
     }
 
@@ -80,9 +82,11 @@ class TestScreenHistorySnapshots : public QObject {
     // Writes the text cell by cell, as the host data stream does
     static void drawScreen(Q5250ScreenWidget &widget, const QString &text) {
         auto *buf = widget.screenBuffer();
+        widget.beginHostScreenUpdate();
         buf->clear();
         for (int i = 0; i < text.size(); ++i)
             buf->writeChar(0, i, core::EBCDIC::charToEBCDIC(text[i]));
+        widget.endHostScreenUpdate();
     }
 };
 

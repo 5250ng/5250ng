@@ -58,9 +58,6 @@ void Q5250ScreenWidget::refreshMatchReplaceOverlay() {
 }
 
 void Q5250ScreenWidget::onScreenChanged() {
-    // The buffer changes once per written cell while a host record is
-    // drawn: take the history snapshot once the screen has settled
-    m_historyTimer.start();
     if (m_hotspotDetector.isEnabled())
         refreshHotspots();
     // The match-and-replace overlay is rebuilt once, before the next
