@@ -7,7 +7,7 @@ into a simple Python method call. Communication uses HTTP + JSON-RPC 2.0.
 Usage:
     from mcp_client import Client5250
 
-    client = Client5250("localhost", 5250)
+    client = Client5250()
     client.initialize()
 
     session_id = client.create_session("myhost.example.com")
@@ -26,6 +26,9 @@ import json
 from typing import Any
 
 
+DEFAULT_MCP_PORT = 9250
+
+
 class McpError(Exception):
     """Raised when the MCP server returns a JSON-RPC error or a tool error."""
 
@@ -41,7 +44,7 @@ class Client5250:
     and raise :class:`McpError` on failure.
     """
 
-    def __init__(self, host: str = "localhost", port: int = 5250):
+    def __init__(self, host: str = "localhost", port: int = DEFAULT_MCP_PORT):
         self._host = host
         self._port = port
         self._request_id = 0
@@ -440,7 +443,8 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="5250ng MCP client demo")
     parser.add_argument("--mcp-host", default="localhost", help="MCP server host")
-    parser.add_argument("--mcp-port", type=int, default=5250, help="MCP server port")
+    parser.add_argument("--mcp-port", type=int, default=DEFAULT_MCP_PORT,
+                        help=f"MCP server port (default: {DEFAULT_MCP_PORT})")
     parser.add_argument("--hostname", required=True, help="AS/400 hostname to connect to")
     parser.add_argument("--port", type=int, default=23, help="AS/400 TN5250 port")
     parser.add_argument("--tls", action="store_true", help="Use TLS")
