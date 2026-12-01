@@ -708,6 +708,7 @@ if(BUILD_TESTS)
         target_compile_definitions(test_menu_check_state PRIVATE HAVE_QT6_SSL)
     endif()
     add_test(NAME test_menu_check_state COMMAND test_menu_check_state)
+    set_tests_properties(test_menu_check_state PROPERTIES TIMEOUT 60)
 
     # Settings dialog Save (application sources)
     add_executable(test_settings_save_all_pages
