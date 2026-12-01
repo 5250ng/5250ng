@@ -24,17 +24,19 @@ void MainWindow::onToggleAgentPanel() {
     if (!s || !s->agentPanel || !s->splitter)
         return;
 
-    bool show = !s->agentPanel->isVisible();
-    s->agentPanel->setVisible(show);
-    s->splitter->setHandleWidth(show ? 4 : 0);
-
-    if (show) {
-        int totalWidth = s->splitter->width();
-        int termWidth = totalWidth * 70 / 100;
-        int panelWidth = totalWidth - termWidth;
-        s->splitter->setSizes({termWidth, panelWidth});
-    }
-
+    const bool show = s->agentPanel->isHidden();
+    setAgentPanelVisible(s, show);
+    if (show)
+        s->agentPanel->setFocus();
     if (m_agentPanelAction)
         m_agentPanelAction->setChecked(show);
+}
+
+void MainWindow::setAgentPanelVisible(Session *session, bool visible) {
+    session->agentPanel->setVisible(visible);
+    session->splitter->setHandleWidth(visible ? 4 : 0);
+    if (visible) {
+        // The splitter may not have been laid out when a session first opens.
+        session->splitter->setSizes({700, 300});
+    }
 }

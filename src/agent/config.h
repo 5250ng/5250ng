@@ -50,6 +50,9 @@ class AgentConfig {
     QString anthropicModel() const { return m_anthropicModel; }
     void setAnthropicModel(const QString &model) { m_anthropicModel = model; }
 
+    bool showPanelForNewSessions() const { return m_showPanelForNewSessions; }
+    void setShowPanelForNewSessions(bool show) { m_showPanelForNewSessions = show; }
+
     QString systemPrompt() const { return m_systemPrompt; }
     void setSystemPrompt(const QString &prompt) { m_systemPrompt = prompt; }
 
@@ -106,6 +109,7 @@ class AgentConfig {
     QString m_anthropicApiKey;
     QString m_anthropicModel;
     QString m_systemPrompt;
+    bool m_showPanelForNewSessions = false;
 
     AuthType m_anthropicAuthType = AuthType::ApiKey;
     AuthType m_openaiAuthType = AuthType::ApiKey;

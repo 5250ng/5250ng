@@ -418,7 +418,7 @@ void ConnectDialog::setupUI() {
     m_newScriptButton = new QPushButton("New...", this);
     m_newScriptButton->setToolTip("Create a script in the library, attach it and open it for editing");
     m_editScriptButton = new QPushButton("Edit...", this);
-    m_editScriptButton->setToolTip("Edit the attached script (Settings > Scripts chooses the editor)");
+    m_editScriptButton->setToolTip("Edit the attached script using the editor selected in Settings > Scripts > Editor & Library");
     m_reloadScriptButton = new QPushButton("Reload", this);
     m_reloadScriptButton->setToolTip("Re-read the attached script file into this session");
     scriptButtonsLayout->addWidget(m_browseScriptButton);

@@ -163,6 +163,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     m_inputField->setMaximumHeight(72);
     m_inputField->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_inputField->installEventFilter(this);
+    setFocusProxy(m_inputField);
     inputWrapperLayout->addWidget(m_inputField);
 
     layout->addWidget(inputWrapper);
@@ -205,15 +206,6 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
 }
 
 // ---------------------------------------------------------------------------
-// Show event — auto-focus input field
-// ---------------------------------------------------------------------------
-
-void QAgentPanelWidget::showEvent(QShowEvent *event) {
-    QWidget::showEvent(event);
-    m_inputField->setFocus();
-}
-
-// ---------------------------------------------------------------------------
 // Event filter — Enter sends, Shift+Enter inserts newline
 // ---------------------------------------------------------------------------
 
@@ -252,7 +244,7 @@ void QAgentPanelWidget::submitMessage() {
         }
         m_provider->sendMessage(text, systemContext);
     } else {
-        appendError("No provider configured. Go to Settings \u2192 Agent to configure one.");
+        appendError("Set up an AI provider in Settings \u2192 AI \u2192 Provider.");
     }
 }
 

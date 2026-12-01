@@ -225,6 +225,7 @@ class MainWindow : public MainWindowBase {
         bool hasActivity = false;
         QByteArray lastScreenHash;
     };
+    static void setAgentPanelVisible(Session *session, bool visible);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
     // The tab configuration as Session > Save writes it

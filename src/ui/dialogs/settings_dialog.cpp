@@ -30,8 +30,9 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFormLayout>
-#include <QStandardPaths>
+#include <QScrollArea>
 #include <QSignalBlocker>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QtUiStyle/StyledMessageBox.h>
 #include <QGroupBox>
@@ -61,63 +62,59 @@ void SettingsDialog::setupUI() {
     rootLayout->setSpacing(6);
     m_splitter = new QSplitter(Qt::Horizontal, this);
 
-    // Left: category tree
     m_categoryTree = new QTreeWidget(this);
     m_categoryTree->setHeaderHidden(true);
-    QTreeWidgetItem *themesCategory = new QTreeWidgetItem(QStringList() << "Themes");
-    m_categoryTree->addTopLevelItem(themesCategory);
-    QTreeWidgetItem *themeItem = new QTreeWidgetItem(themesCategory, QStringList() << "Application Theme");
-    new QTreeWidgetItem(themesCategory, QStringList() << "5250 Theme");
-    themesCategory->setExpanded(true);
-    // Scripts category: General + Recording
-    QTreeWidgetItem *scriptsCategory = new QTreeWidgetItem(QStringList() << "Scripts");
-    m_categoryTree->addTopLevelItem(scriptsCategory);
-    new QTreeWidgetItem(scriptsCategory, QStringList() << "General");
-    new QTreeWidgetItem(scriptsCategory, QStringList() << "Recording");
-    scriptsCategory->setExpanded(true);
-
-    // AI category: Agent Panel + MCP Server
-    QTreeWidgetItem *aiCategory = new QTreeWidgetItem(QStringList() << "AI");
-    m_categoryTree->addTopLevelItem(aiCategory);
-    new QTreeWidgetItem(aiCategory, QStringList() << "Agent Panel");
-    QTreeWidgetItem *mcpItem = new QTreeWidgetItem(aiCategory, QStringList() << "MCP Server");
-    new QTreeWidgetItem(mcpItem, QStringList() << "General");
-    new QTreeWidgetItem(mcpItem, QStringList() << "Tools");
-    aiCategory->setExpanded(true);
-    mcpItem->setExpanded(true);
-    m_categoryTree->setCurrentItem(themeItem);
-
-    // Right: pages wrapped in a frame to match the category tree style
+    m_categoryTree->setAccessibleName("Settings categories");
     m_pages = new QStackedWidget(this);
-    m_themePage = buildThemePage();
-    m_pages->addWidget(m_themePage); // index 0: application theme
+    m_pageTitle = new QLabel(this);
+    QFont titleFont = m_pageTitle->font();
+    titleFont.setBold(true);
+    if (titleFont.pointSizeF() > 0)
+        titleFont.setPointSizeF(titleFont.pointSizeF() + 2);
+    m_pageTitle->setFont(titleFont);
 
-    // 5250 Theme page - embed the SessionSettingsDialog as a plain widget
+    auto addSection = [this](const QString &title) {
+        auto *section = new QTreeWidgetItem(m_categoryTree, {title});
+        section->setFlags(section->flags() & ~Qt::ItemIsSelectable);
+        QFont font = m_categoryTree->font();
+        font.setBold(true);
+        section->setFont(0, font);
+        section->setExpanded(true);
+        return section;
+    };
+    auto addPage = [this](QTreeWidgetItem *section, const QString &title, QWidget *page) {
+        auto *item = new QTreeWidgetItem(section, {title});
+        item->setData(0, Qt::UserRole, m_pages->addWidget(page));
+        return item;
+    };
+
+    agent::AgentConfig::instance().load();
+    core::ScriptConfig::instance().load();
+    auto *appearance = addSection("Appearance");
+    m_themePage = buildThemePage();
+    auto *firstPage = addPage(appearance, "Application", m_themePage);
+
     m_terminalThemePage = new SessionSettingsDialog(this);
     m_terminalThemePage->setWindowFlags(Qt::Widget);
-    m_terminalThemePage->setWindowTitle(QString()); // not shown as dialog
+    m_terminalThemePage->setWindowTitle(QString());
     m_terminalThemePage->setEmbeddedMode(true);
-    m_pages->addWidget(m_terminalThemePage); // index 1: 5250 theme
+    addPage(appearance, "Terminal", m_terminalThemePage);
 
-    // Scripts General page
-    m_scriptsGeneralPage = buildScriptsGeneralPage();
-    m_pages->addWidget(m_scriptsGeneralPage); // index 2: scripts general
+    auto *scripts = addSection("Scripts");
+    addPage(scripts, "Editor & Library", m_scriptsEditorPage = buildScriptsEditorPage());
+    addPage(scripts, "Execution", m_scriptsExecutionPage = buildScriptsExecutionPage());
+    addPage(scripts, "Recording", m_macrosPage = buildMacrosPage());
 
-    // Scripts Recording page (formerly Macros)
-    m_macrosPage = buildMacrosPage();
-    m_pages->addWidget(m_macrosPage); // index 3: recording
+    auto *ai = addSection("AI");
+    addPage(ai, "Agent Panel", m_agentPanelPage = buildAgentPanelPage());
+    addPage(ai, "Provider", m_providerPage = buildProviderPage());
+    addPage(ai, "Instructions", m_instructionsPage = buildInstructionsPage());
+    addPage(ai, "Approvals", m_approvalsPage = buildApprovalsPage());
 
-    // MCP Server page
-    m_mcpPage = buildMcpServerPage();
-    m_pages->addWidget(m_mcpPage); // index 3: MCP server
+    addPage(ai, "Tools", m_toolsPage = buildToolsPage());
 
-    // Agent page
-    m_agentPage = buildAgentPage();
-    m_pages->addWidget(m_agentPage); // index 4: agent
-
-    // Tools page (unified table view)
-    m_toolsPage = buildToolsPage();
-    m_pages->addWidget(m_toolsPage); // index 5: tools
+    auto *integrations = addSection("Integrations");
+    addPage(integrations, "MCP Server", m_mcpPage = buildMcpServerPage());
 
     // Forward the embedded editor's signals
     connect(m_terminalThemePage, &SessionSettingsDialog::applyToAllRequested,
@@ -128,14 +125,15 @@ void SettingsDialog::setupUI() {
     pagesFrame->setFrameShadow(QFrame::Sunken);
     QVBoxLayout *pagesFrameLayout = new QVBoxLayout(pagesFrame);
     pagesFrameLayout->setContentsMargins(0, 0, 0, 0);
-    pagesFrameLayout->addWidget(m_pages);
+    m_pageTitle->setContentsMargins(12, 10, 12, 2);
+    pagesFrameLayout->addWidget(m_pageTitle);
+    pagesFrameLayout->addWidget(m_pages, 1);
 
     m_splitter->addWidget(m_categoryTree);
     m_splitter->addWidget(pagesFrame);
-    // 1/5 vs 4/5
-    QList<int> sizes;
-    sizes << width() / 5 << (width() * 4) / 5;
-    m_splitter->setSizes(sizes);
+    m_splitter->setChildrenCollapsible(false);
+    m_splitter->setStretchFactor(1, 1);
+    m_splitter->setSizes({180, 650});
 
     rootLayout->addWidget(m_splitter, 1);
 
@@ -156,17 +154,15 @@ void SettingsDialog::setupUI() {
     connect(m_categoryTree, &QTreeWidget::currentItemChanged, this,
             &SettingsDialog::onCategoryChanged);
     // Remember every page shown, so Save writes all of them
-    m_visitedPages.insert(m_pages->currentWidget());
-    connect(m_pages, &QStackedWidget::currentChanged, this, [this](int index) {
-        m_visitedPages.insert(m_pages->widget(index));
-    });
+    m_categoryTree->setCurrentItem(firstPage);
 }
 
 QWidget *SettingsDialog::buildThemePage() {
     QWidget *page = new QWidget(this);
     QVBoxLayout *v = new QVBoxLayout(page);
-    QLabel *label = new QLabel("Select UI Theme:", page);
+    QLabel *label = new QLabel("Application theme:", page);
     m_themeCombo = new QComboBox(page);
+    label->setBuddy(m_themeCombo);
     v->addWidget(label);
     v->addWidget(m_themeCombo);
     v->addStretch();
@@ -177,95 +173,53 @@ QWidget *SettingsDialog::buildThemePage() {
     return page;
 }
 
-QWidget *SettingsDialog::buildAgentPage() {
-    auto &cfg = agent::AgentConfig::instance();
-    cfg.load();
+QWidget *SettingsDialog::buildProviderPage() {
+    const auto &cfg = agent::AgentConfig::instance();
 
     QWidget *page = new QWidget(this);
     QVBoxLayout *layout = new QVBoxLayout(page);
     layout->setSpacing(12);
 
-    // Provider selection
-    QHBoxLayout *providerRow = new QHBoxLayout();
-    providerRow->addWidget(new QLabel("Provider:", page));
+    auto *providerForm = new QFormLayout();
     m_agentProviderCombo = new QComboBox(page);
     m_agentProviderCombo->addItem("OpenAI", "openai");
     m_agentProviderCombo->addItem("Claude (Anthropic)", "anthropic");
-    providerRow->addWidget(m_agentProviderCombo, 1);
-    layout->addLayout(providerRow);
-
-    // Auth type selection
-    QHBoxLayout *authTypeRow = new QHBoxLayout();
-    authTypeRow->addWidget(new QLabel("Authentication:", page));
+    providerForm->addRow("Provider:", m_agentProviderCombo);
+    m_agentModelCombo = new QComboBox(page);
+    providerForm->addRow("Model:", m_agentModelCombo);
     m_agentAuthTypeCombo = new QComboBox(page);
     m_agentAuthTypeCombo->addItem("API Key", static_cast<int>(agent::AuthType::ApiKey));
     m_agentAuthTypeCombo->addItem("OAuth (Browser Sign-in)", static_cast<int>(agent::AuthType::OAuth));
-    authTypeRow->addWidget(m_agentAuthTypeCombo, 1);
-    layout->addLayout(authTypeRow);
+    providerForm->addRow("Authentication:", m_agentAuthTypeCombo);
+    layout->addLayout(providerForm);
 
-    // Separator
-    QFrame *sep1 = new QFrame(page);
-    sep1->setFrameShape(QFrame::HLine);
-    sep1->setFrameShadow(QFrame::Sunken);
-    layout->addWidget(sep1);
-
-    // Auth stacked widget
-    m_authStack = new QStackedWidget(page);
-
-    // --- Stack index 0: API Key ---
-    QWidget *apiKeyPage = new QWidget(m_authStack);
-    QVBoxLayout *apiKeyLayout = new QVBoxLayout(apiKeyPage);
+    auto *apiKeyPage = m_apiKeyPage = new QWidget(page);
+    auto *apiKeyLayout = new QFormLayout(apiKeyPage);
     apiKeyLayout->setContentsMargins(0, 0, 0, 0);
-    QHBoxLayout *keyRow = new QHBoxLayout();
-    keyRow->addWidget(new QLabel("API Key:", apiKeyPage));
     m_agentApiKeyEdit = new QLineEdit(apiKeyPage);
     m_agentApiKeyEdit->setEchoMode(QLineEdit::Password);
-    m_agentApiKeyEdit->setPlaceholderText("Enter your API key...");
-    keyRow->addWidget(m_agentApiKeyEdit, 1);
-    apiKeyLayout->addLayout(keyRow);
-    m_authStack->addWidget(apiKeyPage);
+    apiKeyLayout->addRow("API key:", m_agentApiKeyEdit);
+    layout->addWidget(apiKeyPage);
 
-    // --- Stack index 1: OAuth ---
-    QWidget *oauthPage = new QWidget(m_authStack);
+    auto *oauthPage = m_oauthPage = new QWidget(page);
     QVBoxLayout *oauthLayout = new QVBoxLayout(oauthPage);
     oauthLayout->setContentsMargins(0, 0, 0, 0);
 
-    QHBoxLayout *clientIdRow = new QHBoxLayout();
-    clientIdRow->addWidget(new QLabel("Client ID:", oauthPage));
+    auto *oauthForm = new QFormLayout();
     m_oauthClientIdEdit = new QLineEdit(oauthPage);
-    m_oauthClientIdEdit->setPlaceholderText("Your OAuth client ID");
-    clientIdRow->addWidget(m_oauthClientIdEdit, 1);
-    oauthLayout->addLayout(clientIdRow);
-
-    QHBoxLayout *authEndpointRow = new QHBoxLayout();
-    authEndpointRow->addWidget(new QLabel("Auth Endpoint:", oauthPage));
+    oauthForm->addRow("Client ID:", m_oauthClientIdEdit);
     m_oauthAuthEndpointEdit = new QLineEdit(oauthPage);
-    m_oauthAuthEndpointEdit->setPlaceholderText("https://console.anthropic.com/oauth/authorize");
-    authEndpointRow->addWidget(m_oauthAuthEndpointEdit, 1);
-    oauthLayout->addLayout(authEndpointRow);
-
-    QHBoxLayout *tokenEndpointRow = new QHBoxLayout();
-    tokenEndpointRow->addWidget(new QLabel("Token Endpoint:", oauthPage));
+    oauthForm->addRow("Authorization URL:", m_oauthAuthEndpointEdit);
     m_oauthTokenEndpointEdit = new QLineEdit(oauthPage);
-    m_oauthTokenEndpointEdit->setPlaceholderText("https://console.anthropic.com/v1/oauth/token");
-    tokenEndpointRow->addWidget(m_oauthTokenEndpointEdit, 1);
-    oauthLayout->addLayout(tokenEndpointRow);
-
-    QHBoxLayout *scopeRow = new QHBoxLayout();
-    scopeRow->addWidget(new QLabel("Scope:", oauthPage));
+    oauthForm->addRow("Token URL:", m_oauthTokenEndpointEdit);
     m_oauthScopeEdit = new QLineEdit(oauthPage);
-    m_oauthScopeEdit->setPlaceholderText("user:inference");
-    scopeRow->addWidget(m_oauthScopeEdit, 1);
-    oauthLayout->addLayout(scopeRow);
+    oauthForm->addRow("Scope:", m_oauthScopeEdit);
+    oauthLayout->addLayout(oauthForm);
 
-    QLabel *oauthNote = new QLabel(oauthPage);
-    oauthNote->setWordWrap(true);
-    oauthNote->setStyleSheet("color: gray; font-size: 11px;");
-    oauthNote->setText(
-        "Note: Anthropic OAuth endpoints are pre-filled. "
-        "A registered Client ID is required. "
-        "Anthropic currently restricts OAuth to first-party applications.");
-    oauthLayout->addWidget(oauthNote);
+    m_oauthNote = new QLabel(oauthPage);
+    m_oauthNote->setWordWrap(true);
+    m_oauthNote->setText("Anthropic OAuth requires a registered client ID and is restricted to first-party applications.");
+    oauthLayout->addWidget(m_oauthNote);
 
     QHBoxLayout *oauthBtnRow = new QHBoxLayout();
     m_oauthSignInBtn = new QPushButton("Sign In with Browser", oauthPage);
@@ -277,60 +231,76 @@ QWidget *SettingsDialog::buildAgentPage() {
     oauthBtnRow->addWidget(m_oauthStatusLabel, 1);
     oauthLayout->addLayout(oauthBtnRow);
 
-    m_authStack->addWidget(oauthPage);
-    layout->addWidget(m_authStack);
-
-    // Model
-    QHBoxLayout *modelRow = new QHBoxLayout();
-    modelRow->addWidget(new QLabel("Model:", page));
-    m_agentModelCombo = new QComboBox(page);
-    modelRow->addWidget(m_agentModelCombo, 1);
-    layout->addLayout(modelRow);
+    layout->addWidget(oauthPage);
 
     m_agentTestBtn = new QPushButton("Test Connection", page);
     layout->addWidget(m_agentTestBtn, 0, Qt::AlignLeft);
+    layout->addStretch();
 
-    // Separator
-    QFrame *sep2 = new QFrame(page);
-    sep2->setFrameShape(QFrame::HLine);
-    sep2->setFrameShadow(QFrame::Sunken);
-    layout->addWidget(sep2);
+    const int providerIdx = cfg.activeProviderId() == "anthropic" ? 1 : 0;
+    m_agentProviderCombo->setCurrentIndex(providerIdx);
+    onAgentProviderChanged(providerIdx);
 
-    // System Prompt
-    layout->addWidget(new QLabel("System Prompt:", page));
+    connect(m_agentProviderCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &SettingsDialog::onAgentProviderChanged);
+    connect(m_agentAuthTypeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &SettingsDialog::onAgentAuthTypeChanged);
+    connect(m_agentTestBtn, &QPushButton::clicked, this, &SettingsDialog::onAgentTestClicked);
+    connect(m_oauthSignInBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignInClicked);
+    connect(m_oauthSignOutBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignOutClicked);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(page);
+    return scroll;
+}
+
+QWidget *SettingsDialog::buildAgentPanelPage() {
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    m_showAgentPanelCheck = new QCheckBox("Show the agent panel when opening a terminal session", page);
+    m_showAgentPanelCheck->setChecked(agent::AgentConfig::instance().showPanelForNewSessions());
+    layout->addWidget(m_showAgentPanelCheck);
+    auto *hint = new QLabel("Use View → Agent Panel to show or hide it in the current tab.", page);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    layout->addStretch();
+    return page;
+}
+
+QWidget *SettingsDialog::buildInstructionsPage() {
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    auto *label = new QLabel("System prompt:", page);
     m_agentSystemPromptEdit = new QTextEdit(page);
-    m_agentSystemPromptEdit->setMaximumHeight(120);
-    m_agentSystemPromptEdit->setPlainText(cfg.systemPrompt());
-    layout->addWidget(m_agentSystemPromptEdit);
+    m_agentSystemPromptEdit->setAcceptRichText(false);
+    m_agentSystemPromptEdit->setPlainText(agent::AgentConfig::instance().systemPrompt());
+    label->setBuddy(m_agentSystemPromptEdit);
+    layout->addWidget(label);
+    layout->addWidget(m_agentSystemPromptEdit, 1);
+    return page;
+}
 
-    // Separator
-    QFrame *sep3 = new QFrame(page);
-    sep3->setFrameShape(QFrame::HLine);
-    sep3->setFrameShadow(QFrame::Sunken);
-    layout->addWidget(sep3);
-
+QWidget *SettingsDialog::buildApprovalsPage() {
+    const auto &cfg = agent::AgentConfig::instance();
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
     // Auto-accept settings
-    QGroupBox *dangerGroup = new QGroupBox("Danger Zone", page);
-    dangerGroup->setStyleSheet(
-        "QGroupBox { border: 2px solid #c62828; border-radius: 4px; margin-top: 8px; padding-top: 12px; font-weight: bold; color: #c62828; }"
-        "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }");
+    QGroupBox *dangerGroup = new QGroupBox("Allow without confirmation", page);
     QVBoxLayout *dangerLayout = new QVBoxLayout(dangerGroup);
 
     QLabel *autoAcceptWarning = new QLabel(dangerGroup);
     autoAcceptWarning->setWordWrap(true);
-    autoAcceptWarning->setStyleSheet("color: #c62828; font-size: 11px; font-weight: normal;");
     autoAcceptWarning->setText(
-        "WARNING: Auto-accept lets the agent act WITHOUT asking for confirmation. "
-        "Scripts will run immediately on your live AS/400 session and file edits will "
-        "be applied without review. This can result in data loss, unintended system "
-        "changes, or destructive operations. Only enable these if you fully understand "
-        "the risks and trust the agent's output.");
+        "These options let the agent send input, run scripts, or apply file edits immediately. "
+        "Automatic actions can change a live session or cause data loss.");
     dangerLayout->addWidget(autoAcceptWarning);
 
-    m_autoAcceptAllCheck = new QCheckBox("All", dangerGroup);
+    m_autoAcceptAllCheck = new QCheckBox("Both actions", dangerGroup);
     dangerLayout->addWidget(m_autoAcceptAllCheck);
 
-    m_autoAcceptToolCallsCheck = new QCheckBox("Script execution", dangerGroup);
+    m_autoAcceptToolCallsCheck = new QCheckBox("Terminal actions and scripts", dangerGroup);
     m_autoAcceptToolCallsCheck->setChecked(cfg.autoAcceptToolCalls());
     dangerLayout->addWidget(m_autoAcceptToolCallsCheck);
 
@@ -361,20 +331,6 @@ QWidget *SettingsDialog::buildAgentPage() {
     layout->addWidget(dangerGroup);
 
     layout->addStretch();
-
-    // Populate from config
-    int providerIdx = (cfg.activeProviderId() == "anthropic") ? 1 : 0;
-    m_agentProviderCombo->setCurrentIndex(providerIdx);
-    onAgentProviderChanged(providerIdx);
-
-    // Connections
-    connect(m_agentProviderCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &SettingsDialog::onAgentProviderChanged);
-    connect(m_agentAuthTypeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &SettingsDialog::onAgentAuthTypeChanged);
-    connect(m_agentTestBtn, &QPushButton::clicked, this, &SettingsDialog::onAgentTestClicked);
-    connect(m_oauthSignInBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignInClicked);
-    connect(m_oauthSignOutBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignOutClicked);
 
     return page;
 }
@@ -545,29 +501,32 @@ void SettingsDialog::onToolsTableSelectionChanged() {
     }
 }
 
-QWidget *SettingsDialog::buildScriptsGeneralPage() {
+QWidget *SettingsDialog::buildScriptsEditorPage() {
     QWidget *page = new QWidget(this);
     QVBoxLayout *layout = new QVBoxLayout(page);
     layout->setSpacing(12);
 
-    // Scripts directory (read-only display)
-    QGroupBox *dirGroup = new QGroupBox("Scripts Directory", page);
-    QHBoxLayout *dirLayout = new QHBoxLayout(dirGroup);
-    m_scriptsDirEdit = new QLineEdit(dirGroup);
+    auto *libraryGroup = new QGroupBox("Library", page);
+    auto *libraryLayout = new QFormLayout(libraryGroup);
+    auto *dirLayout = new QHBoxLayout();
+    auto *scriptsDirEdit = new QLineEdit(libraryGroup);
+    auto *dirLabel = new QLabel("Scripts folder:", libraryGroup);
+    dirLabel->setBuddy(scriptsDirEdit);
     QString scriptsPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
                           + "/scripts";
-    m_scriptsDirEdit->setText(QDir::toNativeSeparators(scriptsPath));
-    m_scriptsDirEdit->setReadOnly(true);
-    m_scriptsDirEdit->setToolTip("Scripts are stored in this directory.\n"
-                                  "Use Scripts > Open Scripts Folder to browse.");
-    dirLayout->addWidget(m_scriptsDirEdit, 1);
-    QPushButton *openDirBtn = new QPushButton("Open", dirGroup);
+    scriptsDirEdit->setText(QDir::toNativeSeparators(scriptsPath));
+    scriptsDirEdit->setReadOnly(true);
+    dirLayout->addWidget(scriptsDirEdit, 1);
+    QPushButton *openDirBtn = new QPushButton("Open Folder", libraryGroup);
     connect(openDirBtn, &QPushButton::clicked, this, [scriptsPath]() {
         QDir().mkpath(scriptsPath);
         QDesktopServices::openUrl(QUrl::fromLocalFile(scriptsPath));
     });
     dirLayout->addWidget(openDirBtn);
-    layout->addWidget(dirGroup);
+    libraryLayout->addRow(dirLabel, dirLayout);
+    m_confirmDeleteCheck = new QCheckBox("Confirm before deleting scripts", libraryGroup);
+    m_confirmDeleteCheck->setChecked(core::ScriptConfig::instance().confirmDelete());
+    libraryLayout->addRow(m_confirmDeleteCheck);
 
     // Editor used by Scripts > Edit, New Script and the Connect dialog
     QGroupBox *editorGroup = new QGroupBox("Editor", page);
@@ -585,10 +544,16 @@ QWidget *SettingsDialog::buildScriptsGeneralPage() {
     editorLayout->addRow("Edit scripts with:", m_scriptEditorCombo);
     layout->addWidget(editorGroup);
 
-    // Default execution settings
-    auto &scriptCfg = core::ScriptConfig::instance();
-    scriptCfg.load();
-    QGroupBox *execGroup = new QGroupBox("Default Execution Settings", page);
+    layout->addWidget(libraryGroup);
+    layout->addStretch();
+    return page;
+}
+
+QWidget *SettingsDialog::buildScriptsExecutionPage() {
+    const auto &scriptCfg = core::ScriptConfig::instance();
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    QGroupBox *execGroup = new QGroupBox("Defaults", page);
     QFormLayout *execLayout = new QFormLayout(execGroup);
 
     m_defaultTimeoutSpin = new QSpinBox(execGroup);
@@ -635,20 +600,11 @@ QWidget *SettingsDialog::buildScriptsGeneralPage() {
 
     QLabel *execHint = new QLabel(execGroup);
     execHint->setWordWrap(true);
-    execHint->setStyleSheet("color: gray; font-size: 11px;");
     execHint->setText("These defaults apply to all scripts. Individual scripts can override "
                       "them with GLOBAL EXPECT_TIMEOUT, GLOBAL DELAY, and GLOBAL JITTER commands.");
     execLayout->addRow(execHint);
 
     layout->addWidget(execGroup);
-
-    // Behavior
-    QGroupBox *behaviorGroup = new QGroupBox("Behavior", page);
-    QVBoxLayout *behaviorLayout = new QVBoxLayout(behaviorGroup);
-    m_confirmDeleteCheck = new QCheckBox("Confirm before deleting scripts", behaviorGroup);
-    m_confirmDeleteCheck->setChecked(scriptCfg.confirmDelete());
-    behaviorLayout->addWidget(m_confirmDeleteCheck);
-    layout->addWidget(behaviorGroup);
 
     layout->addStretch();
     return page;
@@ -675,7 +631,6 @@ QWidget *SettingsDialog::buildMacrosPage() {
 
     QLabel *hint = new QLabel(recordingGroup);
     hint->setWordWrap(true);
-    hint->setStyleSheet("color: gray; font-size: 11px;");
     hint->setText(
         "Combined (default):  TYPE \"go main\"\n"
         "With timings:  TYPE \"g\" / WAIT 155 / TYPE \"o\" / WAIT 163 / ...");
@@ -688,14 +643,19 @@ QWidget *SettingsDialog::buildMacrosPage() {
     return page;
 }
 
-void SettingsDialog::onScriptsSaveClicked() {
+void SettingsDialog::saveScriptEditorSettings() {
     ScriptEditorWindow::setEditorPreference(static_cast<ScriptEditorWindow::EditorPreference>(
         m_scriptEditorCombo->currentData().toInt()));
+    auto &cfg = core::ScriptConfig::instance();
+    cfg.setConfirmDelete(m_confirmDeleteCheck->isChecked());
+    cfg.save();
+}
+
+void SettingsDialog::saveScriptExecutionSettings() {
     auto &cfg = core::ScriptConfig::instance();
     cfg.setExpectTimeoutMs(m_defaultTimeoutSpin->value());
     cfg.setActionDelayMs(m_defaultDelaySpin->value());
     cfg.setJitterRange(m_defaultJitterMinSpin->value(), m_defaultJitterMaxSpin->value());
-    cfg.setConfirmDelete(m_confirmDeleteCheck->isChecked());
     cfg.save();
 }
 
@@ -706,8 +666,7 @@ void SettingsDialog::onMacrosSaveClicked() {
 }
 
 QWidget *SettingsDialog::buildMcpServerPage() {
-    auto &cfg = agent::AgentConfig::instance();
-    cfg.load();
+    const auto &cfg = agent::AgentConfig::instance();
 
     QWidget *page = new QWidget(this);
     QVBoxLayout *layout = new QVBoxLayout(page);
@@ -728,20 +687,19 @@ QWidget *SettingsDialog::buildMcpServerPage() {
     QGroupBox *networkGroup = new QGroupBox("Network", page);
     QVBoxLayout *networkLayout = new QVBoxLayout(networkGroup);
 
-    QHBoxLayout *portRow = new QHBoxLayout();
-    portRow->addWidget(new QLabel("Port:", networkGroup));
+    auto *portForm = new QFormLayout();
+    portForm->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
     m_mcpPortSpin = new QSpinBox(networkGroup);
     m_mcpPortSpin->setRange(1024, 65535);
     m_mcpPortSpin->setValue(cfg.mcpServerPort());
-    portRow->addWidget(m_mcpPortSpin);
-    portRow->addStretch();
-    networkLayout->addLayout(portRow);
+    portForm->addRow("Port:", m_mcpPortSpin);
+    networkLayout->addLayout(portForm);
 
     QLabel *hint = new QLabel(networkGroup);
     hint->setWordWrap(true);
-    hint->setStyleSheet("color: gray; font-size: 11px;");
-    hint->setText("MCP clients connect via HTTP POST to http://localhost:<port>/mcp\n"
-                  "The server can also be started for a single session with the --enable-mcp-server flag.");
+    hint->setTextFormat(Qt::PlainText);
+    hint->setText("MCP clients connect to http://localhost:<port>/mcp. "
+                  "Port changes take effect the next time the server starts.");
     networkLayout->addWidget(hint);
 
     layout->addWidget(networkGroup);
@@ -815,11 +773,14 @@ void SettingsDialog::onAgentProviderChanged(int index) {
     m_oauthAuthEndpointEdit->setText(draft->oauth.authorizationEndpoint);
     m_oauthTokenEndpointEdit->setText(draft->oauth.tokenEndpoint);
     m_oauthScopeEdit->setText(draft->oauth.scope);
+    m_oauthNote->setVisible(!openAi);
     updateOAuthStatus();
 }
 
 void SettingsDialog::onAgentAuthTypeChanged(int index) {
-    m_authStack->setCurrentIndex(index);
+    const bool usesOAuth = m_agentAuthTypeCombo->itemData(index).toInt() == int(agent::AuthType::OAuth);
+    m_apiKeyPage->setVisible(!usesOAuth);
+    m_oauthPage->setVisible(usesOAuth);
 }
 
 void SettingsDialog::onAgentTestClicked() {
@@ -870,7 +831,7 @@ void SettingsDialog::onAgentTestClicked() {
     provider->sendMessage("Say OK.", "Reply with only the word OK.");
 }
 
-void SettingsDialog::onAgentSaveClicked() {
+void SettingsDialog::saveProviderSettings() {
     auto &cfg = agent::AgentConfig::instance();
     rememberProviderDraft();
     cfg.setActiveProviderId(m_currentProviderId);
@@ -893,8 +854,12 @@ void SettingsDialog::onAgentSaveClicked() {
             cfg.setAnthropicOAuthConfig(oauth);
         }
     }
-    cfg.setSystemPrompt(m_agentSystemPromptEdit->toPlainText());
+    cfg.save();
+    emit agentConfigChanged();
+}
 
+void SettingsDialog::saveApprovals() {
+    auto &cfg = agent::AgentConfig::instance();
     // Handle auto-accept with confirmation when enabling any option
     bool wantToolCalls = m_autoAcceptToolCallsCheck->isChecked();
     bool wantFileEdits = m_autoAcceptFileEditsCheck->isChecked();
@@ -917,10 +882,7 @@ void SettingsDialog::onAgentSaveClicked() {
     }
     cfg.setAutoAcceptToolCalls(wantToolCalls);
     cfg.setAutoAcceptFileEdits(wantFileEdits);
-
     cfg.save();
-    emit agentConfigChanged();
-
 }
 
 void SettingsDialog::onOAuthSignInClicked() {
@@ -930,7 +892,7 @@ void SettingsDialog::onOAuthSignInClicked() {
 
     if (clientId.isEmpty() || authEndpoint.isEmpty() || tokenEndpoint.isEmpty()) {
         qt_ui_style::StyledMessageBox::warning(this, "OAuth Sign In",
-                             "Please fill in the Client ID, Auth Endpoint, and Token Endpoint.");
+                             "Enter the client ID, authorization URL, and token URL.");
         return;
     }
 
@@ -1029,34 +991,22 @@ void SettingsDialog::onCategoryChanged(QTreeWidgetItem *current,
     Q_UNUSED(previous);
     if (!current)
         return;
-    QString text = current->text(0);
-    if (text == "Themes" || text == "Application Theme") {
-        m_pages->setCurrentWidget(m_themePage);
-    } else if (text == "5250 Theme") {
-        m_pages->setCurrentWidget(m_terminalThemePage);
-    } else if (text == "Scripts" || text == "General") {
-        // "General" could be Scripts > General or MCP Server > General
-        // Check parent to disambiguate
-        if (current->parent() && current->parent()->text(0) == "MCP Server")
-            m_pages->setCurrentWidget(m_mcpPage);
-        else
-            m_pages->setCurrentWidget(m_scriptsGeneralPage);
-    } else if (text == "Recording") {
-        m_pages->setCurrentWidget(m_macrosPage);
-    } else if (text == "AI" || text == "Agent Panel") {
-        m_pages->setCurrentWidget(m_agentPage);
-    } else if (text == "MCP Server") {
-        m_pages->setCurrentWidget(m_mcpPage);
-    } else if (text == "Tools") {
-        m_pages->setCurrentWidget(m_toolsPage);
-    }
+    const auto pageIndex = current->data(0, Qt::UserRole);
+    if (!pageIndex.isValid())
+        return;
+    m_pages->setCurrentIndex(pageIndex.toInt());
+    m_pageTitle->setText(current->text(0));
+    m_visitedPages.insert(m_pages->currentWidget());
 }
 
 void SettingsDialog::onSaveClicked() {
     // Save every page the user opened in this dialog, not only the one on
     // screen; pages never opened keep their stored values as they are.
-    for (QWidget *page : std::as_const(m_visitedPages)) {
-        // The 5250 Theme page applies its theme to every open session;
+    for (int i = 0; i < m_pages->count(); ++i) {
+        QWidget *page = m_pages->widget(i);
+        if (!m_visitedPages.contains(page))
+            continue;
+        // The Terminal page applies its theme to every open session;
         // only do that when it is the page on screen, as before, not
         // because the user looked at it earlier
         if (page == m_terminalThemePage && page != m_pages->currentWidget())
@@ -1093,15 +1043,25 @@ void SettingsDialog::savePage(QWidget *currentPage) {
         m_terminalThemePage->onApplyToAll();
     } else if (currentPage == m_macrosPage) {
         onMacrosSaveClicked();
-    } else if (currentPage == m_scriptsGeneralPage) {
-        onScriptsSaveClicked();
+    } else if (currentPage == m_scriptsEditorPage) {
+        saveScriptEditorSettings();
+    } else if (currentPage == m_scriptsExecutionPage) {
+        saveScriptExecutionSettings();
     } else if (currentPage == m_mcpPage) {
         onMcpSaveClicked();
-    } else if (currentPage == m_agentPage) {
-        onAgentSaveClicked();
+    } else if (currentPage == m_providerPage) {
+        saveProviderSettings();
+    } else if (currentPage == m_agentPanelPage) {
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.setShowPanelForNewSessions(m_showAgentPanelCheck->isChecked());
+        cfg.save();
+    } else if (currentPage == m_approvalsPage) {
+        saveApprovals();
+    } else if (currentPage == m_instructionsPage) {
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.setSystemPrompt(m_agentSystemPromptEdit->toPlainText());
+        cfg.save();
     }
 }
-
-// onToolSaveClicked removed — tools are saved in bulk from the unified table
 
 void SettingsDialog::onCloseClicked() { accept(); }

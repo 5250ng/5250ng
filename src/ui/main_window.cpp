@@ -559,16 +559,15 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         session->displayWidget->setReadOnly(true);
     }
 
-    // Agent panel (hidden by default, second child of splitter)
-    // Skipped for MCP-controlled sessions
+    // MCP-controlled sessions do not expose the built-in agent panel.
     if (!session->mcpControlled) {
         session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
-        session->agentPanel->setVisible(false);
 
         // Wire provider to agent panel
         {
             auto &cfg = agent::AgentConfig::instance();
             cfg.load();
+            setAgentPanelVisible(session, !config.isReplay() && cfg.showPanelForNewSessions());
             agent::Provider *provider = nullptr;
             if (cfg.activeProviderId() == "anthropic") {
                 auto *p = new agent::AnthropicProvider(session->agentPanel);
@@ -1024,6 +1023,9 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->thread->start();
     // Status indicator will be updated via worker stateChanged signal
     updateEmptyState();
+    // Opening the optional agent panel must leave keyboard input with the terminal.
+    if (m_activeIndex == newIndex && session->agentPanel && !session->agentPanel->isHidden())
+        session->displayWidget->setFocus();
 }
 
 void MainWindow::refreshAgentProviders() {
@@ -1185,7 +1187,7 @@ void MainWindow::syncSessionActions(Session *s) {
     set(m_matchReplaceEnableAction, s, s && s->matchReplace && s->matchReplace->isEnabled());
     set(m_scriptRecordAction, s, s && s->macroRecorder && s->macroRecorder->isRecording());
     // MCP-controlled sessions have no agent panel
-    set(m_agentPanelAction, s && s->agentPanel, s && s->agentPanel && s->agentPanel->isVisible());
+    set(m_agentPanelAction, s && s->agentPanel, s && s->agentPanel && !s->agentPanel->isHidden());
     if (m_scriptStopAction) {
         // Stop applies while recording, playing a macro or running a script
         m_scriptStopAction->setEnabled(

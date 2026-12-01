@@ -17,9 +17,12 @@
 #include "agent/config.h"
 #include "session/config.h"
 #include "ui/main_window.h"
+#include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 
 #include <QAction>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
@@ -52,19 +55,47 @@ class TestMenuCheckState : public QObject {
         config.setHostname(QStringLiteral("127.0.0.1"));
         config.setPort(host.serverPort());
 
+        QSettings settings;
+        const QString panelSetting = QStringLiteral("AI/showPanelForNewSessions");
+        const auto previousPanelSetting = settings.value(panelSetting);
+        const auto restorePanelSetting = qScopeGuard([&] {
+            if (previousPanelSetting.isValid())
+                settings.setValue(panelSetting, previousPanelSetting);
+            else
+                settings.remove(panelSetting);
+            agent::AgentConfig::instance().load();
+        });
+
         MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
         QAction *rules = action(window, "Show &cursor rules");
         QVERIFY(rules);
         QVERIFY(!rules->isEnabled()); // no session yet
 
+        settings.setValue(panelSetting, true);
         window.autoConnect(config);
         QTRY_COMPARE_WITH_TIMEOUT(connections, 1, 15000);
+        auto *terminal = window.findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(terminal);
+        QTest::qWait(100); // Let first-tab visibility and focus events settle.
+        QCOMPARE(window.focusWidget(), terminal);
+        settings.setValue(panelSetting, false);
         window.autoConnect(config);
         QTRY_COMPARE_WITH_TIMEOUT(connections, 2, 15000);
         auto *tabs = window.findChild<QTabWidget *>();
         QTRY_COMPARE_WITH_TIMEOUT(tabs->count(), 2, 5000);
 
+        auto *agentPanel = action(window, "&Agent Panel");
+        QVERIFY(agentPanel);
+        auto *firstPanel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
+        auto *secondPanel = tabs->widget(1)->findChild<ui::widgets::QAgentPanelWidget *>();
+        QVERIFY(firstPanel && secondPanel);
+        QVERIFY(!firstPanel->isHidden());
+        QVERIFY(secondPanel->isHidden());
+
         tabs->setCurrentIndex(0);
+        QVERIFY(agentPanel->isChecked());
         QVERIFY(rules->isEnabled());
         QVERIFY(action(window, "&Hotspots")->isEnabled());
         QVERIFY(!rules->isChecked());
@@ -72,8 +103,17 @@ class TestMenuCheckState : public QObject {
         QVERIFY(rules->isChecked());
 
         tabs->setCurrentIndex(1);
+        QVERIFY(!agentPanel->isChecked());
+        agentPanel->trigger();
+        QVERIFY(!secondPanel->isHidden());
+        auto *chat = secondPanel->findChild<QPlainTextEdit *>();
+        QVERIFY(chat);
+        QCOMPARE(window.focusWidget(), chat);
         QVERIFY2(!rules->isChecked(), "tab 2 shows tab 1's state");
         tabs->setCurrentIndex(0);
+        QCoreApplication::processEvents();
+        QCOMPARE(window.focusWidget(), terminal);
+        QVERIFY(agentPanel->isChecked());
         QVERIFY(rules->isChecked());
 
         // With every tab closed, the items cannot act on anything
