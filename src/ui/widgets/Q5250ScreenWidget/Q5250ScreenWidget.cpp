@@ -929,6 +929,8 @@ void Q5250ScreenWidget::pushScreenToHistory() {
             cell.character = m_screenBuffer->displayedCharacter(r, c);
             raw[r * snap.cols + c] = cell;
         }
+    const bool previouslyRecorded = m_latestSnapshotIsLive;
+    m_latestSnapshotIsLive = true;
     if (!m_screenHistory.isEmpty()) {
         const auto &previous = m_screenHistory.at(0);
         if (previous.rows == snap.rows && previous.cols == snap.cols &&
@@ -936,8 +938,11 @@ void Q5250ScreenWidget::pushScreenToHistory() {
             previous.graphicsPlane == snap.graphicsPlane) {
             const auto *old = reinterpret_cast<const ScreenCell *>(previous.rawCells.constData());
             // Compare named presentation attributes without reading bitfield padding.
-            if (std::equal(raw, raw + snap.rows * snap.cols, old, samePresentationCell))
+            if (std::equal(raw, raw + snap.rows * snap.cols, old, samePresentationCell)) {
+                if (!previouslyRecorded && isViewingHistory())
+                    notifyHistoryViewChanged();
                 return;
+            }
         }
     }
 
@@ -953,15 +958,52 @@ void Q5250ScreenWidget::pushScreenToHistory() {
         exitHistoryView();
     } else if (isViewingHistory()) {
         ++m_historyIndex;
-        emit historyViewChanged(m_historyIndex, m_screenHistory.count());
+        notifyHistoryViewChanged();
     }
+}
+
+int Q5250ScreenWidget::firstBrowsableHistoryIndex() const {
+    return m_latestSnapshotIsLive && !m_screenHistory.isEmpty() ? 1 : 0;
+}
+
+void Q5250ScreenWidget::historyBack() {
+    viewHistoryScreen(isViewingHistory() ? m_historyIndex + 1 : firstBrowsableHistoryIndex());
+}
+
+void Q5250ScreenWidget::historyForward() {
+    if (!isViewingHistory())
+        return;
+    if (m_historyIndex <= firstBrowsableHistoryIndex())
+        exitHistoryView();
+    else
+        viewHistoryScreen(m_historyIndex - 1);
+}
+
+void Q5250ScreenWidget::invalidateLiveHistorySnapshot() {
+    if (!m_latestSnapshotIsLive)
+        return;
+    m_latestSnapshotIsLive = false;
+    if (isViewingHistory())
+        notifyHistoryViewChanged();
+}
+
+void Q5250ScreenWidget::notifyHistoryViewChanged() {
+    const int first = firstBrowsableHistoryIndex();
+    if (!isViewingHistory()) {
+        emit historyViewChanged(-1, m_screenHistory.count() - first);
+        return;
+    }
+
+    // The footer counts only the screens available from History Back.
+    const int offset = qMin(first, m_historyIndex);
+    emit historyViewChanged(m_historyIndex - offset, m_screenHistory.count() - offset);
 }
 
 /**
  * @brief Switches the display to a historical screen from the history stack.
  * @param index Index into the history (0 = most recent). Ignored if out of range.
  *
- * Emits historyViewChanged(index, total) and repaints.
+ * Updates the history footer and repaints.
  */
 void Q5250ScreenWidget::viewHistoryScreen(int index) {
     if (index < 0 || index >= m_screenHistory.count()) return;
@@ -970,7 +1012,7 @@ void Q5250ScreenWidget::viewHistoryScreen(int index) {
     updateGeometry();
     updateCursorWidget();
     emit cellSizeChanged();
-    emit historyViewChanged(index, m_screenHistory.count());
+    notifyHistoryViewChanged();
     update();
 }
 
@@ -1023,7 +1065,7 @@ void Q5250ScreenWidget::exitHistoryView() {
     updateGeometry();
     updateCursorWidget();
     emit cellSizeChanged();
-    emit historyViewChanged(-1, m_screenHistory.count());
+    notifyHistoryViewChanged();
     update();
 }
 

@@ -93,8 +93,11 @@ class Q5250ScreenWidget : public QWidget {
     core::ScreenHistory *screenHistory() { return &m_screenHistory; }
     bool isViewingHistory() const { return m_historyIndex >= 0; }
     int historyIndex() const { return m_historyIndex; }
+    void historyBack();
+    void historyForward();
     void viewHistoryScreen(int index);
     void exitHistoryView();
+    void invalidateLiveHistorySnapshot();
     void beginHostScreenUpdate();
     void captureHostScreen();
     void endHostScreenUpdate();
@@ -397,6 +400,9 @@ class Q5250ScreenWidget : public QWidget {
     // Screen history / scrollback
     core::ScreenHistory m_screenHistory;
     int m_historyIndex = -1; // -1 = live screen
+    bool m_latestSnapshotIsLive = false;
+    int firstBrowsableHistoryIndex() const;
+    void notifyHistoryViewChanged();
     bool m_hostScreenUpdateInProgress = false;
     QSize m_hostComparisonGrid;
     QVector<ScreenCell> m_hostComparisonCells;
