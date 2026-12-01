@@ -21,6 +21,8 @@
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 
 #include <QAction>
+#include <QDialog>
+#include <QEvent>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QScopeGuard>
@@ -29,7 +31,34 @@
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
+
+namespace {
+
+class McpWarningObserver : public QObject {
+  public:
+    QStringList messages;
+
+  protected:
+    bool eventFilter(QObject *object, QEvent *event) override {
+        if (event->type() != QEvent::Show)
+            return false;
+        auto *dialog = qobject_cast<QDialog *>(object);
+        if (!dialog || dialog->windowTitle() != "MCP Server")
+            return false;
+
+        QString message;
+        for (auto *label : dialog->findChildren<QLabel *>())
+            message += label->text();
+        messages.append(message);
+        // Reject after Show returns, when the dialog's nested loop is running.
+        QMetaObject::invokeMethod(dialog, &QDialog::reject, Qt::QueuedConnection);
+        return false;
+    }
+};
+
+} // namespace
 
 // Toggle items for per-session state (View > Hotspots, Tools > Show cursor
 // rules, ...) must show the active tab's state, and be disabled without a
@@ -38,7 +67,16 @@ class TestMenuCheckState : public QObject {
     Q_OBJECT
 
   private slots:
-    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void initTestCase() {
+        QStandardPaths::setTestModeEnabled(true);
+        QVERIFY(m_settingsDir.isValid());
+        QCoreApplication::setOrganizationName("5250ng Tests");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                           m_settingsDir.filePath("user"));
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope,
+                           m_settingsDir.filePath("system"));
+    }
 
     void togglesFollowTheActiveTab() {
         QTcpServer host;
@@ -83,8 +121,7 @@ class TestMenuCheckState : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(connections, 1, 15000);
         auto *terminal = window.findChild<ui::widgets::Q5250ScreenWidget *>();
         QVERIFY(terminal);
-        QTest::qWait(100); // Let first-tab visibility and focus events settle.
-        QCOMPARE(window.focusWidget(), terminal);
+        QTRY_COMPARE_WITH_TIMEOUT(window.focusWidget(), terminal, 5000);
         settings.setValue(panelSetting, false);
         window.autoConnect(config);
         QTRY_COMPARE_WITH_TIMEOUT(connections, 2, 15000);
@@ -118,8 +155,7 @@ class TestMenuCheckState : public QObject {
         QCOMPARE(window.focusWidget(), chat);
         QVERIFY2(!rules->isChecked(), "tab 2 shows tab 1's state");
         tabs->setCurrentIndex(0);
-        QCoreApplication::processEvents();
-        QCOMPARE(window.focusWidget(), terminal);
+        QTRY_COMPARE_WITH_TIMEOUT(window.focusWidget(), terminal, 5000);
         QVERIFY(agentPanel->isChecked());
         QVERIFY(rules->isChecked());
 
@@ -149,33 +185,31 @@ class TestMenuCheckState : public QObject {
             cfg.setMcpServerEnabled(false);
             cfg.load();
         });
-        settings.setValue(key, blocker.serverPort());
+        settings.setValue(key, int(blocker.serverPort()));
+        settings.sync();
+        QCOMPARE(settings.status(), QSettings::NoError);
+        cfg.load();
+        QCOMPARE(cfg.mcpServerPort(), blocker.serverPort());
 
-        QString errorMessage;
-        QTimer dismiss;
-        connect(&dismiss, &QTimer::timeout, &dismiss, [&] {
-            auto *dialog = QApplication::activeModalWidget();
-            if (!dialog || dialog->windowTitle() != "MCP Server")
-                return;
-            for (auto *label : dialog->findChildren<QLabel *>())
-                errorMessage += label->text();
-            dialog->close();
-        });
-        dismiss.start(20);
+        McpWarningObserver warnings;
+        qApp->installEventFilter(&warnings);
+        const auto removeObserver = qScopeGuard([&] { qApp->removeEventFilter(&warnings); });
 
         cfg.setMcpServerEnabled(true); // As with --enable-mcp-server on startup.
         MainWindow window;
+        window.show();
         QAction *enabled = action(window, "&Enabled");
         QVERIFY(enabled);
         QVERIFY(!enabled->isChecked());
         QVERIFY(!cfg.mcpServerEnabled());
-        QTRY_VERIFY(errorMessage.contains("MCP server failed to start"));
+        QTRY_COMPARE_WITH_TIMEOUT(warnings.messages.size(), 1, 5000);
+        QVERIFY(warnings.messages.at(0).contains("MCP server failed to start"));
 
-        errorMessage.clear();
         enabled->trigger();
         QVERIFY(!enabled->isChecked());
         QVERIFY(!cfg.mcpServerEnabled());
-        QTRY_VERIFY(errorMessage.contains("MCP server failed to start"));
+        QTRY_COMPARE_WITH_TIMEOUT(warnings.messages.size(), 2, 5000);
+        QVERIFY(warnings.messages.at(1).contains("MCP server failed to start"));
 
         blocker.close();
         enabled->trigger();
@@ -185,6 +219,8 @@ class TestMenuCheckState : public QObject {
     }
 
   private:
+    QTemporaryDir m_settingsDir;
+
     static QAction *action(MainWindow &window, const QString &text) {
         for (QAction *a : window.findChildren<QAction *>())
             if (a->text() == text)
