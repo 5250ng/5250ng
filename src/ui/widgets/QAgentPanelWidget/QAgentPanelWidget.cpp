@@ -437,7 +437,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
     return QStringLiteral(
         "<table width='100%' cellpadding='6' cellspacing='0'>"
         "<tr><td style='background-color:%1; border-left: 3px solid %2;'>"
-        "<a href='toggle://%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
+        "<a href='toggle:%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
         "%4 %5</a><br/>"
         "<span style='color:%6; font-family:monospace; font-size:12px; white-space:pre-wrap;'>%7</span>"
         "</td></tr></table>")
@@ -463,7 +463,7 @@ void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
     // Find the anchor in the document, locate its enclosing table, and
     // replace the entire table with the new collapsed/expanded HTML.
     QTextDocument *doc = m_chatHistory->document();
-    QString anchorTarget = QStringLiteral("toggle://%1").arg(blockId);
+    QString anchorTarget = QStringLiteral("toggle:%1").arg(blockId);
 
     QTextBlock textBlock = doc->begin();
     while (textBlock.isValid()) {
@@ -494,7 +494,7 @@ void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
 void QAgentPanelWidget::onAnchorClicked(const QUrl &url) {
     if (url.scheme() == QStringLiteral("toggle")) {
         bool ok;
-        int blockId = url.host().toInt(&ok);
+        int blockId = url.path().toInt(&ok);
         if (ok && m_collapsibleBlocks.contains(blockId)) {
             m_collapsibleBlocks[blockId].collapsed =
                 !m_collapsibleBlocks[blockId].collapsed;
@@ -883,20 +883,27 @@ void QAgentPanelWidget::onReadFileToolCall(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
-    QString path = call.filePath();
-    QString content = call.fileContent();
+    const QString path = call.filePath();
+    const QString content = call.fileContent();
     // A call without "content" (as the MCP tool checks) would otherwise
     // truncate the file to nothing once accepted
-    const bool hasContent =
-        QJsonDocument::fromJson(call.arguments.toUtf8()).object().value("content").isString();
-    if (path.isEmpty() || !hasContent) {
-        appendError(path.isEmpty() ? "Agent requested write_file but no path was provided."
-                                   : "Agent requested write_file but no content was provided.");
+    auto arguments = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    const bool hasContent = arguments.value("content").isString();
+    const QFileInfo target(path.isEmpty() ? QString() : QFileInfo(path).absoluteFilePath());
+    QString error;
+    if (path.isEmpty())
+        error = "No file path provided.";
+    else if (!hasContent)
+        error = "No file content provided.";
+    else if (target.isSymLink() && target.canonicalFilePath().isEmpty())
+        error = "The file destination is an unresolved symbolic link.";
+    if (!error.isEmpty()) {
+        appendError(error);
         if (m_provider) {
             agent::ToolResult result;
             result.toolCallId = call.id;
             result.success = false;
-            result.output = path.isEmpty() ? "No file path provided." : "No file content provided.";
+            result.output = error;
             showThinkingIndicator();
             m_provider->sendToolResult(result);
         } else {
@@ -905,23 +912,57 @@ void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
         return;
     }
 
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString codeBg   = tm.color("agent.code.background", "#1a1a2e");
-    QString codeText = tm.color("agent.code.text", "#d4d4d4");
+    const QString requestedPath = target.absoluteFilePath();
+    QString destination = target.canonicalFilePath();
+    if (destination.isEmpty()) {
+        // A new leaf has no canonical path. Resolve the nearest existing
+        // directory first so the approved destination does not depend on aliases.
+        QString ancestor = target.absolutePath();
+        while (!QDir(ancestor).exists()) {
+            const QString parent = QFileInfo(ancestor).absolutePath();
+            if (parent == ancestor)
+                break;
+            ancestor = parent;
+        }
+        const QString canonical = QDir(ancestor).canonicalPath();
+        destination = canonical.isEmpty() ? requestedPath
+            : QDir(canonical).filePath(QDir(ancestor).relativeFilePath(requestedPath));
+    }
 
-    QString preview = content.length() > 500
-        ? content.left(500).toHtmlEscaped().replace('\n', QStringLiteral("<br/>")) + "<br/><i>... (truncated)</i>"
-        : content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+    const auto displayPath = [](QString value) {
+        return value.replace('\r', QStringLiteral("\\r")).replace('\n', QStringLiteral("\\n"))
+                    .replace('\t', QStringLiteral("\\t")).toHtmlEscaped();
+    };
+    const QFileInfo actualTarget(destination);
+    QStringList details;
+    details << (actualTarget.exists()
+        ? QStringLiteral("Overwrite existing file (%1 bytes).").arg(actualTarget.size())
+        : QStringLiteral("Create new file."));
+    if (destination != requestedPath)
+        details << QStringLiteral("Resolved destination: %1").arg(displayPath(destination));
 
-    QString html = QStringLiteral(
-        "<table width='100%' cellpadding='8' cellspacing='0'>"
-        "<tr><td style='background-color:%1; color:%2; font-family:monospace;'>"
-        "<b>write_file:</b> %3<br/><span style='white-space:pre-wrap;'>%4</span>"
-        "</td></tr></table>")
-        .arg(codeBg, codeText, path.toHtmlEscaped(), preview);
-    appendHtml(m_chatHistory, html);
+    QStringList missingDirectories;
+    QString directory = actualTarget.absolutePath();
+    while (!QDir(directory).exists()) {
+        missingDirectories.prepend(directory);
+        const QString parent = QFileInfo(directory).absolutePath();
+        if (parent == directory)
+            break;
+        directory = parent;
+    }
+    for (const QString &missing : missingDirectories)
+        details << QStringLiteral("Create directory: %1").arg(displayPath(missing));
 
-    m_pendingToolCall = PendingToolCall{call};
+    appendHtml(m_chatHistory,
+        QStringLiteral("<span style='white-space:pre-wrap;'><b>Write file:</b> %1<br/>%2</span>")
+            .arg(displayPath(requestedPath), details.join(QStringLiteral("<br/>"))));
+    appendCollapsibleBlock("File content",
+        content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>")));
+
+    arguments["path"] = destination;
+    agent::ToolCall approvedCall = call;
+    approvedCall.arguments = QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
+    m_pendingToolCall = PendingToolCall{approvedCall};
 
     // Auto-accept if enabled in settings
     if (agent::AgentConfig::instance().autoAcceptFileEdits()) {
