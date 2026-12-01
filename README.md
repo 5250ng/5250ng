@@ -259,6 +259,11 @@ Automatically detects clickable elements on screen - function key labels (F3=Exi
 <details>
 <summary><strong>MCP Server & AI Integration</strong></summary>
 
+Open **Settings → AI → Provider** to choose a model and configure authentication
+for the built-in agent. **AI → Agent Panel** controls whether the panel opens
+with new terminal tabs. For MCP startup and port settings, use **Settings →
+Integrations → MCP Server**.
+
 5250ng includes a built-in [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server that exposes terminal tools over JSON-RPC 2.0, enabling AI agents to interact with AS/400 sessions programmatically. Tools include screen reading, keystroke sending, session management, screenshot capture, and 5250script execution.
 
 To sign an MCP session on without handing the IBM i password to the agent, call `login` with only `username`: 5250ng asks you for the password in a masked dialog and types it into the sign-on screen itself, so the password never appears in the MCP client's tool calls or results.

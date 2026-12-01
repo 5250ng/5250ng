@@ -69,18 +69,24 @@ class TestSettingsSaveAllPages : public QObject {
         QVERIFY(timingsCheck);
         timingsCheck->setChecked(!timings);
 
-        // Scripts page: change the EXPECT timeout
-        QVERIFY(select(dialog, "Scripts", "General"));
+        const bool confirmDelete = core::ScriptConfig::instance().confirmDelete();
+        QVERIFY(select(dialog, "Scripts", "Editor & Library"));
+        auto *confirmDeleteCheck = currentPage(dialog)->findChild<QCheckBox *>();
+        QVERIFY(confirmDeleteCheck);
+        confirmDeleteCheck->setChecked(!confirmDelete);
+
+        // Change the EXPECT timeout on the separate Execution page
+        QVERIFY(select(dialog, "Scripts", "Execution"));
         QSpinBox *timeout = currentPage(dialog)->findChildren<QSpinBox *>().value(0);
         QVERIFY(timeout);
         timeout->setValue(12345);
 
         // Looking at the 5250 Theme page must not re-theme the sessions
         QSignalSpy applied(findTerminalThemePage(dialog), SIGNAL(applyToAllRequested(ui::themes::TerminalTheme)));
-        QVERIFY(select(dialog, "Themes", "5250 Theme"));
+        QVERIFY(select(dialog, "Appearance", "Terminal"));
 
         // Application theme page: pick a theme other than the current one
-        QVERIFY(select(dialog, "Themes", "Application Theme"));
+        QVERIFY(select(dialog, "Appearance", "Application"));
         QComboBox *themes = currentPage(dialog)->findChildren<QComboBox *>().value(0);
         QVERIFY(themes && themes->count() > 1);
         themes->setCurrentIndex(themes->currentIndex() == 0 ? 1 : 0);
@@ -92,8 +98,46 @@ class TestSettingsSaveAllPages : public QObject {
         core::ScriptConfig::instance().load();
         QCOMPARE(core::MacroConfig::instance().recordTimings(), !timings);
         QCOMPARE(core::ScriptConfig::instance().expectTimeoutMs(), 12345);
+        QCOMPARE(core::ScriptConfig::instance().confirmDelete(), !confirmDelete);
         QCOMPARE(ui::themes::savedAppTheme(), theme);
         QCOMPARE(applied.size(), 0);
+    }
+
+    void panelInstructionsApprovalsAndMcpSettingsSaveTogether() {
+        QSettings settings;
+        settings.setValue("AI/autoAcceptFileEdits", true);
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Agent Panel"));
+        auto *showPanel = currentPage(dialog)->findChild<QCheckBox *>();
+        QVERIFY(showPanel);
+        QVERIFY(!showPanel->isChecked());
+        showPanel->setChecked(true);
+
+        QVERIFY(select(dialog, "AI", "Instructions"));
+        auto *prompt = currentPage(dialog)->findChild<QTextEdit *>();
+        QVERIFY(prompt);
+        prompt->setPlainText("Explain each terminal action.");
+
+        QVERIFY(select(dialog, "AI", "Approvals"));
+        QCheckBox *fileEdits = nullptr;
+        for (auto *check : currentPage(dialog)->findChildren<QCheckBox *>())
+            if (check->text() == "File edits")
+                fileEdits = check;
+        QVERIFY(fileEdits && fileEdits->isChecked());
+        fileEdits->setChecked(false);
+
+        QVERIFY(select(dialog, "Integrations", "MCP Server"));
+        auto *port = currentPage(dialog)->findChild<QSpinBox *>();
+        QVERIFY(port);
+        port->setValue(19250);
+        QVERIFY(save(dialog));
+
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.load();
+        QVERIFY(cfg.showPanelForNewSessions());
+        QCOMPARE(cfg.systemPrompt(), QString("Explain each terminal action."));
+        QVERIFY(!cfg.autoAcceptFileEdits());
+        QCOMPARE(cfg.mcpServerPort(), quint16(19250));
     }
 
     void providerEditsSurviveSwitchingAndSave() {
@@ -104,7 +148,7 @@ class TestSettingsSaveAllPages : public QObject {
         settings.setValue("AI/openaiModel", "previously-configured-model");
 
         SettingsDialog dialog;
-        QVERIFY(select(dialog, "AI", "Agent Panel"));
+        QVERIFY(select(dialog, "AI", "Provider"));
         auto *page = currentPage(dialog);
         auto *provider = providerSelector(page);
         QLineEdit *apiKey = nullptr;
@@ -153,7 +197,7 @@ class TestSettingsSaveAllPages : public QObject {
         const auto handlerCleanup = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
 
         SettingsDialog dialog;
-        QVERIFY(select(dialog, "AI", "Agent Panel"));
+        QVERIFY(select(dialog, "AI", "Provider"));
         auto *page = currentPage(dialog);
         auto *provider = providerSelector(page);
         QPushButton *signIn = nullptr;
@@ -190,7 +234,7 @@ class TestSettingsSaveAllPages : public QObject {
 
     void toolDescriptionsSurviveRowChangesAndSave() {
         SettingsDialog dialog;
-        QVERIFY(select(dialog, "MCP Server", "Tools"));
+        QVERIFY(select(dialog, "AI", "Tools"));
         auto *tools = currentPage(dialog)->findChild<QTableWidget *>();
         auto *description = currentPage(dialog)->findChild<QTextEdit *>();
         QVERIFY(tools && tools->rowCount() >= 2 && description);
@@ -210,7 +254,7 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(cfg.toolConfig(tools->item(0, 1)->text()).customDescription, QString("First description"));
         QCOMPARE(cfg.toolConfig(tools->item(1, 1)->text()).customDescription, QString("Second description"));
 
-        QVERIFY(select(dialog, "MCP Server", "Tools"));
+        QVERIFY(select(dialog, "AI", "Tools"));
         description->clear();
         tools->setCurrentCell(1, 1);
         tools->setCurrentCell(0, 1);
@@ -226,7 +270,7 @@ class TestSettingsSaveAllPages : public QObject {
 
     void toolSettingsIncludeEveryProviderTool() {
         SettingsDialog dialog;
-        QVERIFY(select(dialog, "MCP Server", "Tools"));
+        QVERIFY(select(dialog, "AI", "Tools"));
         auto *table = currentPage(dialog)->findChild<QTableWidget *>();
         QVERIFY(table);
         const auto &definitions = agent::providerToolDefinitions();
@@ -265,7 +309,7 @@ class TestSettingsSaveAllPages : public QObject {
         SettingsDialog dialog;
         dialog.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dialog));
-        QVERIFY(select(dialog, "AI", "Agent Panel"));
+        QVERIFY(select(dialog, "AI", "Provider"));
         QComboBox *authTypeCombo = nullptr;
         for (auto *combo : dialog.findChildren<QComboBox *>()) {
             if (combo->findText("OAuth (Browser Sign-in)") >= 0)

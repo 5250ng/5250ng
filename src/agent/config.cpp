@@ -90,6 +90,7 @@ void AgentConfig::load() {
     m_openaiModel = settings.value("openaiModel", m_openaiModel).toString();
     m_anthropicApiKey = settings.value("anthropicApiKey").toString();
     m_anthropicModel = settings.value("anthropicModel", m_anthropicModel).toString();
+    m_showPanelForNewSessions = settings.value("showPanelForNewSessions", false).toBool();
     m_systemPrompt = settings.value("systemPrompt", m_systemPrompt).toString();
 
     m_anthropicAuthType = stringToAuthType(settings.value("anthropicAuthType", "apikey").toString());
@@ -132,6 +133,7 @@ void AgentConfig::save() {
     settings.setValue("anthropicApiKey", m_anthropicApiKey);
     settings.setValue("anthropicModel", m_anthropicModel);
     settings.setValue("systemPrompt", m_systemPrompt);
+    settings.setValue("showPanelForNewSessions", m_showPanelForNewSessions);
 
     settings.setValue("anthropicAuthType", authTypeToString(m_anthropicAuthType));
     settings.setValue("openaiAuthType", authTypeToString(m_openaiAuthType));

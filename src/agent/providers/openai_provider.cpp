@@ -43,7 +43,7 @@ bool OpenAiProvider::isConfigured() const {
 
 void OpenAiProvider::sendMessage(const QString &userMessage, const QString &systemContext) {
     if (!isConfigured()) {
-        emit responseError("OpenAI provider is not configured. Please set an API key and model in Settings \u2192 Agent.");
+        emit responseError("OpenAI provider is not configured. Set up authentication and a model in Settings \u2192 AI \u2192 Provider.");
         return;
     }
 
