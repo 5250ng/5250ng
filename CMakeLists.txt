@@ -781,6 +781,13 @@ if(BUILD_TESTS)
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_mcp_unknown_tool COMMAND test_mcp_unknown_tool)
 
+    add_executable(test_agent_markdown
+        tests/unit/test_agent_markdown.cpp
+        src/agent/markdown_converter.cpp)
+    target_include_directories(test_agent_markdown PRIVATE src)
+    target_link_libraries(test_agent_markdown PRIVATE Qt6::Gui Qt6::Test)
+    add_test(NAME test_agent_markdown COMMAND test_agent_markdown)
+
     # Agent panel script generation handlers (issue #260). Built without the
     # agent prompt resources, so the generator fails at once instead of
     # sending a request to a provider.
