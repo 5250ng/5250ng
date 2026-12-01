@@ -91,6 +91,7 @@ void TestAgentToolEscaping::init() {
     m_provider = new FakeProvider();
     m_panel->setProvider(m_provider);
     m_panel->setDisplayWidget(m_screen);
+    m_panel->setTerminalConnected(true);
 }
 
 void TestAgentToolEscaping::cleanup() {

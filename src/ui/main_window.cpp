@@ -608,6 +608,11 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     m_skipStartupScriptOnce = false;
     connect(session->worker, &tn5250::session::Worker::stateChanged, this,
         [this, session, startupScriptRan](tn5250::client::TN5250Client::ConnectionState state) {
+            if (session->agentPanel) {
+                session->agentPanel->setTerminalConnected(
+                    !session->config.isReplay() &&
+                    state == tn5250::client::TN5250Client::ConnectionState::Connected);
+            }
             if (session->connectionStatus) {
                 session->connectionStatus->setState(state);
                 switch (state) {
