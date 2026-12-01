@@ -30,6 +30,7 @@
 class FakeProvider : public agent::Provider {
   public:
     QStringList resultIds;
+    QList<agent::ToolResult> results;
     int cancels = 0;
     int cleared = 0;
     QString currentModel;
@@ -46,7 +47,10 @@ class FakeProvider : public agent::Provider {
     void sendMessage(const QString &, const QString &systemContext) override {
         lastSystemContext = systemContext;
     }
-    void sendToolResult(const agent::ToolResult &result) override { resultIds << result.toolCallId; }
+    void sendToolResult(const agent::ToolResult &result) override {
+        resultIds << result.toolCallId;
+        results << result;
+    }
     void clearHistory() override { ++cleared; }
     void cancel() override { ++cancels; }
     bool isConfigured() const override { return true; }
@@ -73,6 +77,7 @@ class TestAgentClear : public QObject {
         FakeProvider provider;
         panel.setProvider(&provider);
         panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
 
         agent::ToolCall call;
         call.id = QStringLiteral("toolu_1");
@@ -258,6 +263,61 @@ class TestAgentClear : public QObject {
         scrollBar->setValue(scrollBar->maximum());
         panel.appendAssistantMessage("Follow this reply");
         QCOMPARE(scrollBar->value(), scrollBar->maximum());
+    }
+
+    void runningScriptCanBeCancelledAndReportsFailureOnce() {
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+
+        agent::ToolCall call;
+        call.id = "running";
+        call.name = agent::kToolRunScript;
+        call.arguments = R"({"script":"WAIT 1000"})";
+        emit provider.toolCallReceived(call);
+        auto *run = findButton(panel, "Run Script");
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(run && cancel);
+        run->click();
+        QVERIFY(cancel->isEnabled());
+        cancel->click();
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(!provider.results.first().success);
+        QVERIFY(provider.results.first().output.contains("cancelled"));
+        QTest::qWait(50);
+        QCOMPARE(provider.results.size(), 1);
+    }
+
+    void disconnectedTerminalRejectsScripts() {
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+
+        agent::ToolCall call;
+        call.id = "disconnected";
+        call.name = agent::kToolRunScript;
+        call.arguments = R"({"script":"PRESS ENTER"})";
+        emit provider.toolCallReceived(call);
+        auto *run = findButton(panel, "Run Script");
+        QVERIFY(run);
+        run->click();
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(!provider.results.first().success);
+        QVERIFY(provider.results.first().output.contains("not connected"));
+
+        panel.setTerminalConnected(true);
+        screen.setKeyboardState(ui::widgets::KeyboardState::ErrorLocked);
+        call.id = "error-locked";
+        emit provider.toolCallReceived(call);
+        run->click();
+        QCOMPARE(provider.results.size(), 2);
+        QVERIFY(!provider.results.last().success);
+        QVERIFY(provider.results.last().output.contains("keyboard is in an error state"));
     }
 
   private:
