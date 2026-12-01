@@ -67,11 +67,11 @@ void OAuthAuth::logout() {
     TokenStorage::instance().clearTokens(m_providerId);
 }
 
-void OAuthAuth::loadFromStorage() {
+void OAuthAuth::loadFromStorage(bool enableRefresh) {
     TokenStorage::instance().loadTokens(m_providerId, m_accessToken, m_refreshToken, m_expiresAt);
-    if (!m_accessToken.isEmpty()) {
+    m_refreshTimer.stop();
+    if (enableRefresh && !m_accessToken.isEmpty())
         scheduleRefresh();
-    }
 }
 
 void OAuthAuth::refreshAccessToken() {
