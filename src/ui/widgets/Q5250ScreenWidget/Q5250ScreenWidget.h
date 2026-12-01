@@ -254,7 +254,7 @@ class Q5250ScreenWidget : public QWidget {
   private:
     // Rendering
     void renderScreen(QPainter &painter);
-    void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell);
+    void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell, bool graphicsVisible);
     void renderCursorRules(QPainter &painter);
     void renderCellGrid(QPainter &painter);
     void renderSelectionBorder(QPainter &painter);

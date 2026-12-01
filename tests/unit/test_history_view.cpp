@@ -40,6 +40,7 @@ class TestHistoryView : public QObject {
     void testNewSnapshotKeepsViewedScreen();
     void testModifierKeyStaysInHistory();
     void testCopyTakesViewedScreen();
+    void testHistoryKeepsItsOwnGraphicsPlane();
     void testInputRefusedWhileViewing();
     void testClickDoesNotMoveLiveCursor();
     void testDroppedSnapshotReturnsToLiveScreen();
@@ -143,6 +144,32 @@ void TestHistoryView::testCopyTakesViewedScreen() {
     QVERIFY(m_widget->isViewingHistory());
     const QString copied = QApplication::clipboard()->text();
     QVERIFY2(copied.startsWith(QStringLiteral("FIRST SCREEN")), qPrintable(copied.left(20)));
+}
+
+void TestHistoryView::testHistoryKeepsItsOwnGraphicsPlane() {
+    drawScreen("SAME TEXT");
+    const auto textOnly = paint();
+    auto *history = m_widget->screenHistory();
+
+    QImage plane(64, 32, QImage::Format_RGB32);
+    plane.fill(Qt::red);
+    m_widget->setGddmGraphicsPlane(plane, true);
+    QTRY_COMPARE_WITH_TIMEOUT(history->count(), 2, 2000);
+    const auto red = paint();
+    QVERIFY(red != textOnly);
+
+    plane.fill(Qt::blue);
+    m_widget->setGddmGraphicsPlane(plane, true);
+    QTRY_COMPARE_WITH_TIMEOUT(history->count(), 3, 2000);
+    const auto blue = paint();
+    QVERIFY(blue != red);
+
+    m_widget->viewHistoryScreen(1);
+    QCOMPARE(paint(), red);
+    m_widget->viewHistoryScreen(2);
+    QCOMPARE(paint(), textOnly);
+    m_widget->exitHistoryView();
+    QCOMPARE(paint(), blue);
 }
 
 void TestHistoryView::testInputRefusedWhileViewing() {
