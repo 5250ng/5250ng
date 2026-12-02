@@ -39,6 +39,7 @@
 #include <QFileDialog>
 #include <QFrame>
 #include <QStandardPaths>
+#include <QShortcut>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -459,7 +460,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     tabLayout->addWidget(terminalView);
     session->terminalView = terminalView;
     terminalView->setZoomPercent(config.terminalZoomPercent());
-    terminalView->addActions({m_terminalZoomInAction, m_terminalZoomOutAction, m_terminalZoomResetAction});
+    // Keep these terminal shortcuts in the terminal focus scope, including on macOS
+    // where native menu key equivalents ignore QWidget shortcut context.
+    auto addZoomShortcut = [terminalView](const QList<QKeySequence> &keys, QAction *action) {
+        auto *shortcut = new QShortcut(terminalView);
+        shortcut->setKeys(keys);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, action, &QAction::trigger);
+    };
+    addZoomShortcut({QKeySequence(Qt::CTRL | Qt::Key_Equal),
+                     QKeySequence(Qt::CTRL | Qt::Key_Plus)}, m_terminalZoomInAction);
+    addZoomShortcut({QKeySequence(Qt::CTRL | Qt::Key_Minus)}, m_terminalZoomOutAction);
+    addZoomShortcut({QKeySequence(Qt::CTRL | Qt::Key_0)}, m_terminalZoomResetAction);
     connect(terminalView, &ui::widgets::Q5250TerminalView::zoomStepsRequested,
             this, [this, session](int steps) {
                 adjustTerminalZoom(session, steps);

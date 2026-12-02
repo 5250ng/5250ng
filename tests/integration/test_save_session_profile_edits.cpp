@@ -206,11 +206,20 @@ void TestSaveSessionProfileEdits::terminalZoomFollowsTabAndPersistsOnlyItsPrefer
     QTRY_COMPARE(screen->width(), view->width());
     QCOMPARE(view->zoomPercent(), 100);
 
+    screen->moveCursor(screen->screenBuffer()->rows() - 1, screen->screenBuffer()->cols() - 1);
     editProfile();
     QTest::keyClick(screen, Qt::Key_Equal, Qt::ControlModifier);
     QTRY_COMPARE(view->zoomPercent(), 110);
     QTRY_VERIFY(scroll->horizontalScrollBar()->maximum() > 0);
     QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+    auto cursorVisible = [&]() {
+        const QRect cell = screen->cursorCellRect();
+        const QRect mapped(screen->mapTo(scroll->viewport(), cell.topLeft()), cell.size());
+        return scroll->viewport()->rect().contains(mapped);
+    };
+    QTRY_VERIFY(cursorVisible());
+    screen->moveCursor(0, 0);
+    QTRY_VERIFY(cursorVisible());
 
     const QPoint local = view->screen()->rect().center();
     auto wheel = [&](int delta) {

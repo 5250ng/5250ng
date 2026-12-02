@@ -23,6 +23,7 @@ namespace ui::widgets {
 
 Q5250TerminalView::Q5250TerminalView(QWidget *parent)
     : QWidget(parent),
+      m_scroll(new QScrollArea(this)),
       m_content(new QWidget()),
       m_screen(new Q5250ScreenWidget(m_content)),
       m_rule(new Q5250HRule(m_content)) {
@@ -34,18 +35,22 @@ Q5250TerminalView::Q5250TerminalView(QWidget *parent)
     contentLayout->addWidget(m_screen, 1);
     contentLayout->addWidget(m_rule);
 
-    auto *scroll = new QScrollArea(this);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setAlignment(Qt::AlignCenter);
-    scroll->setFocusPolicy(Qt::NoFocus);
-    scroll->setWidget(m_content);
-    scroll->viewport()->setAutoFillBackground(false);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setAlignment(Qt::AlignCenter);
+    m_scroll->setFocusPolicy(Qt::NoFocus);
+    m_scroll->setWidget(m_content);
+    m_scroll->viewport()->setAutoFillBackground(false);
     m_content->setAutoFillBackground(false);
     m_screen->installEventFilter(this);
-    scroll->viewport()->installEventFilter(this);
+    m_scroll->viewport()->installEventFilter(this);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(scroll);
+    layout->addWidget(m_scroll);
+    connect(m_screen->screenBuffer(), &ScreenBuffer::cursorMoved,
+            this, &Q5250TerminalView::revealCursor);
+    connect(m_screen, &Q5250ScreenWidget::cellSizeChanged, this, [this]() {
+        QMetaObject::invokeMethod(this, &Q5250TerminalView::revealCursor, Qt::QueuedConnection);
+    });
 }
 
 void Q5250TerminalView::setZoomPercent(int percent) {
@@ -62,6 +67,14 @@ void Q5250TerminalView::updateZoomSize() {
     // Use the area before scrollbars so their appearance does not feed back
     // into the zoom level. At 100% the grid fits the view as before.
     m_content->resize((size() * (m_zoomPercent / 100.0)).expandedTo(QSize(1, 1)));
+}
+
+void Q5250TerminalView::revealCursor() {
+    if (m_zoomPercent <= 100)
+        return;
+    const QRect cell = m_screen->cursorCellRect();
+    const QPoint center = m_screen->mapTo(m_content, cell.center());
+    m_scroll->ensureVisible(center.x(), center.y(), cell.width() / 2 + 2, cell.height() / 2 + 2);
 }
 
 bool Q5250TerminalView::eventFilter(QObject *watched, QEvent *event) {

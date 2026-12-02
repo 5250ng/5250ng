@@ -21,6 +21,8 @@
 #include "Q5250HRule.h"
 #include "ui/themes/terminal_theme.h"
 
+class QScrollArea;
+
 namespace ui::widgets {
 
 class Q5250TerminalView : public QWidget {
@@ -47,6 +49,8 @@ class Q5250TerminalView : public QWidget {
 
   private:
     void updateZoomSize();
+    void revealCursor();
+    QScrollArea *m_scroll;
     QWidget *m_content;
     int m_zoomPercent = 100;
     int m_wheelRemainder = 0;

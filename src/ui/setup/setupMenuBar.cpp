@@ -128,25 +128,19 @@ void MainWindow::setupMenuBar() {
     m_hotspotsAction->setCheckable(true);
     viewMenu->addSeparator();
     auto addZoomAction = [this, viewMenu](const QString &label, const char *name,
-                                          const QList<QKeySequence> &shortcuts, int steps) {
+                                          int steps) {
         QAction *action = viewMenu->addAction(label, this, [this, steps]() {
             if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
                 return;
             adjustTerminalZoom(m_sessions[m_activeIndex], steps);
         });
         action->setObjectName(QString::fromLatin1(name));
-        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-        action->setShortcuts(shortcuts);
         action->setEnabled(false);
         return action;
     };
-    m_terminalZoomInAction = addZoomAction(tr("Zoom &In"), "terminalZoomIn",
-                                          {QKeySequence(Qt::CTRL | Qt::Key_Equal),
-                                           QKeySequence(Qt::CTRL | Qt::Key_Plus)}, 1);
-    m_terminalZoomOutAction = addZoomAction(tr("Zoom &Out"), "terminalZoomOut",
-                                           {QKeySequence(Qt::CTRL | Qt::Key_Minus)}, -1);
-    m_terminalZoomResetAction = addZoomAction(tr("&Reset Zoom"), "terminalZoomReset",
-                                             {QKeySequence(Qt::CTRL | Qt::Key_0)}, 0);
+    m_terminalZoomInAction = addZoomAction(tr("Zoom &In"), "terminalZoomIn", 1);
+    m_terminalZoomOutAction = addZoomAction(tr("Zoom &Out"), "terminalZoomOut", -1);
+    m_terminalZoomResetAction = addZoomAction(tr("&Reset Zoom"), "terminalZoomReset", 0);
     viewMenu->addSeparator();
     m_agentPanelAction = viewMenu->addAction("&Agent Panel", this, &MainWindow::onToggleAgentPanel);
     m_agentPanelAction->setCheckable(true);
