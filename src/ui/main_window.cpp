@@ -39,8 +39,10 @@
 #include <QFileDialog>
 #include <QFrame>
 #include <QStandardPaths>
+#include <QShortcut>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -373,11 +375,16 @@ void MainWindow::onViewApplicationLog() {
  * is destroyed.
  */
 MainWindow::~MainWindow() {
+    cancelPcapReplayLoad();
     for (Session *s : m_sessions) {
+        if (s && s->replayControls)
+            s->replayControls->stop();
         if (s && s->worker) {
             QMetaObject::invokeMethod(s->worker, "stop", Qt::QueuedConnection);
         }
         if (s && s->thread) {
+            if (s->config.isReplay())
+                s->thread->requestInterruption();
             s->thread->quit();
             s->thread->wait(2000);
         }
@@ -453,10 +460,31 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     QVBoxLayout *tabLayout = new QVBoxLayout(session->terminalContainer);
     tabLayout->setContentsMargins(0, 0, 0, 0);
     tabLayout->setSpacing(0);
+    if (config.isReplay()) {
+        session->replayControls = new ui::widgets::QReplayControls(session->terminalContainer);
+        tabLayout->addWidget(session->replayControls);
+    }
     // Terminal view: screen + hrule + footer screen(1 row)
     ui::widgets::Q5250TerminalView *terminalView = new ui::widgets::Q5250TerminalView(session->terminalContainer);
     tabLayout->addWidget(terminalView);
     session->terminalView = terminalView;
+    terminalView->setZoomPercent(config.terminalZoomPercent());
+    // Keep these terminal shortcuts in the terminal focus scope, including on macOS
+    // where native menu key equivalents ignore QWidget shortcut context.
+    auto addZoomShortcut = [terminalView](const QList<QKeySequence> &keys, QAction *action) {
+        auto *shortcut = new QShortcut(terminalView);
+        shortcut->setKeys(keys);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, action, &QAction::trigger);
+    };
+    addZoomShortcut({QKeySequence(Qt::CTRL | Qt::Key_Equal),
+                     QKeySequence(Qt::CTRL | Qt::Key_Plus)}, m_terminalZoomInAction);
+    addZoomShortcut({QKeySequence(Qt::CTRL | Qt::Key_Minus)}, m_terminalZoomOutAction);
+    addZoomShortcut({QKeySequence(Qt::CTRL | Qt::Key_0)}, m_terminalZoomResetAction);
+    connect(terminalView, &ui::widgets::Q5250TerminalView::zoomStepsRequested,
+            this, [this, session](int steps) {
+                adjustTerminalZoom(session, steps);
+            });
     session->displayWidget = terminalView->screen();
     session->displayWidget->setGddmGraphicsOpacity(m_gddmCanvasOpacity);
     // Per-tab footer with keyboard state, system name, history, macros, coordinates
@@ -501,14 +529,15 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->statusBar = footerWidget;
     tabLayout->addWidget(footerWidget);
     // Ensure the display fills remaining space and footer stays at bottom
-    tabLayout->setStretch(0, 1); // terminal view grows
-    tabLayout->setStretch(1, 0); // footer
+    tabLayout->setStretchFactor(terminalView, 1);
     session->terminalContainer->setLayout(tabLayout);
 
     // CRT overlay covers the terminal container (screen + hrule + footer)
     session->crtOverlay = new ui::widgets::QCRTOverlayWidget(session->terminalContainer);
     session->crtOverlay->setVisible(false);
     session->crtOverlay->raise();
+    if (session->replayControls)
+        session->replayControls->raise();
     // Invalidate bloom cache when screen content changes
     connect(session->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::screenChanged,
             session->crtOverlay, &ui::widgets::QCRTOverlayWidget::invalidateBloom);
@@ -641,6 +670,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     session->connectionStatus->setStatusText("Waiting for system");
                     break;
                 case tn5250::client::TN5250Client::ConnectionState::Disconnected:
+                    if (session->replayControls)
+                        session->replayControls->stop();
                     session->connectionStatus->setStatusText("Not connected");
                     // Clear the screen when the remote host closes the connection
                     if (session->displayWidget && session->displayWidget->screenBuffer()) {
@@ -710,18 +741,35 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         if (session->parser) {
             session->parser->parseData(bytes);
         } }, Qt::QueuedConnection);
-    // Replay end-of-capture: keep the final screen, update the status text
-    connect(session->worker, &tn5250::session::Worker::replayFinished, this,
-        [this, session]() {
-            if (session->connectionStatus) {
-                session->connectionStatus->setStatusText(
-                    QString("Replay finished — %1").arg(session->config.name()));
-            }
-            const int sessionIndex = m_sessions.indexOf(session);
-            if (sessionIndex >= 0 && sessionIndex == m_activeIndex && session->connectionStatus) {
-                m_globalConnectionStatus->setStatusText(session->connectionStatus->statusText());
-            }
+    if (auto *controls = session->replayControls) {
+        connect(session->worker, &tn5250::session::Worker::replayLoaded, this,
+            [session](const core::pcap::ReplaySession &capture) {
+                if (session->replayControls)
+                    session->replayControls->loadCapture(capture);
+            });
+        connect(controls, &ui::widgets::QReplayControls::recordReady,
+                session->parser, &tn5250::client::DecoderAdapter::parseData);
+        connect(controls, &ui::widgets::QReplayControls::resetRequested, this, [session] {
+            session->parser->reset();
+            session->commandHandler->resetReplayState();
+            session->systemNameLabel->clear();
+            session->displayWidget->resetReplayScreen(session->config.screenRows(), session->config.screenCols());
         });
+        connect(controls, &ui::widgets::QReplayControls::rebuildingChanged,
+                session->displayWidget, [display = session->displayWidget](bool rebuilding) {
+                    display->setUpdatesEnabled(!rebuilding);
+                });
+        connect(controls, &ui::widgets::QReplayControls::statusChanged, this,
+            [this, session](const QString &status) {
+                if (session->connectionStatus) {
+                    session->connectionStatus->setStatusText(
+                        QStringLiteral("%1 — %2").arg(status, session->config.name()));
+                    const int tab = m_sessions.indexOf(session);
+                    if (tab >= 0 && tab == m_activeIndex)
+                        m_globalConnectionStatus->setStatusText(session->connectionStatus->statusText());
+                }
+            });
+    }
     session->config = m_currentSession;
     session->requestedDeviceName = config.deviceName();
     session->profileSnapshot = inheritedSnapshot ? *inheritedSnapshot : savedProfileJson(session);
@@ -809,6 +857,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         applyThemeToSession(session, themeId);
     }
 
+    if (reopened && reopened->history) {
+        auto *display = session->displayWidget;
+        display->setReadOnly(config.isReplay() || reopened->readOnly);
+        display->setHotspotsEnabled(reopened->hotspots);
+        display->setShowCursorRules(reopened->cursorRules);
+        display->setShowFieldProtection(reopened->fieldProtection);
+        display->setShowInputFields(reopened->inputFields);
+        display->setShowCellGrid(reopened->cellGrid);
+        // Keep archived screens available while starting the new connection live.
+        *display->screenHistory() = *reopened->history;
+    }
+
     // Match & Replace rules saved with the session (#462)
     applySavedMatchReplace(session);
 
@@ -818,6 +878,14 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             if (session->worker) {
                 QMetaObject::invokeMethod(session->worker, "sendInput",
                     Qt::QueuedConnection, Q_ARG(QByteArray, data));
+            }
+        });
+    // RFC 1205 Help in Error State uses the HLP bit and a No-Op GDS record.
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::operatorHelpRequested, this,
+        [session](const QByteArray &packedErrorCode) {
+            if (session->worker) {
+                QMetaObject::invokeMethod(session->worker, "sendGDS", Qt::QueuedConnection,
+                    Q_ARG(uint8_t, 0x01), Q_ARG(uint8_t, 0x00), Q_ARG(QByteArray, packedErrorCode));
             }
         });
     // Attention key - telnet-level GDS(flags=0x40)
@@ -966,14 +1034,14 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->commandHandler->setDisplayWidget(session->displayWidget);
     session->commandHandler->setSendToHostCallback(
         [session](const QByteArray &data) {
-            if (session->worker) {
+            if (session->worker && !session->config.isReplay()) {
                 QMetaObject::invokeMethod(session->worker, "sendInput",
                     Qt::QueuedConnection, Q_ARG(QByteArray, data));
             }
         });
     session->commandHandler->setSendGDSCallback(
         [session](uint8_t flagsHi, uint8_t opcode, const QByteArray &payload) {
-            if (session->worker) {
+            if (session->worker && !session->config.isReplay()) {
                 QMetaObject::invokeMethod(session->worker, "sendGDS",
                     Qt::QueuedConnection,
                     Q_ARG(uint8_t, flagsHi),
@@ -999,6 +1067,10 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->commandHandler->setPcCommandPolicy(session->config.pcCommandPolicy());
     // Nobody answers STRPCCMD dialogs on a session MCP drives or a replay
     session->commandHandler->setUnattended(session->mcpControlled || config.isReplay());
+    if (config.isReplay()) {
+        session->commandHandler->setReplayMode(config.replayGeometryOverride()
+            ? QSize(config.screenCols(), config.screenRows()) : QSize());
+    }
 
     session->commandHandler->connectDecoder(session->parser);
 
@@ -1142,6 +1214,9 @@ void MainWindow::syncSessionActions(Session *s) {
         action->setChecked(enabled && checked);
     };
     set(m_hotspotsAction, display, display && display->hotspotsEnabled());
+    if (m_terminalZoomInAction) m_terminalZoomInAction->setEnabled(s != nullptr);
+    if (m_terminalZoomOutAction) m_terminalZoomOutAction->setEnabled(s != nullptr);
+    if (m_terminalZoomResetAction) m_terminalZoomResetAction->setEnabled(s != nullptr);
     set(m_historyExportAction, display, false);
     set(m_historyImportAction, display, false);
     set(m_cursorRulesAction, display, display && display->showCursorRules());
@@ -1171,6 +1246,7 @@ void MainWindow::setActiveSession(int index) {
         m_activeIndex = -1;
         m_displayWidget = nullptr;
         m_parser = nullptr;
+        m_currentSession.setReplayPcapFile({});
         m_connected = false;
         m_connectAction->setEnabled(true);
         m_disconnectAction->setEnabled(false);
@@ -1209,9 +1285,38 @@ void MainWindow::setActiveSession(int index) {
     m_globalConnectionStatus->setState(state);
     m_globalConnectionStatus->setStatusText(s->connectionStatus->statusText());
     syncSessionActions(s);
+    m_mcpReadOnlyAction->setEnabled(!s->config.isReplay());
     m_mcpReadOnlyAction->setChecked(m_displayWidget->isReadOnly());
     updateCursorCoordinatesFont();
     updateCursorCoordinates();
+}
+
+void MainWindow::adjustTerminalZoom(Session *s, int steps) {
+    const int previous = s->config.terminalZoomPercent();
+    const int percent = steps == 0 ? session::SessionConfig::kDefaultTerminalZoom
+                                   : previous + steps * 10;
+    s->config.setTerminalZoomPercent(percent);
+    const int zoom = s->config.terminalZoomPercent();
+    if (zoom == previous)
+        return;
+
+    s->terminalView->setZoomPercent(zoom);
+    if (m_activeIndex >= 0 && m_sessions[m_activeIndex] == s)
+        m_currentSession.setTerminalZoomPercent(zoom);
+
+    // Update only the preference, preserving other edits to the saved profile.
+    const QString name = s->config.name();
+    if (!s->config.replayPcapFile().isEmpty() || name.isEmpty()
+        || name == "Current Session" || name == "Command Line Session")
+        return;
+    session::SessionManager manager;
+    session::SessionConfig saved;
+    if (manager.loadSession(name, saved)) {
+        const auto before = QJsonDocument(saved.toJson()).toJson(QJsonDocument::Compact);
+        saved.setTerminalZoomPercent(zoom);
+        if (manager.saveSession(saved) && before == s->profileSnapshot)
+            s->profileSnapshot = QJsonDocument(saved.toJson()).toJson(QJsonDocument::Compact);
+    }
 }
 
 void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {
@@ -1310,6 +1415,8 @@ void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {
         session->crtOverlay->setEnabled(theme.crtEffectEnabled);
         session->crtOverlay->setGeometry(session->terminalContainer->rect());
         session->crtOverlay->raise();
+        if (session->replayControls)
+            session->replayControls->raise();
     }
     session->config.setTerminalThemeId(themeId);
 
@@ -1382,6 +1489,8 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
                 if (s->crtOverlay) {
                     s->crtOverlay->setGeometry(s->terminalContainer->rect());
                     s->crtOverlay->raise();
+                    if (s->replayControls)
+                        s->replayControls->raise();
                 }
                 break;
             }
@@ -1443,7 +1552,7 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
         int tabIndex = m_tabWidget->tabBar()->tabAt(ce->pos());
         if (tabIndex >= 0) {
             QMenu menu(this);
-            QAction *rename = menu.addAction("Rename");
+            QAction *rename = menu.addAction(tr("Rename Tab…"));
 
             // Theme submenu in context menu
             QMenu *themeSubMenu = menu.addMenu("Theme");
@@ -1474,14 +1583,14 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
             // A tab can be closed or moved while the context menu is open.
             const QPointer<QWidget> targetTab = m_tabWidget->widget(tabIndex);
             QAction *chosen = menu.exec(ce->globalPos());
+            const int targetIndex = targetTab ? m_tabWidget->indexOf(targetTab) : -1;
             if (chosen == rename) {
-                onRenameTabRequested(tabIndex);
+                onRenameTabRequested(targetIndex);
             } else if (chosen == close) {
                 onCloseTabRequested(tabIndex);
             } else if (chosen && chosen->parent() == themeSubMenu) {
                 // Theme was chosen from context menu
                 QString themeId = chosen->data().toString();
-                const int targetIndex = targetTab ? m_tabWidget->indexOf(targetTab) : -1;
                 if (!themeId.isEmpty() && targetIndex >= 0 && targetIndex < m_sessions.size()) {
                     Session *target = m_sessions[targetIndex];
                     applyThemeToSession(target, themeId);

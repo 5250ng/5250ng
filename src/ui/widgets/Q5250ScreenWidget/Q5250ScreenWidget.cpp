@@ -123,6 +123,10 @@ void Q5250ScreenWidget::setKeyboardState(KeyboardState state) {
         LOG_DEBUG(QString("[Q5250Widget] setKeyboardState: %1 -> %2")
             .arg(oldIdx < 4 ? names[oldIdx] : "?")
             .arg(newIdx < 4 ? names[newIdx] : "?"));
+        if (state != KeyboardState::ErrorLocked)
+            clearLocalOperatorError();
+        if (state == KeyboardState::Locked)
+            m_pendingFieldExit = QPoint(-1, -1);
         m_keyboardState = state;
         // Exiting insert mode when keyboard locks (per spec)
         if (state == KeyboardState::Locked || state == KeyboardState::ErrorLocked) {
@@ -146,12 +150,43 @@ void Q5250ScreenWidget::setKeyboardState(KeyboardState state) {
  */
 void Q5250ScreenWidget::setScreenSize(int rows, int cols) {
     LOG_DEBUG(QString("[Q5250Widget] setScreenSize: %1x%2").arg(rows).arg(cols));
+    restoreErrorLine();
+    m_pendingFieldExit = QPoint(-1, -1);
     m_screenBuffer->resize(rows, cols);
     calculateCellSize();
     updateGeometry();
     updateCursorWidget();
     update();
     emit screenSizeChanged(rows, cols);
+}
+
+void Q5250ScreenWidget::resetReplayScreen(int rows, int cols) {
+    m_screenHistory.clear();
+    m_latestSnapshotIsLive = false;
+    m_hostScreenUpdateInProgress = false;
+    m_hostComparisonGrid = {};
+    m_hostComparisonCells.clear();
+    m_hostComparisonGraphics = {};
+    exitHistoryView();
+    clearSelection();
+
+    m_errorLineRow = -1;
+    m_savedErrorLine.clear();
+    clearICAddress();
+    setCmdKeyMask(0, 0, 0);
+    m_readType = 0x52;
+    m_wheelAccumulator = 0;
+    setInsertMode(false);
+    setMessageWaiting(false);
+    setKeyboardState(KeyboardState::Unlocked);
+    m_cursorBlinkState = true;
+    m_blinkTextState = true;
+    setCursorBlinkRate(250);
+
+    setGddmGraphicsPlane({}, false);
+    setScreenSize(rows, cols);
+    m_screenBuffer->setCursorVisible(true);
+    m_screenBuffer->notifyCursor();
 }
 
 /**
@@ -517,7 +552,8 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
     } else {
         // The session's own page: an MCP screenshot paints a background
         // tab too (#481)
-        ch = (cell.character == 0x00) ? QChar(' ') : displayedCodePage().toUnicode(cell.character);
+        ch = cell.character == 0x1C ? QChar('*')
+            : cell.character == 0x00 ? QChar(' ') : displayedCodePage().toUnicode(cell.character);
     }
 
     painter.setPen(fgColor);
@@ -862,6 +898,7 @@ static bool samePresentationCell(const ScreenCell &left, const ScreenCell &right
 }
 
 void Q5250ScreenWidget::beginHostScreenUpdate() {
+    hideOperatorErrorLine();
     m_hostScreenUpdateInProgress = true;
     m_hostComparisonGrid = QSize(m_screenBuffer->cols(), m_screenBuffer->rows());
     m_hostComparisonCells = m_screenBuffer->cells();
@@ -892,6 +929,7 @@ void Q5250ScreenWidget::endHostScreenUpdate() {
     m_hostScreenUpdateInProgress = false;
     m_hostComparisonCells.clear();
     m_hostComparisonGraphics = {};
+    showOperatorErrorLine();
 }
 
 /**

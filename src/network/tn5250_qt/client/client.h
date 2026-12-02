@@ -19,6 +19,7 @@
 #include "core/codepage.h"
 #include "network/tn5250_qt/telnet/commands.h"
 #include "network/tn5250_qt/telnet/options.h"
+#include "network/tn5250_qt/telnet/stream_reader.h"
 #include <QByteArray>
 #include <QObject>
 #include <QSet>
@@ -147,9 +148,6 @@ class TN5250Client : public QObject {
     // Telnet negotiation
     void processTelnetData(const QByteArray &data);
     void flushRecord();
-    // Make the GDS length fields of one EOR-delimited record agree with the
-    // record's actual size. Returns the record unchanged when they already do.
-    static QByteArray repairGdsRecordLength(const QByteArray &record);
     void sendTelnetCommand(telnet::TelnetCommand cmd, telnet::TelnetOption opt);
     // Agree to the server's WILL (reply DO) or DO (reply WILL) and record
     // the option as enabled, so a repeat is not acknowledged again
@@ -160,7 +158,7 @@ class TN5250Client : public QObject {
     // TN5250 handshake
     void performHandshake();
     void sendDeviceName();
-    void sendNewEnviron();
+    void sendNewEnviron(bool includeUser);
     void processHandshakeData(const QByteArray &data);
     void checkHandshakeComplete();
 
@@ -201,13 +199,10 @@ class TN5250Client : public QObject {
     // IBMRSEED state (RFC 4777)
     QByteArray m_serverSeed;  // 8-byte seed from server's NEW_ENVIRON SEND
 
-    QByteArray m_receiveBuffer;
+    telnet::StreamReader m_telnetReader;
     // Application bytes of the current record, held until IAC EOR once EOR
     // is negotiated so each record reaches the decoder whole.
     QByteArray m_recordBuffer;
-    bool m_inSubnegotiation;
-    telnet::TelnetOption m_currentSubnegotiation;
-    QByteArray m_subnegotiationBuffer;
 
     bool m_handshakeComplete;
     QByteArray m_handshakeBuffer;

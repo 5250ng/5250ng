@@ -123,6 +123,8 @@ class TestSignedNumericField : public QObject {
         type(10, 19, "1234567");
         QCOMPARE(screen->cursorPosition(), QPoint(26, 10));
         m_widget->dispatchCharacter('8');
+        QCOMPARE(m_widget->operatorErrorCode(), 11);
+        m_widget->dispatchMappedAction(core::MappedAction::Reset);
         QCOMPARE(screen->cursorPosition(), QPoint(26, 10));
         QCOMPARE(fieldBytes(10, 19).left(7).toHex(), QByteArray("f1f2f3f4f5f6f7"));
         m_widget->dispatchMappedAction(static_cast<core::MappedAction>(action));
@@ -147,6 +149,10 @@ class TestSignedNumericField : public QObject {
 
     void signsAreNotTypedIntoDigits() {
         type(10, 19, "1-2+");
+        QCOMPARE(m_widget->operatorErrorCode(), 10);
+        QCOMPARE(fieldBytes(10, 19).left(2).toHex(), QByteArray("f140"));
+        m_widget->dispatchMappedAction(core::MappedAction::Reset);
+        m_widget->dispatchCharacter('2');
         QCOMPARE(fieldBytes(10, 19).left(2).toHex(), QByteArray("f1f2"));
     }
 
@@ -227,6 +233,8 @@ class TestSignedNumericField : public QObject {
         type(14, 19, "12");
         m_widget->dispatchMappedAction(core::MappedAction::FieldExit);
         QCOMPARE(screen->cursorPosition(), QPoint(21, 14)); // refused: not full
+        QCOMPARE(m_widget->operatorErrorCode(), 17);
+        m_widget->dispatchMappedAction(core::MappedAction::Reset);
         screen->setCursorPosition(14, 21);
         m_widget->dispatchCharacter('3');
         QCOMPARE(screen->cursorPosition(), QPoint(22, 14));

@@ -17,10 +17,11 @@
 #pragma once
 
 #include <QWidget>
-#include <QVBoxLayout>
 #include "Q5250ScreenWidget.h"
 #include "Q5250HRule.h"
 #include "ui/themes/terminal_theme.h"
+
+class QScrollArea;
 
 namespace ui::widgets {
 
@@ -36,9 +37,23 @@ class Q5250TerminalView : public QWidget {
     void setScreenSize(int rows, int cols);
     void setFont(const QFont &font);
     void applyTerminalTheme(const ui::themes::TerminalTheme &theme);
+    void setZoomPercent(int percent);
+    int zoomPercent() const { return m_zoomPercent; }
+
+  signals:
+    void zoomStepsRequested(int steps);
+
+  protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
   private:
-    QVBoxLayout *m_layout;
+    void updateZoomSize();
+    void revealCursor();
+    QScrollArea *m_scroll;
+    QWidget *m_content;
+    int m_zoomPercent = 100;
+    int m_wheelRemainder = 0;
     Q5250ScreenWidget *m_screen;
     Q5250HRule *m_rule;
 };

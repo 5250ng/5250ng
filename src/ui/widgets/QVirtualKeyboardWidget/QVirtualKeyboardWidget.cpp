@@ -24,7 +24,6 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
-#include <QVBoxLayout>
 
 namespace ui::widgets {
 
@@ -39,7 +38,7 @@ QVirtualKeyboardWidget::QVirtualKeyboardWidget(QWidget *parent) : QWidget(parent
 
 QPushButton *QVirtualKeyboardWidget::addActionKey(QGridLayout *grid, int row, int col,
                                                   int rowSpan, int colSpan,
-                                                  const QString &label, MappedAction action) {
+                                                  const QString &label, MappedAction action, bool keypad) {
     QPushButton *btn = new QPushButton(label, this);
     btn->setFocusPolicy(Qt::NoFocus);
     btn->setMinimumSize(36, 28);
@@ -57,7 +56,10 @@ QPushButton *QVirtualKeyboardWidget::addActionKey(QGridLayout *grid, int row, in
         }
     });
     grid->addWidget(btn, row, col, rowSpan, colSpan);
-    m_actionButtons.append({btn, action, label});
+    if (keypad) {
+        btn->setAccessibleName(tr("Keypad %1").arg(label));
+    }
+    m_actionButtons.append({btn, action, label, keypad});
     return btn;
 }
 
@@ -131,9 +133,11 @@ QChar QVirtualKeyboardWidget::applyModifiers(QChar unshifted, QChar shifted) con
 }
 
 void QVirtualKeyboardWidget::buildLayout() {
-    QVBoxLayout *root = new QVBoxLayout(this);
+    auto *root = new QGridLayout(this);
     root->setContentsMargins(6, 6, 6, 6);
-    root->setSpacing(4);
+    root->setHorizontalSpacing(8);
+    root->setVerticalSpacing(8);
+    root->setColumnStretch(1, 1);
 
     // --- Row of PF / command keys (Model M "F-row" extended) ----------------
     QGridLayout *fnGrid = new QGridLayout();
@@ -146,7 +150,7 @@ void QVirtualKeyboardWidget::buildLayout() {
         addActionKey(fnGrid, 1, i, 1, 1, QString("PF%1").arg(i + 13),
                      static_cast<MappedAction>(static_cast<int>(MappedAction::PF13) + i));
     }
-    root->addLayout(fnGrid);
+    root->addLayout(fnGrid, 0, 1);
 
     // --- Main typing area ---------------------------------------------------
     QGridLayout *main = new QGridLayout();
@@ -200,35 +204,59 @@ void QVirtualKeyboardWidget::buildLayout() {
     // Control row
     m_ctrlBtn = addModifierKey(main, 4, 0, 1, 1, tr("Ctrl"), Qt::ControlModifier);
     m_altBtn = addModifierKey(main, 4, 1, 1, 1, tr("Alt"), Qt::AltModifier);
-    addCharKey(main, 4, 2, 1, 9, QChar(' '), QChar(0));
-    addActionKey(main, 4, 11, 1, 1, tr("Ins"), MappedAction::Insert);
-    addActionKey(main, 4, 12, 1, 1, tr("Del"), MappedAction::Delete);
+    addCharKey(main, 4, 2, 1, 11, QChar(' '), QChar(0));
     addActionKey(main, 4, 13, 1, 1, tr("Dup"), MappedAction::Dup);
     addActionKey(main, 4, 14, 1, 1, tr("BckTab"), MappedAction::BackTab);
+    root->addLayout(main, 1, 1, Qt::AlignTop);
 
-    root->addLayout(main, 1);
+    auto *commands = new QGridLayout();
+    commands->setSpacing(3);
+    addActionKey(commands, 0, 0, 1, 1, tr("Attn"), MappedAction::Attn);
+    addActionKey(commands, 0, 1, 1, 1, tr("SysReq"), MappedAction::SysReq);
+    addActionKey(commands, 1, 0, 1, 1, tr("Clear"), MappedAction::Clear);
+    addActionKey(commands, 1, 1, 1, 1, tr("Help"), MappedAction::Help);
+    addActionKey(commands, 2, 0, 1, 1, tr("Print"), MappedAction::Print);
+    addActionKey(commands, 2, 1, 1, 1, tr("ErFld"), MappedAction::EraseField);
+    addActionKey(commands, 3, 0, 1, 1, tr("ErEOF"), MappedAction::EraseEOF);
+    addActionKey(commands, 3, 1, 1, 1, tr("ErInp"), MappedAction::EraseInput);
+    root->addLayout(commands, 1, 0, Qt::AlignTop);
 
-    // --- Navigation / AS-400 control cluster on the right ------------------
-    QGridLayout *nav = new QGridLayout();
-    nav->setHorizontalSpacing(3);
-    nav->setVerticalSpacing(3);
-    addActionKey(nav, 0, 0, 1, 1, tr("Attn"), MappedAction::Attn);
-    addActionKey(nav, 0, 1, 1, 1, tr("SysReq"), MappedAction::SysReq);
-    addActionKey(nav, 0, 2, 1, 1, tr("Clear"), MappedAction::Clear);
-    addActionKey(nav, 0, 3, 1, 1, tr("Help"), MappedAction::Help);
-    addActionKey(nav, 0, 4, 1, 1, tr("Print"), MappedAction::Print);
-    addActionKey(nav, 1, 0, 1, 1, tr("Home"), MappedAction::Home);
-    addActionKey(nav, 1, 1, 1, 1, tr("End"), MappedAction::End);
-    addActionKey(nav, 1, 2, 1, 1, tr("Roll↑"), MappedAction::RollUp);
-    addActionKey(nav, 1, 3, 1, 1, tr("Roll↓"), MappedAction::RollDown);
-    addActionKey(nav, 1, 4, 1, 1, tr("ErFld"), MappedAction::EraseField);
-    addActionKey(nav, 2, 0, 1, 1, tr("ErEOF"), MappedAction::EraseEOF);
-    addActionKey(nav, 2, 1, 1, 1, tr("ErInp"), MappedAction::EraseInput);
-    addActionKey(nav, 2, 2, 1, 1, tr("↑"), MappedAction::ArrowUp);
-    addActionKey(nav, 2, 3, 1, 1, tr("↓"), MappedAction::ArrowDown);
-    addActionKey(nav, 2, 4, 1, 1, tr("←"), MappedAction::ArrowLeft);
-    addActionKey(nav, 2, 5, 1, 1, tr("→"), MappedAction::ArrowRight);
-    root->addLayout(nav);
+    auto *navigation = new QGridLayout();
+    navigation->setSpacing(3);
+    addActionKey(navigation, 0, 0, 1, 1, tr("Ins"), MappedAction::Insert);
+    addActionKey(navigation, 0, 1, 1, 1, tr("Home"), MappedAction::Home);
+    addActionKey(navigation, 0, 2, 1, 1, tr("Roll↑"), MappedAction::RollUp);
+    addActionKey(navigation, 1, 0, 1, 1, tr("Del"), MappedAction::Delete);
+    addActionKey(navigation, 1, 1, 1, 1, tr("End"), MappedAction::End);
+    addActionKey(navigation, 1, 2, 1, 1, tr("Roll↓"), MappedAction::RollDown);
+    navigation->setRowMinimumHeight(2, 28);
+    addActionKey(navigation, 3, 1, 1, 1, tr("↑"), MappedAction::ArrowUp);
+    addActionKey(navigation, 4, 0, 1, 1, tr("←"), MappedAction::ArrowLeft);
+    addActionKey(navigation, 4, 1, 1, 1, tr("↓"), MappedAction::ArrowDown);
+    addActionKey(navigation, 4, 2, 1, 1, tr("→"), MappedAction::ArrowRight);
+    root->addLayout(navigation, 1, 2, Qt::AlignTop);
+
+    auto *keypad = new QGridLayout();
+    keypad->setSpacing(3);
+    const auto addKeypadChar = [&](int row, int column, int span, QChar character) {
+        auto *button = addCharKey(keypad, row, column, 1, span, character, {});
+        button->setAccessibleName(tr("Keypad %1").arg(character));
+        button->setObjectName(QStringLiteral("keypadCharacter%1").arg(character));
+    };
+    for (int row = 1; row <= 3; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            addKeypadChar(row, column, 1, QChar(u'7' - (row - 1) * 3 + column));
+        }
+    }
+    addKeypadChar(4, 0, 2, '0');
+    addKeypadChar(4, 2, 1, '.');
+    addActionKey(keypad, 0, 3, 1, 1, tr("Field-"), MappedAction::FieldMinus, true)
+        ->setObjectName(QStringLiteral("keypadFieldMinus"));
+    addActionKey(keypad, 1, 3, 2, 1, tr("Field+"), MappedAction::FieldPlus, true)
+        ->setObjectName(QStringLiteral("keypadFieldPlus"));
+    addActionKey(keypad, 3, 3, 2, 1, tr("Enter"), MappedAction::Enter, true)
+        ->setObjectName(QStringLiteral("keypadEnter"));
+    root->addLayout(keypad, 1, 3, Qt::AlignTop);
 }
 
 void QVirtualKeyboardWidget::pulseForChord(int key, Qt::KeyboardModifiers modifiers) {
@@ -238,9 +266,12 @@ void QVirtualKeyboardWidget::pulseForChord(int key, Qt::KeyboardModifiers modifi
     core::MappedAction action = core::KeyboardMapping::instance().lookup(key, mods);
     if (action == core::MappedAction::None) return;
 
+    const bool keypad = modifiers.testFlag(Qt::KeypadModifier) || key == Qt::Key_Enter;
     QPushButton *target = nullptr;
     for (const auto &entry : m_actionButtons) {
-        if (entry.action == action) { target = entry.button; break; }
+        if (entry.action != action) continue;
+        target = entry.button;
+        if (entry.keypad == keypad) break;
     }
     if (!target) return;
 
