@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "script_generator.h"
+#include "config.h"
 #include "screen_context.h"
 #include "auth/auth_method.h"
 #include "provider.h"
@@ -89,7 +90,8 @@ void ScriptGeneratorSubagent::sendAnthropicRequest(
 
     QJsonObject body;
     body["model"] = m_model;
-    body["max_tokens"] = 4096;
+    const int limit = AgentConfig::instance().responseTokenLimit();
+    body["max_tokens"] = limit > 0 ? limit : kDefaultAnthropicResponseTokens;
     body["messages"] = messages;
     body["system"] = systemPrompt;
 
@@ -179,6 +181,9 @@ void ScriptGeneratorSubagent::sendOpenAiRequest(
     body["messages"] = messages;
 
     const bool local = m_providerId == kLocalProviderId;
+    const int limit = AgentConfig::instance().responseTokenLimit();
+    if (limit > 0)
+        body[local ? "max_tokens" : "max_completion_tokens"] = limit;
     const QString providerName = local ? QStringLiteral("local AI server") : QStringLiteral("OpenAI subagent");
     QNetworkRequest request(local || !m_endpoint.isEmpty()
         ? m_endpoint : OpenAiProvider::defaultChatEndpoint());

@@ -150,6 +150,7 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QLabel *m_discoveredModelsStatus;
     QNetworkAccessManager *m_modelNetwork;
     QNetworkReply *m_modelReply = nullptr;
+    QSpinBox *m_agentResponseTokenLimitSpin;
     QLabel *m_localServerUrlLabel;
     QLineEdit *m_localServerUrlEdit;
     QLabel *m_localProviderError;

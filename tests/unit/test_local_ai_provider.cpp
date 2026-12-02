@@ -25,6 +25,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -145,6 +146,34 @@ class TestLocalAiProvider : public QObject {
         QVERIFY(!chatBody.value("tools").toArray().isEmpty());
         QCOMPARE(chatBody.value("messages").toArray().first().toObject().value("content").toString(),
                  QString("sample screen"));
+    }
+
+    void configuredTokenLimitAppliesToChatAndScriptRequests() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.response.body = R"({"choices":[{"finish_reason":"stop","message":{"content":"WAIT 5"}}]})";
+        auto &config = agent::AgentConfig::instance();
+        const int previous = config.responseTokenLimit();
+        const auto restore = qScopeGuard([&] { config.setResponseTokenLimit(previous); });
+        config.setResponseTokenLimit(725);
+
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("test-model");
+        QSignalSpy chat(&provider, &agent::Provider::responseReceived);
+        provider.sendMessage("A sample request", {});
+        QTRY_COMPARE(chat.size(), 1);
+
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(provider);
+        QSignalSpy script(&generator, &agent::ScriptGeneratorSubagent::scriptGenerated);
+        generator.generate("A sample script", {});
+        QTRY_COMPARE(script.size(), 1);
+        QCOMPARE(server.requests.size(), 2);
+        for (const auto &request : server.requests) {
+            const auto body = QJsonDocument::fromJson(request.body).object();
+            QCOMPARE(body.value("max_tokens").toInt(), 725);
+            QVERIFY(!body.contains("max_completion_tokens"));
+        }
     }
 
     void scriptGenerationUsesSameEndpointAndOptionalKey() {

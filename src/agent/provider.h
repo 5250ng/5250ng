@@ -26,6 +26,7 @@
 namespace agent {
 
 inline constexpr int kInferenceTransferTimeoutMs = 120000;
+inline constexpr int kDefaultAnthropicResponseTokens = 4096;
 
 class AuthMethod;
 class AgentConfig;

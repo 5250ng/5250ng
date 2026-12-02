@@ -60,6 +60,9 @@ class AgentConfig {
     LocalProviderConfig localProvider() const { return m_localProvider; }
     void setLocalProvider(const LocalProviderConfig &provider) { m_localProvider = provider; }
 
+    int responseTokenLimit() const { return m_responseTokenLimit; }
+    void setResponseTokenLimit(int limit) { m_responseTokenLimit = qMax(0, limit); }
+
     bool showPanelForNewSessions() const { return m_showPanelForNewSessions; }
     void setShowPanelForNewSessions(bool show) { m_showPanelForNewSessions = show; }
 
@@ -120,6 +123,7 @@ class AgentConfig {
     QString m_anthropicApiKey;
     QString m_anthropicModel;
     LocalProviderConfig m_localProvider;
+    int m_responseTokenLimit = 0;
     QString m_systemPrompt;
     bool m_showPanelForNewSessions = false;
 

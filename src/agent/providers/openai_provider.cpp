@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "openai_provider.h"
+#include "agent/config.h"
 #include "agent/auth/auth_method.h"
 #include "agent/tool_definitions.h"
 #include <QJsonArray>
@@ -142,6 +143,9 @@ void OpenAiProvider::sendRequest(bool includeTools) {
     QJsonObject body;
     body["model"] = m_model;
     body["messages"] = messages;
+    const int limit = AgentConfig::instance().responseTokenLimit();
+    if (limit > 0)
+        body[m_local ? "max_tokens" : "max_completion_tokens"] = limit;
     if (includeTools) {
         const auto tools = openaiToolsArray();
         if (!m_local || !tools.isEmpty())

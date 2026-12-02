@@ -311,6 +311,18 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(captured.headers.value("authorization"), QStringLiteral("Bearer synthetic-local-model-key"));
     }
 
+    void providerSettingsPersistTheResponseTokenLimit() {
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *limit = currentPage(dialog)->findChild<QSpinBox *>("agentResponseTokenLimit");
+        QVERIFY(limit);
+        limit->setValue(8192);
+        QVERIFY(save(dialog));
+        auto &config = agent::AgentConfig::instance();
+        config.load();
+        QCOMPARE(config.responseTokenLimit(), 8192);
+    }
+
     void localProviderSavesFreeFormModelAndKeepsSeparateDrafts() {
         QSettings settings;
         settings.setValue("AI/activeProvider", "openai");

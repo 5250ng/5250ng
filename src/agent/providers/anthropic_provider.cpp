@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "anthropic_provider.h"
+#include "agent/config.h"
 #include "agent/auth/auth_method.h"
 #include "agent/tool_definitions.h"
 #include <QJsonArray>
@@ -90,7 +91,8 @@ void AnthropicProvider::sendRequest() {
 
     QJsonObject body;
     body["model"] = m_model;
-    body["max_tokens"] = 4096;
+    const int limit = AgentConfig::instance().responseTokenLimit();
+    body["max_tokens"] = limit > 0 ? limit : kDefaultAnthropicResponseTokens;
     body["messages"] = m_conversationHistory;
     body["tools"] = anthropicToolsArray();
     // This client executes exactly one tool call per turn (handleResponse

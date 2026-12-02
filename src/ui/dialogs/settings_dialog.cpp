@@ -46,6 +46,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <limits>
 
 SettingsDialog::SettingsDialog(QWidget *parent) : qt_ui_style::BaseFramelessDialog(parent) {
     setupUI();
@@ -224,6 +225,12 @@ QWidget *SettingsDialog::buildProviderPage() {
     m_discoveredModelsStatus->hide();
     providerForm->addRow(m_discoveredModelsStatus);
     m_modelNetwork = new QNetworkAccessManager(page);
+    m_agentResponseTokenLimitSpin = new QSpinBox(page);
+    m_agentResponseTokenLimitSpin->setObjectName("agentResponseTokenLimit");
+    m_agentResponseTokenLimitSpin->setRange(0, std::numeric_limits<int>::max());
+    m_agentResponseTokenLimitSpin->setSpecialValueText("Default");
+    m_agentResponseTokenLimitSpin->setValue(cfg.responseTokenLimit());
+    providerForm->addRow("Response token limit", m_agentResponseTokenLimitSpin);
     m_agentAuthTypeCombo = new QComboBox(page);
     m_agentAuthTypeCombo->addItem("API Key", static_cast<int>(agent::AuthType::ApiKey));
     m_agentAuthTypeCombo->addItem("OAuth (Browser Sign-in)", static_cast<int>(agent::AuthType::OAuth));
@@ -1109,6 +1116,7 @@ void SettingsDialog::saveProviderSettings() {
     const auto previousSettings = savedProviderDraft(m_currentProviderId);
     rememberProviderDraft();
     cfg.setActiveProviderId(m_currentProviderId);
+    cfg.setResponseTokenLimit(m_agentResponseTokenLimitSpin->value());
     for (auto it = m_providerDrafts.cbegin(); it != m_providerDrafts.cend(); ++it) {
         const auto &draft = it.value();
         if (it.key() == agent::kLocalProviderId) {
