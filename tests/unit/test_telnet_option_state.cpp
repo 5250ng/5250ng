@@ -195,7 +195,15 @@ class TestTelnetOptionState : public QObject {
         m_peer->write(QByteArray() + IAC + SB + NEW_ENVIRON + '\x01' + end);
         QVERIFY(readUntil(end).contains(QByteArray("IBMSENDCONFREC\x01YES")));
         QCOMPARE(requested.size(), 2);
-        QVERIFY(requested.last().first().toString().isEmpty());
+        QCOMPARE(requested.last().first().toString(), QStringLiteral("QPADEV9999"));
+
+        m_peer->write(QByteArray() + IAC + SB + NEW_ENVIRON + '\x01'
+                      + '\x03' + "DEVNAME" + end);
+        const auto retry = readUntil(end);
+        QCOMPARE(environValue(retry, "DEVNAME"), QByteArray("QPADEV9991"));
+        QVERIFY(!retry.contains("IBMSENDCONFREC"));
+        QCOMPARE(requested.size(), 3);
+        QCOMPARE(requested.last().first().toString(), QStringLiteral("QPADEV9991"));
 
         m_peer->write(QByteArray::fromHex("fffb19fffb00fffa1801fff0"));
         QTRY_COMPARE(m_client->state(), TN5250Client::ConnectionState::Connected);
