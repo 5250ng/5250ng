@@ -154,6 +154,22 @@ class TestAutoEnterAid : public QObject {
         QCOMPARE(sent.count(), 0);
     }
 
+    void tabDoesNotSetMandatoryEntryMdtDuringRightAdjustment() {
+        auto *screen = m_widget->screenBuffer();
+        screen->setFieldFFW(4, 19, 0x43, 0x0D); // mandatory and right-zero
+        screen->writeChar(4, 19, 0xF1); // supplied by the host
+        screen->setCursorPosition(4, 19);
+        m_widget->dispatchMappedAction(core::MappedAction::Tab);
+        QVERIFY(!screen->getField(4, 19).modified);
+        QCOMPARE(screen->character(4, 19), uint8_t(0xF1));
+
+        QSignalSpy sent(m_widget, &Q5250ScreenWidget::inputReady);
+        m_widget->dispatchMappedAction(core::MappedAction::Enter);
+        QCOMPARE(sent.count(), 0);
+        QCOMPARE(m_widget->operatorErrorCode(), 7);
+        QCOMPARE(screen->cursorPosition(), QPoint(19, 4));
+    }
+
     void clearHelpAndPrintSkipMandatoryEntry_data() {
         QTest::addColumn<int>("action");
         QTest::newRow("Clear") << int(core::MappedAction::Clear);

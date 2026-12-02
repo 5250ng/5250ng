@@ -1264,6 +1264,9 @@ void Q5250ScreenWidget::handleEraseInput() {
 void Q5250ScreenWidget::rightAdjustField(int row, int col) {
     if (!m_screenBuffer) return;
     ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
+    // Layout adjustment must not count as operator entry in a mandatory field.
+    if (field.mandatoryEnter && !field.modified)
+        return;
     // Per SA21-9247-6 p.2-69, rightAdjust values (FFW2 bits 5-7):
     //   5 (101) = right adjust, zero fill
     //   6 (110) = right adjust, blank fill
