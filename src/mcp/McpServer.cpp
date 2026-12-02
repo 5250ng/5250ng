@@ -147,6 +147,23 @@ quint16 McpServer::port() const {
     return m_server->serverPort();
 }
 
+void McpServer::setProtocolSessionLimits(int capacity, int idleTimeoutMs) {
+    m_protocolSessions.setMaxCost(qMax(1, capacity));
+    m_protocolSessionIdleTimeoutMs = qMax(0, idleTimeoutMs);
+}
+
+bool McpServer::touchProtocolSession(const QString &sessionId) {
+    auto *deadline = m_protocolSessions.object(sessionId);
+    if (!deadline)
+        return false;
+    if (deadline->hasExpired()) {
+        m_protocolSessions.remove(sessionId);
+        return false;
+    }
+    deadline->setRemainingTime(m_protocolSessionIdleTimeoutMs);
+    return true;
+}
+
 void McpServer::onNewConnection() {
     while (QTcpSocket *socket = m_server->nextPendingConnection()) {
         MCP_LOG(QString("New connection from %1:%2")
@@ -372,7 +389,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     const auto rejectUnknownSession = [&] {
         refuse(404, QStringLiteral("Not Found"), QStringLiteral("MCP protocol session not found"));
     };
-    if (!sessionId.isEmpty() && !m_protocolSessions.contains(sessionId)) {
+    if (!sessionId.isEmpty() && !touchProtocolSession(sessionId)) {
         rejectUnknownSession();
         return;
     }
@@ -500,7 +517,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         }
         QJsonArray responses;
         for (const QJsonValue &member : doc.array()) {
-            if (!m_protocolSessions.contains(sessionId)) {
+            if (!touchProtocolSession(sessionId)) {
                 rejectUnknownSession();
                 return;
             }
@@ -562,7 +579,8 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         do {
             newSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         } while (m_protocolSessions.contains(newSessionId));
-        m_protocolSessions.insert(newSessionId);
+        // The least recently used entry is discarded when the cache is full.
+        m_protocolSessions.insert(newSessionId, new QDeadlineTimer(m_protocolSessionIdleTimeoutMs));
         MCP_LOG("Initialized MCP protocol session");
     }
     respond(rpcResponse.isEmpty() ? QJsonDocument() : QJsonDocument(rpcResponse), newSessionId);

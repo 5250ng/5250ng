@@ -115,6 +115,36 @@ class TestMcpJsonRpcBatch : public QObject {
         QCOMPARE(post(server, current, ping).status, 200);
     }
 
+    void expiredProtocolSessionReturns404() {
+        mcp::McpServer server;
+        server.setProtocolSessionLimits(2, 0);
+        QVERIFY(server.start(0));
+        const auto init = mcp_test::post(server,
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize"})");
+        const QByteArray id = mcp_test::headerValue(init.left(init.indexOf("\r\n\r\n")),
+                                                    "Mcp-Session-Id");
+        QVERIFY(!id.isEmpty());
+        QCOMPARE(post(server, id, R"({"jsonrpc":"2.0","id":2,"method":"ping"})").status, 404);
+        QCOMPARE(deleteSession(server, id), 404);
+    }
+
+    void leastRecentlyUsedProtocolSessionIsEvicted() {
+        mcp::McpServer server;
+        server.setProtocolSessionLimits(2, 60000);
+        QVERIFY(server.start(0));
+        const QByteArray first = mcp_test::initialize(server);
+        const QByteArray second = mcp_test::initialize(server);
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+        const QByteArray ping = R"({"jsonrpc":"2.0","id":1,"method":"ping"})";
+        QCOMPARE(post(server, first, ping).status, 200);
+
+        const QByteArray third = mcp_test::initialize(server);
+        QVERIFY(!third.isEmpty());
+        QCOMPARE(post(server, second, ping).status, 404);
+        QCOMPARE(post(server, first, ping).status, 200);
+        QCOMPARE(post(server, third, ping).status, 200);
+    }
+
     void deletingDuringABatchStopsItsRemainingRequests() {
         mcp::McpServer server;
         QVERIFY(server.start(0));

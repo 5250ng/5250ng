@@ -307,8 +307,9 @@ Integrations → MCP Server**.
 5250ng includes a built-in [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server that exposes terminal tools over JSON-RPC 2.0, enabling AI agents to interact with AS/400 sessions programmatically. Tools include screen reading, keystroke sending, session management, screenshot capture, and 5250script execution.
 
 When using HTTP directly, send `initialize` first and include the returned
-`Mcp-Session-Id` header on subsequent MCP requests. If the server returns
-HTTP 404 for that ID, start a new protocol session. Send `DELETE /mcp` with
+`Mcp-Session-Id` header on subsequent MCP requests. Idle sessions expire
+after an hour. If the server returns HTTP 404 for that ID, start a new
+protocol session. Send `DELETE /mcp` with
 the header when the protocol session is no longer needed. Terminal tabs use
 their own `session_id` values and remain open when the protocol session ends.
 

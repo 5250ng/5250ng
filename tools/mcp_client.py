@@ -518,43 +518,49 @@ if __name__ == "__main__":
 
     client = Client5250(args.mcp_host, args.mcp_port)
 
-    print("[*] Initializing MCP session ...")
-    info = client.initialize()
-    print(f"    Server: {info['serverInfo']['name']} v{info['serverInfo']['version']}")
-
-    if args.list_saved_sessions:
-        print(client.list_saved_sessions())
-        client.close()
-        sys.exit(0)
-
     try:
-        if args.profile:
-            print(f"[*] Opening saved profile {args.profile!r} ...")
-            session_id = client.create_session(profile=args.profile)
-        else:
-            port = 23 if args.port is None else args.port
-            print(f"[*] Creating session to {args.hostname}:{port} (TLS={args.tls}) ...")
-            session_id = client.create_session(args.hostname, port, args.tls)
-    except McpError as e:
-        print(f"    ERROR: {e}", file=sys.stderr)
-        sys.exit(1)
-    print(f"    Session ID: {session_id}")
+        print("[*] Initializing MCP session ...")
+        info = client.initialize()
+        print(f"    Server: {info['serverInfo']['name']} v{info['serverInfo']['version']}")
 
-    if args.login or args.username:
-        print("[*] Signing on ...")
+        if args.list_saved_sessions:
+            print(client.list_saved_sessions())
+            sys.exit(0)
+
         try:
-            client.login(session_id, args.username, args.password)
+            if args.profile:
+                print(f"[*] Opening saved profile {args.profile!r} ...")
+                session_id = client.create_session(profile=args.profile)
+            else:
+                port = 23 if args.port is None else args.port
+                print(f"[*] Creating session to {args.hostname}:{port} (TLS={args.tls}) ...")
+                session_id = client.create_session(args.hostname, port, args.tls)
         except McpError as e:
-            print(f"    Login error: {e}", file=sys.stderr)
+            print(f"    ERROR: {e}", file=sys.stderr)
+            sys.exit(1)
+        print(f"    Session ID: {session_id}")
 
-    print("[*] Reading screen ...")
-    screen = client.read_screen(session_id)
-    print(screen)
+        if args.login or args.username:
+            print("[*] Signing on ...")
+            try:
+                client.login(session_id, args.username, args.password)
+            except McpError as e:
+                print(f"    Login error: {e}", file=sys.stderr)
 
-    row, col = client.get_cursor_position(session_id)
-    print(f"[*] Cursor at row={row}, col={col}")
+        print("[*] Reading screen ...")
+        screen = client.read_screen(session_id)
+        print(screen)
 
-    print("[*] Closing session ...")
-    client.close_session(session_id)
-    client.close()
-    print("[*] Done.")
+        row, col = client.get_cursor_position(session_id)
+        print(f"[*] Cursor at row={row}, col={col}")
+
+        print("[*] Closing session ...")
+        client.close_session(session_id)
+        print("[*] Done.")
+
+    finally:
+        try:
+            client.close()
+        except (McpError, OSError, http.client.HTTPException):
+            # Preserve the command's original result if the connection is gone.
+            pass

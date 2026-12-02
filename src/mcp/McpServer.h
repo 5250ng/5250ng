@@ -18,8 +18,9 @@
 
 #include "McpSessionRegistry.h"
 #include "McpToolHandler.h"
+#include <QCache>
+#include <QDeadlineTimer>
 #include <QObject>
-#include <QSet>
 #include <QTcpServer>
 
 namespace ui::widgets { class Q5250ScreenWidget; }
@@ -59,6 +60,9 @@ class McpServer : public QObject {
     void setIdleTimeoutMs(int ms) { m_idleTimeoutMs = ms; }
     int idleTimeoutMs() const { return m_idleTimeoutMs == 0 ? kDefaultIdleTimeoutMs : m_idleTimeoutMs; }
 
+    /// Limit retained protocol sessions independently of TCP connections.
+    void setProtocolSessionLimits(int capacity, int idleTimeoutMs);
+
     /// Installs the GUI prompt login uses when the client omits the password.
     void setPasswordPrompt(McpToolHandler::PasswordPrompt prompt);
 
@@ -76,6 +80,7 @@ class McpServer : public QObject {
     void onNewConnection();
     void onClientData();
     void handleHttpRequest(QTcpSocket *socket);
+    bool touchProtocolSession(const QString &sessionId);
 
     QJsonObject handleJsonRpc(const QJsonObject &request);
     static QJsonObject handleInitialize();
@@ -89,7 +94,8 @@ class McpServer : public QObject {
     QTcpServer *m_server = nullptr;
     McpSessionRegistry *m_registry = nullptr;
     McpToolHandler *m_toolHandler = nullptr;
-    QSet<QString> m_protocolSessions;
+    QCache<QString, QDeadlineTimer> m_protocolSessions{1024};
+    int m_protocolSessionIdleTimeoutMs = 60 * 60 * 1000;
     int m_idleTimeoutMs = 0;
 };
 

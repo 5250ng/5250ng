@@ -1,4 +1,8 @@
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
+import runpy
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -61,3 +65,23 @@ class McpProtocolSessionTest(unittest.TestCase):
             requests = connection.request.call_args_list
             self.assertNotIn("Mcp-Session-Id", requests[3].kwargs["headers"])
             self.assertEqual(requests[4].kwargs["headers"]["Mcp-Session-Id"], "second")
+
+    def test_cli_deletes_protocol_session_when_tool_call_fails(self):
+        error_result = {"isError": True, "content": [{"text": "Test tool failure"}]}
+        with patch("http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.side_effect = [
+                response(200, {"result": {"serverInfo": {"name": "5250ng", "version": "test"}}},
+                         "cleanup-session"),
+                response(202),
+                response(200, {"result": error_result}),
+                response(202),
+            ]
+            with patch.object(sys, "argv", ["mcp_client.py", "--profile", "Test"]):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as exit_status:
+                        runpy.run_path("tools/mcp_client.py", run_name="__main__")
+            self.assertEqual(exit_status.exception.code, 1)
+            cleanup = connection.request.call_args
+            self.assertEqual(cleanup.args, ("DELETE", "/mcp"))
+            self.assertEqual(cleanup.kwargs["headers"]["Mcp-Session-Id"], "cleanup-session")
