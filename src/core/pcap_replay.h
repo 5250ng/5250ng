@@ -17,6 +17,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QMetaType>
 #include <QString>
 #include <QVector>
 #include <cstdint>
@@ -77,3 +78,5 @@ class PcapReplayLoader {
 };
 
 } // namespace core::pcap
+
+Q_DECLARE_METATYPE(core::pcap::ReplaySession)

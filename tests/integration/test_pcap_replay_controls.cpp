@@ -1,0 +1,208 @@
+// 5250ng - A modern IBM TN5250 terminal emulator
+// Copyright (C) 2025-2026 Remi GASCOU (Podalirius)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "ui/main_window.h"
+#include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include "ui/widgets/QReplayControls.h"
+#include <QApplication>
+#include <QComboBox>
+#include <QDataStream>
+#include <QDialog>
+#include <QFile>
+#include <QFileDialog>
+#include <QLabel>
+#include <QPushButton>
+#include <QSlider>
+#include <QStandardPaths>
+#include <QTabWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QtEndian>
+#include <QtTest/QtTest>
+
+namespace {
+
+QByteArray record(const QByteArray &commands) {
+    QByteArray data = QByteArray::fromHex("000012A0000004000003") + commands;
+    qToBigEndian<quint16>(data.size(), data.data());
+    return data + QByteArray::fromHex("FFEF");
+}
+
+struct Packet {
+    quint16 terminalPort;
+    quint32 sequence;
+    QByteArray payload;
+};
+
+bool writeCapture(const QString &path, const QList<Packet> &packets) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    QDataStream out(&file);
+    out.setByteOrder(QDataStream::LittleEndian);
+    out << quint32(0xA1B2C3D4) << quint16(2) << quint16(4)
+        << quint32(0) << quint32(0) << quint32(65535) << quint32(101); // DLT_RAW
+    quint32 time = 1700000000;
+    for (const Packet &packet : packets) {
+        QByteArray frame = QByteArray::fromHex(
+            "4500000000004000400600000A0000010A0000020017000000000000000000005010200000000000");
+        frame.append(packet.payload);
+        qToBigEndian<quint16>(frame.size(), frame.data() + 2);
+        qToBigEndian(packet.terminalPort, frame.data() + 22);
+        qToBigEndian(packet.sequence, frame.data() + 24);
+        out << time++ << quint32(0) << quint32(frame.size()) << quint32(frame.size());
+        out.writeRawData(frame.constData(), frame.size());
+    }
+    return out.status() == QDataStream::Ok;
+}
+
+} // namespace
+
+class TestPcapReplayControls : public QObject {
+    Q_OBJECT
+
+  private slots:
+    void initTestCase() {
+        QStandardPaths::setTestModeEnabled(true);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    }
+
+    void controlsReconstructSelectedPositionAndLeaveLiveTabUntouched() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("seek.pcap");
+        const QByteArray first = record(QByteArray::fromHex("044004110000C1"));
+        const QByteArray second = record(QByteArray::fromHex("04110000110102C2"));
+        const QByteArray last = record(QByteArray::fromHex("042004110000C3"));
+        const quint32 secondSequence = first.size();
+        const quint32 gapEndSequence = first.size() + second.size() + 12;
+        QVERIFY(writeCapture(path, {
+            {51000, 0, first}, {51000, secondSequence, second},
+            {51000, gapEndSequence, QByteArray::fromHex("40FFEF") + last}
+        }));
+
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        connect(&host, &QTcpServer::newConnection, &host, [&] {
+            auto *socket = host.nextPendingConnection();
+            socket->write(QByteArray::fromHex("FFFB00FFFD00FFFA1801FFF0"));
+        });
+        MainWindow window;
+        window.show();
+        session::SessionConfig liveConfig;
+        liveConfig.setName("Live session");
+        liveConfig.setHostname("127.0.0.1");
+        liveConfig.setPort(host.serverPort());
+        window.autoConnect(liveConfig);
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        QTRY_COMPARE(tabs->count(), 1);
+        auto *live = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(live);
+        QVERIFY(!tabs->widget(0)->findChild<ui::widgets::QReplayControls *>());
+        live->screenBuffer()->writeChar(0, 0, 0xD3);
+
+        window.startPcapReplay(path);
+        QTRY_COMPARE(tabs->count(), 2);
+        auto *replay = tabs->widget(1)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        auto *controls = tabs->widget(1)->findChild<ui::widgets::QReplayControls *>();
+        QVERIFY(replay && controls && replay->isReadOnly());
+        auto *play = controls->findChild<QPushButton *>("replayPlay");
+        auto *step = controls->findChild<QPushButton *>("replayStep");
+        auto *speed = controls->findChild<QComboBox *>("replaySpeed");
+        auto *timeline = controls->findChild<QSlider *>("replayTimeline");
+        QVERIFY(play && step && speed && timeline);
+        QTRY_COMPARE(play->text(), QStringLiteral("Pause"));
+        play->click();
+        QCOMPARE(timeline->value(), 0);
+        QVERIFY(controls->findChild<QLabel *>("replayGaps")->text().contains("1 gap"));
+
+        step->click();
+        QCOMPARE(timeline->value(), 1);
+        QCOMPARE(replay->screenBuffer()->character(0, 0), uint8_t(0xC1));
+        QCOMPARE(replay->screenBuffer()->character(0, 1), uint8_t(0x40));
+        speed->setCurrentIndex(speed->findData(8.0));
+        play->click();
+        QTRY_COMPARE(timeline->value(), 3);
+        QCOMPARE(replay->screenBuffer()->cols(), 132);
+        QCOMPARE(replay->screenBuffer()->character(0, 0), uint8_t(0xC3));
+
+        tabs->setCurrentIndex(0);
+        timeline->setValue(2);
+        QTRY_VERIFY(timeline->isEnabled());
+        QCOMPARE(tabs->currentIndex(), 0);
+        QCOMPARE(live->screenBuffer()->character(0, 0), uint8_t(0xD3));
+        QCOMPARE(replay->screenBuffer()->cols(), 80);
+        QCOMPARE(replay->screenBuffer()->character(0, 0), uint8_t(0xC1));
+        QCOMPARE(replay->screenBuffer()->character(0, 1), uint8_t(0xC2));
+        QCOMPARE(play->text(), QStringLiteral("Play"));
+        QTest::qWait(150);
+        QCOMPARE(timeline->value(), 2);
+
+        timeline->setValue(0);
+        QTRY_VERIFY(timeline->isEnabled());
+        QCOMPARE(replay->screenBuffer()->character(0, 0), uint8_t(0x40));
+    }
+
+    void chooserOpensSmallerStreamWithOverrides() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("streams.pcap");
+        const QByteArray primary = record(QByteArray::fromHex("044004110000") + QByteArray(120, char(0xC1)));
+        const QByteArray secondary = record(QByteArray::fromHex("044004110000C2"));
+        QVERIFY(writeCapture(path, {{51000, 0, primary}, {51001, 0, secondary}}));
+
+        MainWindow window;
+        window.show();
+        QTimer interact;
+        bool configured = false;
+        connect(&interact, &QTimer::timeout, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            if (auto *file = qobject_cast<QFileDialog *>(dialog)) {
+                file->selectFile(path);
+                QMetaObject::invokeMethod(file, "accept");
+            } else if (auto *streams = dialog->findChild<QComboBox *>("replayStream")) {
+                auto *codePage = dialog->findChild<QComboBox *>("replayCodePage");
+                auto *geometry = dialog->findChild<QComboBox *>("replayGeometry");
+                if (streams->count() == 2 && codePage && geometry) {
+                    streams->setCurrentIndex(1);
+                    codePage->setCurrentIndex(codePage->findData(500));
+                    geometry->setCurrentIndex(2);
+                    configured = true;
+                }
+                dialog->accept();
+            }
+        });
+        interact.start(10);
+        QTimer::singleShot(5000, &window, [] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                dialog->reject();
+        });
+        QVERIFY(QMetaObject::invokeMethod(&window, "onReplayPcap"));
+        QTRY_VERIFY(configured);
+        interact.stop();
+        auto *tabs = window.findChild<QTabWidget *>();
+        QTRY_COMPARE(tabs->count(), 1);
+        auto *replay = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(replay);
+        QTRY_COMPARE(replay->screenBuffer()->character(0, 0), uint8_t(0xC2));
+        QCOMPARE(replay->screenBuffer()->rows(), 27);
+        QCOMPARE(replay->screenBuffer()->cols(), 132);
+        QCOMPARE(static_cast<int>(replay->codePage().id()), 500);
+
+        QVERIFY(QMetaObject::invokeMethod(&window, "onReconnect"));
+        QCOMPARE(tabs->count(), 1);
+        auto *reopened = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(reopened);
+        QTRY_COMPARE(reopened->screenBuffer()->character(0, 0), uint8_t(0xC2));
+        QCOMPARE(reopened->screenBuffer()->cols(), 132);
+        QCOMPARE(static_cast<int>(reopened->codePage().id()), 500);
+    }
+};
+
+QTEST_MAIN(TestPcapReplayControls)
+#include "test_pcap_replay_controls.moc"

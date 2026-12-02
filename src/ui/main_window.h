@@ -37,6 +37,7 @@
 #include "mcp/McpServer.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include "ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.h"
+#include "ui/widgets/QReplayControls.h"
 #include <QAction>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -187,6 +188,7 @@ class MainWindow : public MainWindowBase {
         QWidget *terminalContainer = nullptr;
         QSplitter *splitter = nullptr;
         ui::widgets::QAgentPanelWidget *agentPanel = nullptr;
+        ui::widgets::QReplayControls *replayControls = nullptr;
         ui::widgets::Q5250TerminalView *terminalView;
         ui::widgets::Q5250ScreenWidget *displayWidget;
         tn5250::client::DecoderAdapter *parser;

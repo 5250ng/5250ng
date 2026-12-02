@@ -34,6 +34,11 @@ void MainWindow::onCloseTabRequested(int index) {
         s->worker->disconnect(this);
         QMetaObject::invokeMethod(s->worker, "stop", Qt::QueuedConnection);
     }
+    if (s->replayControls) {
+        s->replayControls->disconnect(this);
+        s->replayControls->stop();
+        s->replayControls = nullptr;
+    }
     // Disconnect cross-object signals within the session to prevent
     // queued signals from firing between objects during destruction. Only
     // the screen widget's own signals: a bare disconnect() also cuts the

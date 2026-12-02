@@ -354,14 +354,15 @@ void TN5250CommandHandler::onClearScreenRequested() {
     // CMD_CLEAR_UNIT semantics): the host uses it to leave 132-column
     // mode, so the buffer geometry must follow or the session stays
     // stuck at 27x132 (issue #213).  setScreenSize() clears the buffer.
-    m_displayWidget->setScreenSize(24, 80);
+    const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(80, 24);
+    m_displayWidget->setScreenSize(size.height(), size.width());
     m_displayWidget->screenBuffer()->notifyCursor();
     m_displayWidget->setCursorBlinkRate(0);
 }
 
 void TN5250CommandHandler::onKeyboardUnlockRequested() {
     logger::Logger::instance()->debug("CommandHandler: Keyboard unlock requested by host");
-    if (m_displayWidget && m_displayWidget->isVisible()) {
+    if (!m_replayMode && m_displayWidget && m_displayWidget->isVisible()) {
         m_displayWidget->setFocus();
     }
 }
@@ -518,7 +519,7 @@ void TN5250CommandHandler::processDeferredCC2(uint8_t cc2) {
                 }
             }
         }
-        if (m_displayWidget->isVisible())
+        if (!m_replayMode && m_displayWidget->isVisible())
             m_displayWidget->setFocus();
     }
     // 0x10: Turn on cursor blink (cursor visible and blinking)
@@ -781,7 +782,8 @@ void TN5250CommandHandler::onClearScreenAlternateRequested() {
     }
     m_displayWidget->clearICAddress();
     m_displayWidget->setCmdKeyMask(0, 0, 0);
-    m_displayWidget->setScreenSize(27, 132);
+    const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(132, 27);
+    m_displayWidget->setScreenSize(size.height(), size.width());
     if (m_displayWidget->screenBuffer()) {
         m_displayWidget->screenBuffer()->clear();
     }
@@ -839,9 +841,23 @@ void TN5250CommandHandler::onInviteReceived() {
     // Invite unlocks the keyboard for user input
     m_displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
     m_displayWidget->setCursorBlinkRate(250);
-    if (m_displayWidget->isVisible())
+    if (!m_replayMode && m_displayWidget->isVisible())
         m_displayWidget->setFocus();
     LOG_DEBUG("CommandHandler: Invite received - keyboard unlocked");
+}
+
+void TN5250CommandHandler::setReplayMode(const QSize &geometryOverride) {
+    m_replayMode = true;
+    m_replayGeometryOverride = geometryOverride;
+    m_pcCommandPolicy = session::PcCommandPolicy::Deny;
+}
+
+void TN5250CommandHandler::resetReplayState() {
+    m_gddmDecoder = Gddm5292Decoder();
+    m_pendingCC2 = 0;
+    m_errorCodeAfterCC2 = false;
+    m_errorCodeSetCursor = false;
+    m_readType = 0;
 }
 
 void TN5250CommandHandler::onCancelInviteReceived() {

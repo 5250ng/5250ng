@@ -374,6 +374,8 @@ void MainWindow::onViewApplicationLog() {
  */
 MainWindow::~MainWindow() {
     for (Session *s : m_sessions) {
+        if (s && s->replayControls)
+            s->replayControls->stop();
         if (s && s->worker) {
             QMetaObject::invokeMethod(s->worker, "stop", Qt::QueuedConnection);
         }
@@ -453,6 +455,10 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     QVBoxLayout *tabLayout = new QVBoxLayout(session->terminalContainer);
     tabLayout->setContentsMargins(0, 0, 0, 0);
     tabLayout->setSpacing(0);
+    if (config.isReplay()) {
+        session->replayControls = new ui::widgets::QReplayControls(session->terminalContainer);
+        tabLayout->addWidget(session->replayControls);
+    }
     // Terminal view: screen + hrule + footer screen(1 row)
     ui::widgets::Q5250TerminalView *terminalView = new ui::widgets::Q5250TerminalView(session->terminalContainer);
     tabLayout->addWidget(terminalView);
@@ -501,14 +507,15 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->statusBar = footerWidget;
     tabLayout->addWidget(footerWidget);
     // Ensure the display fills remaining space and footer stays at bottom
-    tabLayout->setStretch(0, 1); // terminal view grows
-    tabLayout->setStretch(1, 0); // footer
+    tabLayout->setStretchFactor(terminalView, 1);
     session->terminalContainer->setLayout(tabLayout);
 
     // CRT overlay covers the terminal container (screen + hrule + footer)
     session->crtOverlay = new ui::widgets::QCRTOverlayWidget(session->terminalContainer);
     session->crtOverlay->setVisible(false);
     session->crtOverlay->raise();
+    if (session->replayControls)
+        session->replayControls->raise();
     // Invalidate bloom cache when screen content changes
     connect(session->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::screenChanged,
             session->crtOverlay, &ui::widgets::QCRTOverlayWidget::invalidateBloom);
@@ -641,6 +648,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     session->connectionStatus->setStatusText("Waiting for system");
                     break;
                 case tn5250::client::TN5250Client::ConnectionState::Disconnected:
+                    if (session->replayControls)
+                        session->replayControls->stop();
                     session->connectionStatus->setStatusText("Not connected");
                     // Clear the screen when the remote host closes the connection
                     if (session->displayWidget && session->displayWidget->screenBuffer()) {
@@ -710,18 +719,35 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         if (session->parser) {
             session->parser->parseData(bytes);
         } }, Qt::QueuedConnection);
-    // Replay end-of-capture: keep the final screen, update the status text
-    connect(session->worker, &tn5250::session::Worker::replayFinished, this,
-        [this, session]() {
-            if (session->connectionStatus) {
-                session->connectionStatus->setStatusText(
-                    QString("Replay finished — %1").arg(session->config.name()));
-            }
-            const int sessionIndex = m_sessions.indexOf(session);
-            if (sessionIndex >= 0 && sessionIndex == m_activeIndex && session->connectionStatus) {
-                m_globalConnectionStatus->setStatusText(session->connectionStatus->statusText());
-            }
+    if (auto *controls = session->replayControls) {
+        connect(session->worker, &tn5250::session::Worker::replayLoaded, this,
+            [session](const core::pcap::ReplaySession &capture) {
+                if (session->replayControls)
+                    session->replayControls->loadCapture(capture);
+            });
+        connect(controls, &ui::widgets::QReplayControls::recordReady,
+                session->parser, &tn5250::client::DecoderAdapter::parseData);
+        connect(controls, &ui::widgets::QReplayControls::resetRequested, this, [session] {
+            session->parser->reset();
+            session->commandHandler->resetReplayState();
+            session->systemNameLabel->clear();
+            session->displayWidget->resetReplayScreen(session->config.screenRows(), session->config.screenCols());
         });
+        connect(controls, &ui::widgets::QReplayControls::rebuildingChanged,
+                session->displayWidget, [display = session->displayWidget](bool rebuilding) {
+                    display->setUpdatesEnabled(!rebuilding);
+                });
+        connect(controls, &ui::widgets::QReplayControls::statusChanged, this,
+            [this, session](const QString &status) {
+                if (session->connectionStatus) {
+                    session->connectionStatus->setStatusText(
+                        QStringLiteral("%1 — %2").arg(status, session->config.name()));
+                    const int tab = m_sessions.indexOf(session);
+                    if (tab >= 0 && tab == m_activeIndex)
+                        m_globalConnectionStatus->setStatusText(session->connectionStatus->statusText());
+                }
+            });
+    }
     session->config = m_currentSession;
     session->requestedDeviceName = config.deviceName();
     session->profileSnapshot = inheritedSnapshot ? *inheritedSnapshot : savedProfileJson(session);
@@ -966,14 +992,14 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->commandHandler->setDisplayWidget(session->displayWidget);
     session->commandHandler->setSendToHostCallback(
         [session](const QByteArray &data) {
-            if (session->worker) {
+            if (session->worker && !session->config.isReplay()) {
                 QMetaObject::invokeMethod(session->worker, "sendInput",
                     Qt::QueuedConnection, Q_ARG(QByteArray, data));
             }
         });
     session->commandHandler->setSendGDSCallback(
         [session](uint8_t flagsHi, uint8_t opcode, const QByteArray &payload) {
-            if (session->worker) {
+            if (session->worker && !session->config.isReplay()) {
                 QMetaObject::invokeMethod(session->worker, "sendGDS",
                     Qt::QueuedConnection,
                     Q_ARG(uint8_t, flagsHi),
@@ -999,6 +1025,10 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->commandHandler->setPcCommandPolicy(session->config.pcCommandPolicy());
     // Nobody answers STRPCCMD dialogs on a session MCP drives or a replay
     session->commandHandler->setUnattended(session->mcpControlled || config.isReplay());
+    if (config.isReplay()) {
+        session->commandHandler->setReplayMode(config.replayGeometryOverride()
+            ? QSize(config.screenCols(), config.screenRows()) : QSize());
+    }
 
     session->commandHandler->connectDecoder(session->parser);
 
@@ -1209,6 +1239,7 @@ void MainWindow::setActiveSession(int index) {
     m_globalConnectionStatus->setState(state);
     m_globalConnectionStatus->setStatusText(s->connectionStatus->statusText());
     syncSessionActions(s);
+    m_mcpReadOnlyAction->setEnabled(!s->config.isReplay());
     m_mcpReadOnlyAction->setChecked(m_displayWidget->isReadOnly());
     updateCursorCoordinatesFont();
     updateCursorCoordinates();
@@ -1310,6 +1341,8 @@ void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {
         session->crtOverlay->setEnabled(theme.crtEffectEnabled);
         session->crtOverlay->setGeometry(session->terminalContainer->rect());
         session->crtOverlay->raise();
+        if (session->replayControls)
+            session->replayControls->raise();
     }
     session->config.setTerminalThemeId(themeId);
 
@@ -1382,6 +1415,8 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
                 if (s->crtOverlay) {
                     s->crtOverlay->setGeometry(s->terminalContainer->rect());
                     s->crtOverlay->raise();
+                    if (s->replayControls)
+                        s->replayControls->raise();
                 }
                 break;
             }
