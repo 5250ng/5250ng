@@ -19,9 +19,7 @@
 #include "logger/logger.h"
 #include "tn5250/protocol_constants.h"
 #include "ui/dialogs/pc_command_confirm_dialog.h"
-#include "utils/hex/hex.h"
 #include <QApplication>
-#include <vector>
 
 namespace ui::rendering {
 
@@ -239,15 +237,11 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     }
 
     if (!data.isEmpty()) {
+        // The application log is available over MCP. Display bytes can
+        // contain values marked as non-display by the host.
         logger::Logger::instance()->debug(
             QString("CommandHandler: Handling raw screen data - %1 bytes")
                 .arg(data.size()));
-        std::vector<uint8_t> dumpBuf(reinterpret_cast<const uint8_t *>(data.constData()),
-                                      reinterpret_cast<const uint8_t *>(data.constData()) + data.size());
-        std::vector<std::string> hexLines = utils::hex::hexdump(dumpBuf);
-        for (const std::string &line : hexLines) {
-            logger::Logger::instance()->debug(QString::fromStdString(line));
-        }
 
         QByteArray graphicsData = data;
         if (!m_gddmDecoder.recognizes(data)) {
@@ -302,8 +296,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
                     QString("CommandHandler: 5292 graphics block %1: %2")
                         .arg(m_gddmDecoder.blockCount()).arg(graphics.warning));
             }
-            // One greppable line per block, carrying enough to reconstruct what
-            // the decoder saw and what it decided.
+            // Report the decoder's result without recording the graphics content.
             logger::Logger::instance()->debug(
                 QString("CommandHandler: 5292 block=%1 bytes=%2 mode=%3 display=%4 "
                         "lastOrder=0x%5 aid=0x%6%7")
@@ -314,11 +307,6 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
                     .arg(m_gddmDecoder.lastOrder(), 2, 16, QChar('0'))
                     .arg(aid, 2, 16, QChar('0'))
                     .arg(graphics.pacingSuppressed ? " suppressed=1" : ""));
-            if (graphics.error) {
-                logger::Logger::instance()->debug(
-                    QString("CommandHandler: 5292 raw block: %1")
-                        .arg(QString::fromLatin1(m_gddmDecoder.lastBlock().toHex())));
-            }
         } else if (m_renderer) {
             m_renderer->render(data);
         }

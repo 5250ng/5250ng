@@ -218,9 +218,8 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             uint8_t fillChar = static_cast<uint8_t>(data[i + 3]);
             if (targetRow < 0) targetRow = 0;
             if (targetCol < 0) targetCol = 0;
-            LOG_DEBUG(QString("[StreamRenderer] RA: from=(%1,%2) to=(%3,%4) fillChar=0x%5")
-                .arg(currentRow).arg(currentCol).arg(targetRow).arg(targetCol)
-                .arg(fillChar, 2, 16, QChar('0')));
+            LOG_DEBUG(QString("[StreamRenderer] RA: from=(%1,%2) to=(%3,%4)")
+                .arg(currentRow).arg(currentCol).arg(targetRow).arg(targetCol));
             i += 4;
 
             int currentAddr = currentRow * screen->cols() + currentCol;

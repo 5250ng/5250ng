@@ -21,7 +21,6 @@
 #include <QTimeZone>
 #include <QThread>
 #include <QTimer>
-#include <sstream>
 #include <vector>
 
 namespace tn5250::session {
@@ -204,16 +203,22 @@ void Worker::sendGDS(uint8_t flagsHi, uint8_t opcode, const QByteArray &payload)
 }
 
 void Worker::onClientData(const QByteArray &data) {
-    // Unmarshal and describe in debug mode; forward app data regardless
-    std::vector<uint8_t> buf(reinterpret_cast<const uint8_t *>(data.constData()), reinterpret_cast<const uint8_t *>(data.constData()) + data.size());
-    tn5250::message::Message msg;
-    std::string err;
-    if (msg.unmarshal(buf, &err)) {
-        std::ostringstream os;
-        msg.describe(os, 0);
-        logger::Logger::instance()->debug_with_prefix("[TN5250->Message]", QString::fromStdString(os.str()));
-    } else {
-        logger::Logger::instance()->debug_with_prefix("[TN5250->Message]", QString("message unmarshal failed: %1").arg(QString::fromStdString(err)));
+    auto *log = logger::Logger::instance();
+    if (log->logLevel() == logger::LogLevel::Debug) {
+        // Describing the decoded orders can include their display characters.
+        const auto *bytes = reinterpret_cast<const uint8_t *>(data.constData());
+        const std::vector<uint8_t> buffer(bytes, bytes + data.size());
+        tn5250::message::Message message;
+        if (message.unmarshal(buffer)) {
+            log->debug_with_prefix("[TN5250->Message]",
+                QString("bytes=%1 opcode=%2 commands=%3")
+                    .arg(data.size())
+                    .arg(QString::fromStdString(message.opcode.description()))
+                    .arg(message.commands.size()));
+        } else {
+            log->debug_with_prefix("[TN5250->Message]",
+                QString("Could not parse a %1-byte record").arg(data.size()));
+        }
     }
 
     emit appData(data);
