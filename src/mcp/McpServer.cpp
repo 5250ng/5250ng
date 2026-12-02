@@ -111,9 +111,10 @@ void McpServer::onSessionClosed(const QString &sessionId) {
     m_registry->removeSession(sessionId);
 }
 
-void McpServer::updateSessionStatus(const QString &sessionId, bool connected) {
-    MCP_LOG(QString("Session %1: %2").arg(sessionId, connected ? "connected" : "disconnected"));
-    m_registry->setConnected(sessionId, connected);
+void McpServer::updateSessionStatus(const QString &sessionId, McpConnectionState state,
+                                    const QString &error) {
+    MCP_LOG(QString("Session %1: %2").arg(sessionId, connectionStateName(state)));
+    m_registry->setConnectionState(sessionId, state, error);
 }
 
 void McpServer::setPasswordPrompt(McpToolHandler::PasswordPrompt prompt) {
@@ -199,6 +200,9 @@ bool McpServer::hasValidBearerToken(const QString &authorization) const {
 
 void McpServer::onNewConnection() {
     while (QTcpSocket *socket = m_server->nextPendingConnection()) {
+        // A pending tool result leaves pipelined input in this buffer. A
+        // finite buffer applies TCP backpressure while requests wait in order.
+        socket->setReadBufferSize(McpHttpParser::kMaxHeaderSize);
         MCP_LOG(QString("New connection from %1:%2")
                     .arg(socket->peerAddress().toString()).arg(socket->peerPort()));
         // QueuedConnection is CRITICAL here.  Tool handlers (run_script,
@@ -240,8 +244,12 @@ void McpServer::onNewConnection() {
 }
 
 void McpServer::onClientData() {
-    QPointer<QTcpSocket> socket = qobject_cast<QTcpSocket *>(sender());
-    if (!socket) return;
+    if (auto *socket = qobject_cast<QTcpSocket *>(sender()))
+        readClientData(socket);
+}
+
+void McpServer::readClientData(QTcpSocket *client) {
+    QPointer<QTcpSocket> socket(client);
     // A readyRead queued before stop() must not run a request either.
     if (!m_server->isListening()) {
         socket->abort();
@@ -263,9 +271,11 @@ void McpServer::onClientData() {
         QPointer<QTcpSocket> s;
         QPointer<QTimer> idle;
         ~BusyGuard() {
-            if (s) s->setProperty("_mcp_busy", false);
+            if (!s || s->property("_mcp_pending").toBool())
+                return;
+            s->setProperty("_mcp_busy", false);
             // The idle period starts once the request is answered
-            if (s && idle && s->state() == QAbstractSocket::ConnectedState) idle->start();
+            if (idle && s->state() == QAbstractSocket::ConnectedState) idle->start();
         }
     } busyGuard{socket, idle};
 
@@ -323,6 +333,7 @@ void McpServer::onClientData() {
         // refuses one on a closing socket too, but with abort(), which
         // would drop response bytes not yet sent
         while (!socket.isNull() && socket->state() == QAbstractSocket::ConnectedState
+               && !socket->property("_mcp_pending").toBool()
                && httpParser->feed(socket->readAll())) {
             handleHttpRequest(socket);
             if (!socket.isNull()) httpParser->reset();
@@ -338,6 +349,67 @@ void McpServer::onClientData() {
     } else if (httpParser->hasError()) {
         sendParseError();
     }
+}
+
+void McpServer::finishPendingRequest(QTcpSocket *socket) {
+    socket->setProperty("_mcp_pending", false);
+    socket->setProperty("_mcp_busy", false);
+    if (socket->state() == QAbstractSocket::ConnectedState)
+        readClientData(socket);
+}
+
+struct McpServer::BatchRequest {
+    QPointer<QTcpSocket> socket;
+    QString sessionId;
+    QJsonArray requests;
+    QJsonArray responses;
+    qsizetype next = 0;
+    std::function<void(const QJsonDocument &)> respond;
+    std::function<void()> rejectUnknownSession;
+};
+
+void McpServer::continueBatch(const std::shared_ptr<BatchRequest> &batch) {
+    const auto &socket = batch->socket;
+    while (socket && m_server->isListening() && socket->state() == QAbstractSocket::ConnectedState) {
+        if (batch->next == batch->requests.size()) {
+            batch->respond(batch->responses.isEmpty() ? QJsonDocument() : QJsonDocument(batch->responses));
+            break;
+        }
+        if (!touchProtocolSession(batch->sessionId)) {
+            batch->rejectUnknownSession();
+            break;
+        }
+        const QJsonValue member = batch->requests.at(batch->next++);
+        if (!member.isObject()) {
+            batch->responses.append(jsonRpcError(QJsonValue::Null, -32600,
+                                                 "Invalid Request: batch member is not an object"));
+            continue;
+        }
+        const QJsonObject request = member.toObject();
+        if (request.value("method").toString() == QLatin1String("initialize")) {
+            const QJsonValue id = request.value("id");
+            if (!id.isUndefined() && !id.isNull()) {
+                batch->responses.append(jsonRpcError(id, -32600,
+                                                     "Invalid Request: initialize cannot be batched"));
+            }
+            continue;
+        }
+        const auto deferredResult = [this, batch](const QJsonObject &response) {
+            batch->responses.append(response);
+            continueBatch(batch);
+        };
+        const auto response = handleJsonRpc(request, socket, deferredResult);
+        if (!response) {
+            if (socket)
+                socket->setProperty("_mcp_pending", true);
+            return;
+        }
+        if (!response->isEmpty())
+            batch->responses.append(*response);
+    }
+
+    if (socket && socket->property("_mcp_pending").toBool())
+        finishPendingRequest(socket);
 }
 
 void McpServer::handleHttpRequest(QTcpSocket *sock) {
@@ -360,7 +432,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     HttpRequest req = parser->request();
     // Every response to a request that asks to close says so, and the
     // connection is closed once it is written
-    auto sendResponse = [&socket, closeAfter = req.wantsClose()](HttpResponse &resp) {
+    auto sendResponse = [socket, closeAfter = req.wantsClose()](HttpResponse &resp) {
         if (!socket || socket->state() != QAbstractSocket::ConnectedState)
             return;
         if (closeAfter)
@@ -386,8 +458,9 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     // Refuse requests from web pages: a foreign Origin (cross-site request)
     // or a foreign Host (DNS rebinding). Any page in the user's browser could
     // otherwise call the tools (files, sessions, typing into IBM i).
-    auto refuse = [&](int code, const QString &text, const QString &reason) {
-        MCP_ERROR(QString("Refused %1 request: %2").arg(logSafe(req.method), reason));
+    auto refuse = [socket, sendResponse, method = req.method](int code, const QString &text,
+                                                             const QString &reason) {
+        MCP_ERROR(QString("Refused %1 request: %2").arg(logSafe(method), reason));
         HttpResponse resp;
         resp.statusCode = code;
         resp.statusText = text;
@@ -425,7 +498,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     const auto rejectMissingSession = [&] {
         refuse(400, QStringLiteral("Bad Request"), QStringLiteral("Mcp-Session-Id is required"));
     };
-    const auto rejectUnknownSession = [&] {
+    const auto rejectUnknownSession = [refuse] {
         refuse(404, QStringLiteral("Not Found"), QStringLiteral("MCP protocol session not found"));
     };
     if (!sessionId.isEmpty() && !touchProtocolSession(sessionId)) {
@@ -486,7 +559,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
 
     // Answer with a JSON-RPC response: an object, a batch array, or
     // nothing (only notifications), which is 202 Accepted with no body
-    auto respond = [&](const QJsonDocument &rpc, const QString &newSessionId = {}) {
+    auto respond = [sendResponse](const QJsonDocument &rpc, const QString &newSessionId = {}) {
         HttpResponse resp;
         resp.statusCode = 200;
         resp.headers["Content-Type"] = "application/json";
@@ -554,43 +627,13 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
                 QString("Invalid Request: a batch may hold at most %1 messages").arg(kMaxBatchSize))));
             return;
         }
-        QJsonArray responses;
-        for (const QJsonValue &member : doc.array()) {
-            if (!touchProtocolSession(sessionId)) {
-                rejectUnknownSession();
-                return;
-            }
-            if (!member.isObject()) {
-                responses.append(jsonRpcError(QJsonValue::Null, -32600,
-                                              "Invalid Request: batch member is not an object"));
-                continue;
-            }
-            const QJsonObject request = member.toObject();
-            // MCP: the initialize request must not be part of a batch
-            if (request.value("method").toString() == QLatin1String("initialize")) {
-                // A notification gets no response, not even an error
-                const QJsonValue id = request.value("id");
-                if (!id.isUndefined() && !id.isNull())
-                    responses.append(jsonRpcError(id, -32600,
-                                                  "Invalid Request: initialize cannot be batched"));
-                continue;
-            }
-            const QJsonObject r = handleJsonRpc(request);
-            // A tool call may run a nested event loop during which the
-            // client disconnects or the server is stopped; no further
-            // member may run then, as for a pipelined request
-            if (socket.isNull()) {
-                MCP_LOG("Client disconnected before response could be sent");
-                return;
-            }
-            if (!m_server->isListening() || socket->state() != QAbstractSocket::ConnectedState) {
-                socket->abort();
-                return;
-            }
-            if (!r.isEmpty())
-                responses.append(r);
-        }
-        respond(responses.isEmpty() ? QJsonDocument() : QJsonDocument(responses));
+        auto batch = std::make_shared<BatchRequest>();
+        batch->socket = socket;
+        batch->sessionId = sessionId;
+        batch->requests = doc.array();
+        batch->respond = [respond](const QJsonDocument &response) { respond(response); };
+        batch->rejectUnknownSession = rejectUnknownSession;
+        continueBatch(batch);
         return;
     }
 
@@ -602,7 +645,19 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         return;
     }
 
-    QJsonObject rpcResponse = handleJsonRpc(request);
+    const auto deferredResult = [this, socket, respond](const QJsonObject &response) {
+        if (!socket || !m_server->isListening() || socket->state() != QAbstractSocket::ConnectedState)
+            return;
+        respond(QJsonDocument(response));
+        if (socket)
+            finishPendingRequest(socket);
+    };
+    const auto rpcResponse = handleJsonRpc(request, socket, deferredResult);
+    if (!rpcResponse) {
+        if (socket)
+            socket->setProperty("_mcp_pending", true);
+        return;
+    }
 
     // The client may have disconnected while a tool call was running
     // inside a nested event loop (e.g. run_script, create_session).
@@ -614,7 +669,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
 
     // Only send body if there is a response (notifications have no response)
     QString newSessionId;
-    if (initialize && rpcResponse.contains("result")) {
+    if (initialize && rpcResponse->contains("result")) {
         do {
             newSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         } while (m_protocolSessions.contains(newSessionId));
@@ -622,10 +677,12 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         m_protocolSessions.insert(newSessionId, new QDeadlineTimer(m_protocolSessionIdleTimeoutMs));
         MCP_LOG("Initialized MCP protocol session");
     }
-    respond(rpcResponse.isEmpty() ? QJsonDocument() : QJsonDocument(rpcResponse), newSessionId);
+    respond(rpcResponse->isEmpty() ? QJsonDocument() : QJsonDocument(*rpcResponse), newSessionId);
 }
 
-QJsonObject McpServer::handleJsonRpc(const QJsonObject &request) {
+std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, QTcpSocket *client,
+                                                   McpToolHandler::DeferredResult deferredResult) {
+    QPointer<QTcpSocket> socket(client);
     QString method = request.value("method").toString();
     QJsonValue id = request.value("id");
     QJsonObject params = request.value("params").toObject();
@@ -642,7 +699,7 @@ QJsonObject McpServer::handleJsonRpc(const QJsonObject &request) {
 
     // Notifications (no id) — no response expected
     if (id.isUndefined() || id.isNull()) {
-        return {};
+        return QJsonObject();
     }
 
     QJsonObject response;
@@ -656,12 +713,28 @@ QJsonObject McpServer::handleJsonRpc(const QJsonObject &request) {
         const QString name = nameValue.toString();
         if (!nameValue.isString() || !m_toolHandler->hasTool(name))
             response = jsonRpcError(id, -32602, McpToolHandler::unknownToolMessage(name));
-        else
-            response = jsonRpcResult(id, handleToolsCall(params));
+        else {
+            const auto finish = [this, ts, method, id, callback = std::move(deferredResult)](
+                const QJsonObject &result) {
+                const auto response = jsonRpcResult(id, result);
+                logJsonRpcResponse(ts, method, response);
+                callback(response);
+            };
+            const auto result = m_toolHandler->callTool(name, params.value("arguments").toObject(),
+                                                       socket, finish);
+            if (result.isEmpty())
+                return std::nullopt;
+            response = jsonRpcResult(id, result);
+        }
     }
     else                               response = jsonRpcError(id, -32601, "Method not found: " + method);
 
-    // Log the response
+    logJsonRpcResponse(ts, method, response);
+    return response;
+}
+
+void McpServer::logJsonRpcResponse(const QString &ts, const QString &method,
+                                   const QJsonObject &response) {
     bool isError = response.contains("error");
     if (isError) {
         QString errMsg = response["error"].toObject()["message"].toString();
@@ -684,7 +757,6 @@ QJsonObject McpServer::handleJsonRpc(const QJsonObject &request) {
         }
     }
 
-    return response;
 }
 
 QJsonObject McpServer::handleInitialize() {
@@ -713,13 +785,6 @@ QJsonObject McpServer::handleToolsList(const QJsonObject &params) {
     QJsonObject result;
     result["tools"] = m_toolHandler->listTools();
     return result;
-}
-
-QJsonObject McpServer::handleToolsCall(const QJsonObject &params) {
-    QString name = params.value("name").toString();
-    QJsonObject arguments = params.value("arguments").toObject();
-
-    return m_toolHandler->callTool(name, arguments);
 }
 
 QJsonObject McpServer::jsonRpcResult(const QJsonValue &id, const QJsonObject &result) {

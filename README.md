@@ -319,6 +319,17 @@ protocol session. Send `DELETE /mcp` with
 the header when the protocol session is no longer needed. Terminal tabs use
 their own `session_id` values and remain open when the protocol session ends.
 
+`create_session` normally returns as soon as the terminal tab opens. Set
+`await_ready_seconds` to an integer from 1 to 60 to wait for TN5250
+negotiation, or use `Client5250.create_session_and_wait()` in Python.
+The tool returns the terminal `session_id`, a `status`, the current
+connection `state` when available, and any connection error in
+`result._meta["5250ng/connection"]`. A `ready` outcome means negotiation
+finished. The host can still be preparing its first screen. A `timeout`
+leaves the tab connecting in the background. Use `list_sessions` to follow
+its state and `close_session` to close the tab. Choosing **Disconnect**
+in the app ends the wait with a `disconnected` outcome.
+
 To sign an MCP session on without handing the IBM i password to the agent, call `login` with only `username`: 5250ng asks you for the password in a masked dialog and types it into the sign-on screen itself, so the password never appears in the MCP client's tool calls or results.
 
 For unattended use, tick **Allow MCP clients to open this session** on a saved session that stores a username and password. MCP clients can then find it with `list_saved_sessions` and open it with `create_session` and `profile`; its saved credentials are used for encrypted sign-on, or by `login` without a username and password, and are never returned to the client.

@@ -698,13 +698,35 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 m_globalConnectionStatus->setState(state);
                 m_globalConnectionStatus->setStatusText(session->connectionStatus->statusText());
             }
-            // Update MCP registry with connection status
+            // Readiness requires the completed TN5250 negotiation.
             if (session->mcpControlled && m_mcpServer) {
-                bool isConnected = (state == tn5250::client::TN5250Client::ConnectionState::Connected
-                                 || state == tn5250::client::TN5250Client::ConnectionState::Negotiating);
-                m_mcpServer->updateSessionStatus(session->mcpSessionId, isConnected);
+                using State = tn5250::client::TN5250Client::ConnectionState;
+                using McpState = mcp::McpConnectionState;
+                switch (state) {
+                case State::Connecting:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Connecting);
+                    break;
+                case State::Negotiating:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Negotiating);
+                    break;
+                case State::Connected:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Ready);
+                    break;
+                case State::Error:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Failed);
+                    break;
+                case State::Disconnected:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Disconnected);
+                    break;
+                }
             }
         });
+    connect(session->worker, &tn5250::session::Worker::stoppedByUser, this, [this, session] {
+        if (session->mcpControlled && m_mcpServer) {
+            m_mcpServer->updateSessionStatus(session->mcpSessionId, mcp::McpConnectionState::Disconnected,
+                                              QStringLiteral("Disconnected by user."));
+        }
+    });
     // Automatic reconnect after a dropped connection: show progress in the
     // status bar and let the startup script run again if the session wants it.
     connect(session->worker, &tn5250::session::Worker::reconnectScheduled, this,
@@ -730,6 +752,16 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     connect(session->worker, &tn5250::session::Worker::errorOccurred, this,
         [this, session](const QString &error) {
             logger::Logger::instance()->error(QString("Connection error: %1").arg(error));
+            if (session->mcpControlled && m_mcpServer) {
+                m_mcpServer->updateSessionStatus(session->mcpSessionId,
+                                                  mcp::McpConnectionState::Failed, error);
+                if (session->connectionStatus)
+                    session->connectionStatus->setStatusText(error);
+                const int sessionIndex = m_sessions.indexOf(session);
+                if (sessionIndex >= 0 && sessionIndex == m_activeIndex)
+                    m_globalConnectionStatus->setStatusText(error);
+                return;
+            }
             int idx = m_sessions.indexOf(session);
             if (idx >= 0 && idx != m_activeIndex) {
                 m_tabWidget->setCurrentIndex(idx);
