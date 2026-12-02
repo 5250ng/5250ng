@@ -727,6 +727,7 @@ session::SessionConfig ConnectDialog::getSessionConfig() const {
     config.setTerminalZoomPercent(m_currentConfig.terminalZoomPercent());
     config.setMatchReplaceEnabled(m_currentConfig.matchReplaceEnabled());
     config.setMatchReplaceRules(m_currentConfig.matchReplaceRules());
+    config.setViewOptions(m_currentConfig.viewOptions());
     config.setStartupScriptLinked(m_scriptLinkedCheck->isChecked());
     config.setStartupScriptTrigger(static_cast<session::StartupScriptTrigger>(
         m_scriptTriggerCombo->currentData().toInt()));

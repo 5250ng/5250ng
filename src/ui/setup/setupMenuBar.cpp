@@ -67,6 +67,7 @@ void MainWindow::setupMenuBar() {
             bool readOnly = !m_displayWidget->isReadOnly();
             m_displayWidget->setReadOnly(readOnly);
             m_mcpReadOnlyAction->setChecked(readOnly);
+            persistViewOption(&session::SessionViewOptions::readOnly, readOnly);
         }
     });
     m_mcpReadOnlyAction->setCheckable(true);

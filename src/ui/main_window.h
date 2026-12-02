@@ -236,6 +236,7 @@ class MainWindow : public MainWindowBase {
     void adjustTerminalZoom(Session *session, int steps);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
+    void persistViewOption(session::SessionViewOption option, bool enabled);
     // The tab configuration as Session > Save writes it
     static session::SessionConfig savedConfig(const Session *s);
     // The saved profile of the tab's session as serialized JSON, or empty

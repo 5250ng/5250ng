@@ -572,6 +572,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Keep overlay sized to terminalContainer
     session->terminalContainer->installEventFilter(this);
 
+    const auto &viewOptions = config.viewOptions();
     // MCP-controlled sessions: read-only for user input, but MCP-injected
     // input bypasses the read-only gate via the mcpInjecting flag.
     if (!mcpSessionId.isEmpty()) {
@@ -580,8 +581,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         session->displayWidget->setReadOnly(true);
     }
 
-    // Replay sessions have no peer to answer input: lock the screen
-    if (config.isReplay()) {
+    // Replay sessions have no peer to answer input: lock the screen.
+    if (config.isReplay() || viewOptions.readOnly.value_or(false)) {
         session->displayWidget->setReadOnly(true);
     }
 
@@ -595,7 +596,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             auto &cfg = agent::AgentConfig::instance();
             cfg.load();
             session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
-            setAgentPanelVisible(session, !config.isReplay() && cfg.showPanelForNewSessions());
+            setAgentPanelVisible(session, !config.isReplay() &&
+                viewOptions.agentPanelVisible.value_or(cfg.showPanelForNewSessions()));
             session->agentPanel->setProvider(
                 agent::createConfiguredProvider(cfg, session->agentPanel));
         }
@@ -899,6 +901,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         display->setShowCellGrid(reopened->cellGrid);
         // Keep archived screens available while starting the new connection live.
         *display->screenHistory() = *reopened->history;
+    } else {
+        auto *display = session->displayWidget;
+        if (viewOptions.hotspots.has_value())
+            display->setHotspotsEnabled(*viewOptions.hotspots);
+        if (viewOptions.cursorRules.has_value())
+            display->setShowCursorRules(*viewOptions.cursorRules);
+        if (viewOptions.fieldProtection.has_value())
+            display->setShowFieldProtection(*viewOptions.fieldProtection);
+        if (viewOptions.inputFields.has_value())
+            display->setShowInputFields(*viewOptions.inputFields);
+        if (viewOptions.cellGrid.has_value())
+            display->setShowCellGrid(*viewOptions.cellGrid);
     }
 
     // Match & Replace rules saved with the session (#462)
@@ -1129,10 +1143,37 @@ void MainWindow::refreshAgentProviders() {
     }
 }
 
+void MainWindow::persistViewOption(session::SessionViewOption option, bool enabled) {
+    if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
+        return;
+
+    auto *session = m_sessions[m_activeIndex];
+    session->config.setViewOption(option, enabled);
+    m_currentSession.setViewOption(option, enabled);
+
+    const QString name = session->config.name();
+    if (session->mcpControlled || session->config.isReplay() || name.isEmpty() ||
+        name == "Current Session" || name == "Command Line Session")
+        return;
+
+    session::SessionManager manager;
+    session::SessionConfig saved;
+    if (!manager.loadSession(name, saved))
+        return;
+
+    // Apply just this toggle to the current profile. A second tab or the
+    // Connect dialog may have changed another preference since this tab opened.
+    const auto snapshot = QJsonDocument(saved.toJson()).toJson(QJsonDocument::Compact);
+    saved.setViewOption(option, enabled);
+    if (manager.saveSession(saved) && snapshot == session->profileSnapshot)
+        session->profileSnapshot = QJsonDocument(saved.toJson()).toJson(QJsonDocument::Compact);
+}
+
 void MainWindow::onToggleCursorRules() {
     if (m_displayWidget) {
         m_displayWidget->toggleCursorRules();
         m_cursorRulesAction->setChecked(m_displayWidget->showCursorRules());
+        persistViewOption(&session::SessionViewOptions::cursorRules, m_displayWidget->showCursorRules());
     }
 }
 
@@ -1140,6 +1181,7 @@ void MainWindow::onToggleFieldProtection() {
     if (m_displayWidget) {
         m_displayWidget->toggleFieldProtection();
         m_showFieldProtectionAction->setChecked(m_displayWidget->showFieldProtection());
+        persistViewOption(&session::SessionViewOptions::fieldProtection, m_displayWidget->showFieldProtection());
     }
 }
 
@@ -1147,6 +1189,7 @@ void MainWindow::onToggleInputFields() {
     if (m_displayWidget) {
         m_displayWidget->toggleInputFields();
         m_showInputFieldsAction->setChecked(m_displayWidget->showInputFields());
+        persistViewOption(&session::SessionViewOptions::inputFields, m_displayWidget->showInputFields());
     }
 }
 
@@ -1154,6 +1197,7 @@ void MainWindow::onToggleCellGrid() {
     if (m_displayWidget) {
         m_displayWidget->toggleCellGrid();
         m_showCellGridAction->setChecked(m_displayWidget->showCellGrid());
+        persistViewOption(&session::SessionViewOptions::cellGrid, m_displayWidget->showCellGrid());
     }
 }
 
@@ -1246,6 +1290,8 @@ void MainWindow::syncSessionActions(Session *s) {
         action->setChecked(enabled && checked);
     };
     set(m_hotspotsAction, display, display && display->hotspotsEnabled());
+    m_mcpReadOnlyAction->setEnabled(display && !s->config.isReplay());
+    m_mcpReadOnlyAction->setChecked(display && display->isReadOnly());
     if (m_terminalZoomInAction) m_terminalZoomInAction->setEnabled(s != nullptr);
     if (m_terminalZoomOutAction) m_terminalZoomOutAction->setEnabled(s != nullptr);
     if (m_terminalZoomResetAction) m_terminalZoomResetAction->setEnabled(s != nullptr);
@@ -1317,8 +1363,6 @@ void MainWindow::setActiveSession(int index) {
     m_globalConnectionStatus->setState(state);
     m_globalConnectionStatus->setStatusText(s->connectionStatus->statusText());
     syncSessionActions(s);
-    m_mcpReadOnlyAction->setEnabled(!s->config.isReplay());
-    m_mcpReadOnlyAction->setChecked(m_displayWidget->isReadOnly());
     updateCursorCoordinatesFont();
     updateCursorCoordinates();
 }
