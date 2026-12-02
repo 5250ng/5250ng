@@ -160,6 +160,18 @@ class TestWriteErrorCodeLock : public QObject {
         QCOMPARE(states, QList<KeyboardState>{KeyboardState::ErrorLocked});
     }
 
+    void hidingLocalErrorOverlayOnlyRepaints() {
+        m_widget->setKeyboardState(KeyboardState::Unlocked);
+        m_widget->moveCursor(0, 0);
+        m_widget->dispatchCharacter('A');
+        QCOMPARE(m_widget->operatorErrorCode(), 5);
+        QSignalSpy screenChanges(m_widget, &Q5250ScreenWidget::screenContentsChanged);
+
+        m_widget->beginHostScreenUpdate();
+        QCOMPARE(screenChanges.count(), 0);
+        m_widget->endHostScreenUpdate();
+    }
+
     void hostRefreshPreservesOperatorHelpAndNewMessageLine() {
         m_widget->setKeyboardState(KeyboardState::Unlocked);
         m_widget->moveCursor(0, 0);

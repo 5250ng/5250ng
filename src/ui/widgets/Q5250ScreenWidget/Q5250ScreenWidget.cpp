@@ -77,7 +77,13 @@ Q5250ScreenWidget::Q5250ScreenWidget(QWidget *parent)
     m_blinkTimer->start(m_cursorBlinkRate);
 
     // Connect screen buffer signals
-    connect(m_screenBuffer, &ScreenBuffer::screenChanged, this, &Q5250ScreenWidget::onScreenChanged);
+    connect(m_screenBuffer, &ScreenBuffer::screenChanged, this, [this] {
+        onScreenChanged();
+        if (m_hostScreenUpdateInProgress)
+            m_hostScreenChangePending = true;
+        else
+            emit screenContentsChanged();
+    });
     connect(m_screenBuffer, &ScreenBuffer::cursorMoved, this, &Q5250ScreenWidget::onCursorMoved);
 
     // Setup integrated input handling
