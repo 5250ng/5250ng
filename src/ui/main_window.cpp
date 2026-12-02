@@ -699,10 +699,11 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 // it before processing the first presentation of a retry.
                 if (state == State::Disconnected || (state == State::Connecting && previousState == State::Error)) {
                     if (session->displayWidget && session->displayWidget->screenBuffer()) {
-                        session->displayWidget->screenBuffer()->clear();
-                        session->displayWidget->screenBuffer()->clearFields();
-                        session->displayWidget->invalidateLiveHistorySnapshot();
+                        // Unlock first so restoring a saved operator-error line
+                        // cannot put an old row back into the cleared screen.
                         session->displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+                        session->displayWidget->screenBuffer()->clear();
+                        session->displayWidget->invalidateLiveHistorySnapshot();
                         session->displayWidget->updateScreen();
                     }
                 }

@@ -262,6 +262,10 @@ class TestMenuCheckState : public QObject {
 
         screen->setKeyboardState(ui::widgets::KeyboardState::Locked);
         QVERIFY(state->text().contains("X SYSTEM"));
+        screen->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        screen->setErrorLineRow(1);
+        screen->dispatchCharacter('a');
+        QVERIFY(state->text().contains("X ERR 0005"));
         firstPeer->disconnectFromHost();
         QTRY_COMPARE(state->text(), QString());
         QVERIFY(system->isHidden());
