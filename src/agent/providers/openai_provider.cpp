@@ -154,11 +154,10 @@ void OpenAiProvider::sendRequest(bool includeTools) {
 
     QNetworkRequest request(m_endpoint);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setTransferTimeout(kInferenceTransferTimeoutMs);
     if (m_local) {
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                              QNetworkRequest::SameOriginRedirectPolicy);
-        if (!includeTools)
-            request.setTransferTimeout(120000);
     }
     if (!m_local && m_authMethod) {
         m_authMethod->applyAuth(request);

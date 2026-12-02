@@ -96,6 +96,7 @@ void ScriptGeneratorSubagent::sendAnthropicRequest(
     QNetworkRequest request(
         QUrl("https://api.anthropic.com/v1/messages"));
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setTransferTimeout(kInferenceTransferTimeoutMs);
     request.setRawHeader("anthropic-version", "2023-06-01");
     if (m_authMethod) {
         m_authMethod->applyAuth(request);
@@ -182,6 +183,7 @@ void ScriptGeneratorSubagent::sendOpenAiRequest(
     QNetworkRequest request(local || !m_endpoint.isEmpty()
         ? m_endpoint : OpenAiProvider::defaultChatEndpoint());
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setTransferTimeout(kInferenceTransferTimeoutMs);
     if (local) {
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                              QNetworkRequest::SameOriginRedirectPolicy);

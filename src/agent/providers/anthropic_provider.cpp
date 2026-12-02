@@ -109,6 +109,7 @@ void AnthropicProvider::sendRequest() {
 
     QNetworkRequest request(QUrl("https://api.anthropic.com/v1/messages"));
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setTransferTimeout(kInferenceTransferTimeoutMs);
     request.setRawHeader("anthropic-version", "2023-06-01");
     if (m_authMethod) {
         m_authMethod->applyAuth(request);

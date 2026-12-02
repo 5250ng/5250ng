@@ -1071,6 +1071,12 @@ bool SettingsDialog::savedTokenMatchesOAuthFields(const QString &providerId, QDa
 }
 
 void SettingsDialog::onOAuthSignInClicked() {
+    if (m_activeOAuth) {
+        finishOAuthSignIn();
+        updateOAuthStatus();
+        return;
+    }
+
     const auto oauthCfg = oauthFields();
     if (!oauthCfg.hasTokenTarget() || oauthCfg.authorizationEndpoint.isEmpty()) {
         qt_ui_style::StyledMessageBox::warning(this, "OAuth Sign In",
@@ -1082,9 +1088,8 @@ void SettingsDialog::onOAuthSignInClicked() {
 
     m_activeOAuth = new agent::OAuthAuth(oauthCfg, providerId, this);
 
-    m_oauthSignInBtn->setEnabled(false);
-    m_oauthSignInBtn->setText("Waiting for browser...");
-    m_oauthStatusLabel->setText("Opening browser...");
+    m_oauthSignInBtn->setText("Cancel Sign In");
+    m_oauthStatusLabel->setText("Waiting for browser…");
 
     connect(m_activeOAuth, &agent::AuthMethod::authenticationSucceeded, this, [this, providerId]() {
         finishOAuthSignIn(/*deferDeletion=*/true);
