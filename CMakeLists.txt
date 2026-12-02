@@ -1195,6 +1195,15 @@ if(BUILD_TESTS)
     target_link_libraries(test_infowindow_theme PRIVATE tn5250_core Qt6::Test)
     add_test(NAME test_infowindow_theme COMMAND test_infowindow_theme)
 
+    # IBM InfoWindow II selection fill is translucent border yellow (issue #488)
+    add_executable(test_infowindow_selection_color
+        tests/unit/test_infowindow_selection_color.cpp
+        src/ui/themes/terminal_theme_manager.cpp
+        src/ui/themes/themes.qrc
+    )
+    target_link_libraries(test_infowindow_selection_color PRIVATE tn5250_core Qt6::Test)
+    add_test(NAME test_infowindow_selection_color COMMAND test_infowindow_selection_color)
+
     # Settings 5250 Theme page Apply of built-in themes (issue #390)
     add_executable(test_theme_editor_apply
         tests/integration/test_theme_editor_apply.cpp
