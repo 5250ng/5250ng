@@ -103,11 +103,10 @@ void SessionSettingsDialog::setupUI() {
     connect(applyAllBtn, &QPushButton::clicked, this, &SessionSettingsDialog::onApplyToAll);
     connect(applyBtn, &QPushButton::clicked, this, &SessionSettingsDialog::onApply);
 
-    // Shown instead of the buttons when embedded in SettingsDialog, whose
-    // Save applies the theme to the open sessions only
+    // Shown instead of the buttons when embedded in SettingsDialog.
     m_embeddedNote = new QLabel(
-        tr("Save applies this theme to the sessions open now only. It is not saved as a "
-           "default: new sessions use the theme set in their profile."),
+        tr("Save applies this theme to open sessions and updates their saved profiles. "
+           "New sessions use the theme in their own profile."),
         this);
     m_embeddedNote->setWordWrap(true);
     m_embeddedNote->setVisible(false);

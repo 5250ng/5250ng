@@ -545,6 +545,7 @@ if(BUILD_TESTS)
 
     add_tn5250_test(test_shortcut_override tests/unit/test_shortcut_override.cpp)
     add_tn5250_test(test_auto_enter_aid tests/unit/test_auto_enter_aid.cpp)
+    add_tn5250_test(test_signed_numeric_field tests/unit/test_signed_numeric_field.cpp)
     add_tn5250_test(test_keyboard_mapping tests/unit/test_keyboard_mapping.cpp)
     add_tn5250_test(test_macro_chords tests/unit/test_macro_chords.cpp)
     add_tn5250_test(test_popup_choice_filter tests/unit/test_popup_choice_filter.cpp)
@@ -954,6 +955,17 @@ if(BUILD_TESTS)
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_connect_dialog_tls_fields
              COMMAND test_connect_dialog_tls_fields)
+    add_executable(test_connect_dialog_match_replace
+        tests/unit/test_connect_dialog_match_replace.cpp
+        src/ui/dialogs/connect_dialog.cpp
+        src/ui/dialogs/script_editor_window.cpp
+        src/ui/dialogs/script_editor_dialog.cpp
+        src/ui/themes/terminal_theme_manager.cpp
+    )
+    target_link_libraries(test_connect_dialog_match_replace PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_connect_dialog_match_replace
+             COMMAND test_connect_dialog_match_replace)
     add_executable(test_connect_dialog_device_size
         tests/unit/test_connect_dialog_device_size.cpp
         src/ui/dialogs/connect_dialog.cpp
