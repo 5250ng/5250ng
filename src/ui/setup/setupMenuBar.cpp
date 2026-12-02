@@ -127,6 +127,21 @@ void MainWindow::setupMenuBar() {
     m_hotspotsAction = viewMenu->addAction("&Hotspots", this, &MainWindow::onToggleHotspots);
     m_hotspotsAction->setCheckable(true);
     viewMenu->addSeparator();
+    auto addZoomAction = [this, viewMenu](const QString &label, const char *name,
+                                          int steps) {
+        QAction *action = viewMenu->addAction(label, this, [this, steps]() {
+            if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
+                return;
+            adjustTerminalZoom(m_sessions[m_activeIndex], steps);
+        });
+        action->setObjectName(QString::fromLatin1(name));
+        action->setEnabled(false);
+        return action;
+    };
+    m_terminalZoomInAction = addZoomAction(tr("Zoom &In"), "terminalZoomIn", 1);
+    m_terminalZoomOutAction = addZoomAction(tr("Zoom &Out"), "terminalZoomOut", -1);
+    m_terminalZoomResetAction = addZoomAction(tr("&Reset Zoom"), "terminalZoomReset", 0);
+    viewMenu->addSeparator();
     m_agentPanelAction = viewMenu->addAction("&Agent Panel", this, &MainWindow::onToggleAgentPanel);
     m_agentPanelAction->setCheckable(true);
     m_agentPanelAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A));

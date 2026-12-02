@@ -724,6 +724,7 @@ session::SessionConfig ConnectDialog::getSessionConfig() const {
     config.setStartupScriptPath(m_currentConfig.startupScriptPath());
     // Match & Replace has no field here: keep the loaded session's rules,
     // or Connect and Save would drop them (#462)
+    config.setTerminalZoomPercent(m_currentConfig.terminalZoomPercent());
     config.setMatchReplaceEnabled(m_currentConfig.matchReplaceEnabled());
     config.setMatchReplaceRules(m_currentConfig.matchReplaceRules());
     config.setStartupScriptLinked(m_scriptLinkedCheck->isChecked());
