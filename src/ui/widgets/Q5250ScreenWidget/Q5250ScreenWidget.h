@@ -243,6 +243,8 @@ class Q5250ScreenWidget : public QWidget {
     void cellSizeChanged();
     void keyRecorded(int key, Qt::KeyboardModifiers mods, const QString &text);
     void aidKeyRecorded(uint8_t aidByte);
+    void displayedScreenRecorded(const QString &text, int rows, int cols);
+    void sessionKeyUsed(const QString &description);
 
   protected:
     bool event(QEvent *event) override;

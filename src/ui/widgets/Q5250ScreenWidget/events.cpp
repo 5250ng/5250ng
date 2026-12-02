@@ -243,6 +243,8 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
     using core::MappedAction;
     if (m_keyboardState == KeyboardState::ErrorLocked && !acceptsInput(action))
         return;
+    if (action != MappedAction::None)
+        emit sessionKeyUsed(core::KeyboardMapping::actionName(action));
 
     // PF1..PF24 are AID keys sent to the host.
     if (action >= MappedAction::PF1 && action <= MappedAction::PF24) {
@@ -724,6 +726,12 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         QPoint cursor = m_screenBuffer->cursorPosition();
         int row = cursor.y();
         int col = cursor.x();
+
+        // A log consumer only receives the display-safe character description.
+        const bool hidden = m_screenBuffer->attributes(row, col).nonDisplay;
+        const QChar typed = m_codePage.toUnicode(firstByte);
+        emit sessionKeyUsed(hidden ? QStringLiteral("[redacted]")
+                                   : typed.isPrint() ? QString(typed) : QStringLiteral("[control]"));
 
         if (m_screenBuffer->isProtected(row, col)) {
             raiseOperatorError(OperatorError::Protected);

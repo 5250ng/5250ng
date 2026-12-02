@@ -31,6 +31,7 @@ class SessionLogger : public QObject {
 
   public:
     enum Verbosity { ScreensOnly, ScreensAndKeys, FullProtocol };
+    static constexpr auto kVerbositySetting = "session/logVerbosity";
 
     explicit SessionLogger(QObject *parent = nullptr);
     ~SessionLogger();
@@ -47,7 +48,7 @@ class SessionLogger : public QObject {
     void logScreenTransition(const QString &screenText, int rows, int cols);
     void logKeystroke(const QString &description);
     void logAIDKey(const QString &keyName);
-    void logProtocolData(const QByteArray &data, bool inbound);
+    void logProtocolData(qsizetype bytes, bool inbound);
     void logEvent(const QString &event);
 
     Verbosity verbosity() const { return m_verbosity; }

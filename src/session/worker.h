@@ -48,6 +48,7 @@ class Worker : public QObject {
     void errorOccurred(const QString &error);
     void stateChanged(tn5250::client::TN5250Client::ConnectionState state);
     void appData(const QByteArray &data);
+    void applicationBytesQueued(qsizetype bytes);
     // Emitted by replay sessions once the last captured record was delivered.
     void replayFinished();
     // Emitted when a dropped session will be reconnected automatically.

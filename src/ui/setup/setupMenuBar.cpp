@@ -16,6 +16,7 @@
 
 #include "../main_window.h"
 #include "logger/logger.h"
+#include <QActionGroup>
 #include <QComboBox>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -161,6 +162,24 @@ void MainWindow::setupMenuBar() {
     m_cursorRulesAction->setCheckable(true);
     m_sessionLoggingAction = toolsMenu->addAction("Session &Logging", this, &MainWindow::onToggleSessionLogging);
     m_sessionLoggingAction->setCheckable(true);
+    auto *logDetail = toolsMenu->addMenu(tr("Session Log Detail"));
+    auto *logModes = new QActionGroup(logDetail);
+    using Log = core::SessionLogger;
+    const int stored = QSettings().value(Log::kVerbositySetting, Log::ScreensAndKeys).toInt();
+    const int selected = stored >= Log::ScreensOnly && stored <= Log::FullProtocol
+        ? stored : Log::ScreensAndKeys;
+    auto addLogMode = [&](const QString &label, Log::Verbosity level) {
+        QAction *mode = logDetail->addAction(label);
+        mode->setCheckable(true);
+        logModes->addAction(mode);
+        mode->setChecked(level == selected);
+        connect(mode, &QAction::triggered, this, [level]() {
+            QSettings().setValue(Log::kVerbositySetting, int(level));
+        });
+    };
+    addLogMode(tr("Screens"), Log::ScreensOnly);
+    addLogMode(tr("Screens and keys"), Log::ScreensAndKeys);
+    addLogMode(tr("Screens, keys and protocol sizes"), Log::FullProtocol);
     toolsMenu->addSeparator();
     m_virtualKeyboardAction = toolsMenu->addAction("Virtual &Keyboard",
         this, &MainWindow::onToggleVirtualKeyboard);
