@@ -102,6 +102,44 @@ class TestAgentClear : public QObject {
         QVERIFY(provider.cancels >= 1);
     }
 
+    void stopCancelsWorkAndPreservesTheConversation() {
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        panel.appendAssistantMessage("An earlier reply");
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        auto *stop = findButton(panel, "Stop");
+        QVERIFY(input && stop);
+        QVERIFY(!stop->isEnabled());
+        input->setPlainText("Run a sample wait");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(!input->isEnabled() && stop->isEnabled());
+
+        agent::ToolCall call;
+        call.id = "pending-wait";
+        call.name = agent::kToolRunScript;
+        call.arguments = R"({"script":"WAIT 300"})";
+        emit provider.toolCallReceived(call);
+        auto *run = findButton(panel, "Run Script");
+        QVERIFY(run);
+        run->click();
+        stop->click();
+        QTest::qWait(350);
+
+        QCOMPARE(provider.cancels, 1);
+        QCOMPARE(provider.cleared, 0);
+        QVERIFY(provider.results.isEmpty());
+        QVERIFY(input->isEnabled() && !stop->isEnabled());
+        const QString transcript = panel.findChild<QTextBrowser *>()->toPlainText();
+        QVERIFY(transcript.contains("An earlier reply"));
+        QVERIFY(transcript.contains("Run a sample wait"));
+        QVERIFY(transcript.contains("Stopped"));
+    }
+
     void refreshingCredentialsRetainsTheExistingConversation() {
         auto &config = agent::AgentConfig::instance();
         config.setActiveProviderId("openai");

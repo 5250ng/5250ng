@@ -90,7 +90,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    // --- Header with title + clear button ---
+    // --- Header ---
     auto *headerLayout = new QHBoxLayout();
     headerLayout->setContentsMargins(6, 6, 6, 6);
     headerLayout->setSpacing(4);
@@ -100,6 +100,19 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     headerLayout->addWidget(m_headerLabel);
 
     headerLayout->addStretch();
+
+    m_stopButton = new QPushButton("Stop", this);
+    m_stopButton->setFixedHeight(22);
+    m_stopButton->setStyleSheet("font-size: 11px; padding: 2px 8px;");
+    m_stopButton->setToolTip("Stop the current response and any running tool.");
+    m_stopButton->setEnabled(false);
+    connect(m_stopButton, &QPushButton::clicked, this, [this] {
+        cancelActiveWork();
+        removeThinkingIndicator();
+        appendToolStatus("Stopped");
+        setInputEnabled(true);
+    });
+    headerLayout->addWidget(m_stopButton);
 
     m_clearButton = new QPushButton("Clear", this);
     m_clearButton->setFixedHeight(22);
@@ -114,23 +127,9 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
         m_collapsibleBlocks.clear();
         m_copyableContent.clear();
         m_thinkingTimer->stop();
-        // Nothing from the cleared conversation may answer afterwards: drop
-        // the pending tool call before stopping the runner (stop() reports
-        // finished synchronously, which would send its result), and abort
-        // the provider's request in flight, whose reply could otherwise be
-        // shown, or run as a tool call, in the new conversation
-        m_pendingToolCall.reset();
-        m_pendingAuthMessage.reset();
-        if (m_scriptRunner && m_scriptRunner->isRunning())
-            m_scriptRunner->stop();
-        disconnectScriptGeneration();
-        if (m_scriptGenerator)
-            m_scriptGenerator->cancel();
-        m_toolCallBar->setVisible(false);
-        if (m_provider) {
-            m_provider->cancel();
+        cancelActiveWork();
+        if (m_provider)
             m_provider->clearHistory();
-        }
         setInputEnabled(true);
     });
     headerLayout->addWidget(m_clearButton);
@@ -307,6 +306,7 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
         m_toolCallBar->hide();
         removeThinkingIndicator();
         m_inputField->setEnabled(true);
+        m_stopButton->setEnabled(false);
     }
     m_provider = provider;
     if (m_provider) {
@@ -363,6 +363,7 @@ void QAgentPanelWidget::refreshProviderSettings() {
         removeThinkingIndicator();
         appendError("Authentication settings changed. Send the message again.");
         m_inputField->setEnabled(true);
+        m_stopButton->setEnabled(false);
     }
     m_providerSettingsPending = true;
     if (m_inputField->isEnabled() && !m_pendingToolCall)
@@ -1891,6 +1892,21 @@ void QAgentPanelWidget::removeThinkingIndicator() {
 // Input state
 // ---------------------------------------------------------------------------
 
+void QAgentPanelWidget::cancelActiveWork() {
+    // Drop the pending call before stopping the runner: it emits finished
+    // synchronously and would otherwise send a result to the provider.
+    m_pendingToolCall.reset();
+    m_pendingAuthMessage.reset();
+    if (m_scriptRunner && m_scriptRunner->isRunning())
+        m_scriptRunner->stop();
+    disconnectScriptGeneration();
+    if (m_scriptGenerator)
+        m_scriptGenerator->cancel();
+    m_toolCallBar->hide();
+    if (m_provider)
+        m_provider->cancel();
+}
+
 void QAgentPanelWidget::setInputEnabled(bool enabled) {
     if (enabled && m_providerSettingsPending) {
         // A provider can report partial text and an error in the same reply.
@@ -1907,6 +1923,7 @@ void QAgentPanelWidget::setInputEnabled(bool enabled) {
     }
 
     m_inputField->setEnabled(enabled);
+    m_stopButton->setEnabled(!enabled);
 }
 
 void QAgentPanelWidget::adjustFontSize(int delta) {

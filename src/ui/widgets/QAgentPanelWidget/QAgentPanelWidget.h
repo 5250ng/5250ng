@@ -64,6 +64,7 @@ class QAgentPanelWidget : public QWidget {
 
   private:
     void setInputEnabled(bool enabled);
+    void cancelActiveWork();
     void applyProviderSettings();
     void submitMessage();
     void adjustFontSize(int delta);
@@ -101,6 +102,7 @@ class QAgentPanelWidget : public QWidget {
     void onReadRegionToolCall(const agent::ToolCall &call);
 
     QLabel *m_headerLabel;
+    QPushButton *m_stopButton;
     QPushButton *m_clearButton;
     QTextBrowser *m_chatHistory;
     QList<std::function<QString()>> m_transcriptEntries;
