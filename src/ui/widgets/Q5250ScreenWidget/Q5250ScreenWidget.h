@@ -95,6 +95,7 @@ class Q5250ScreenWidget : public QWidget {
     bool importHistoryJson(const QString &path, QString &error);
     bool isViewingHistory() const { return m_historyIndex >= 0; }
     int historyIndex() const { return m_historyIndex; }
+    bool canBrowseHistoryBack() const;
     void historyBack();
     void historyForward();
     void viewHistoryScreen(int index);

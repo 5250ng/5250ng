@@ -20,6 +20,13 @@
 #include <QPointer>
 #include <QtUiStyle/StyledMessageBox.h>
 
+void MainWindow::syncHistoryActions(const ui::widgets::Q5250ScreenWidget *display) {
+    m_historyBackAction->setEnabled(display && display->canBrowseHistoryBack());
+    const bool browsing = display && display->isViewingHistory();
+    m_historyForwardAction->setEnabled(browsing);
+    m_historyExitAction->setEnabled(browsing);
+}
+
 void MainWindow::onHistoryBack() {
     if (m_displayWidget)
         m_displayWidget->historyBack();

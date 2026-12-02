@@ -356,7 +356,6 @@ set(UI_SOURCES
     src/ui/actions/onCurrentTabChanged.cpp
     src/ui/actions/onDisconnect.cpp
     src/ui/actions/onLogMessage.cpp
-    src/ui/actions/onNewSession.cpp
     src/ui/actions/onOpenSettings.cpp
     src/ui/actions/onQuickOpenChanged.cpp
     src/ui/actions/onQuickTheme.cpp
