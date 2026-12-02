@@ -28,7 +28,7 @@ namespace tn5250::client {
 
 using telnet::TelnetOption;
 
-TN5250Client::TN5250Client(QObject *parent) : QObject(parent), m_socket(nullptr), m_sslSocket(nullptr), m_tcpSocket(nullptr), m_useTLS(false), m_tlsStarted(false), m_state(ConnectionState::Disconnected), m_port(23), m_deviceName("IBM-3179-2"), m_inSubnegotiation(false), m_currentSubnegotiation(TelnetOption::TRANSMIT_BINARY), m_handshakeComplete(false), m_binaryNegotiated(false), m_eorNegotiated(false), m_terminalTypeSent(false) {}
+TN5250Client::TN5250Client(QObject *parent) : QObject(parent), m_socket(nullptr), m_sslSocket(nullptr), m_tcpSocket(nullptr), m_useTLS(false), m_tlsStarted(false), m_state(ConnectionState::Disconnected), m_port(23), m_deviceName("IBM-3179-2"), m_handshakeComplete(false), m_binaryNegotiated(false), m_eorNegotiated(false), m_terminalTypeSent(false) {}
 
 TN5250Client::~TN5250Client() { disconnectFromHost(); }
 
@@ -51,10 +51,9 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
     m_deviceNameSent = false;
     m_optionsHim.clear();
     m_optionsUs.clear();
-    m_receiveBuffer.clear();
+    m_telnetReader.reset();
     m_recordBuffer.clear();
     m_handshakeBuffer.clear();
-    m_inSubnegotiation = false;
 
     setState(ConnectionState::Connecting);
 

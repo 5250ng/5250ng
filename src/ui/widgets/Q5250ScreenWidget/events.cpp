@@ -226,9 +226,8 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
     }
 
     // Unmapped chord: treat as character input (EBCDIC-encoded to the host).
-    LOG_DEBUG(QString("[Q5250Widget] keyPressEvent: key=0x%1 mod=0x%2 text='%3'")
-        .arg(event->key(), 0, 16).arg(static_cast<int>(event->modifiers()), 0, 16)
-        .arg(event->text()));
+    LOG_DEBUG(QString("[Q5250Widget] keyPressEvent: character input length=%1 mods=0x%2")
+        .arg(event->text().size()).arg(static_cast<int>(event->modifiers()), 0, 16));
     processKeyEvent(event);
     QWidget::keyPressEvent(event);
 }
