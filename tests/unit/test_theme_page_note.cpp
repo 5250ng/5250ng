@@ -126,12 +126,24 @@ class TestThemePageNote : public QObject {
         bool framed = false;
         bool usesQtPicker = false;
         QTimer::singleShot(0, &editor, [&] {
-            auto *picker = editor.findChild<QColorDialog *>();
-            if (!picker) return;
-            framed = picker->isWindow() && !picker->windowFlags().testFlag(Qt::FramelessWindowHint);
-            usesQtPicker = picker->testOption(QColorDialog::DontUseNativeDialog);
-            picker->setCurrentColor(accepted);
-            picker->accept();
+            for (auto *dialog : editor.findChildren<QDialog *>()) {
+                if (!dialog->isWindow() || !dialog->isVisible()) continue;
+                auto *picker = qobject_cast<QColorDialog *>(dialog);
+                if (!picker) {
+                    dialog->reject();
+                    return;
+                }
+                framed = !picker->windowFlags().testFlag(Qt::FramelessWindowHint);
+                usesQtPicker = picker->testOption(QColorDialog::DontUseNativeDialog);
+                picker->setCurrentColor(accepted);
+                picker->accept();
+                return;
+            }
+        });
+        QTimer::singleShot(2000, &editor, [&] {
+            for (auto *dialog : editor.findChildren<QDialog *>()) {
+                if (dialog->isWindow()) dialog->reject();
+            }
         });
         swatch->click();
         QVERIFY(framed);
