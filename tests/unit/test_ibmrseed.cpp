@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "network/hostserver/password_encrypt.h"
+#include "core/codepage.h"
 #include "network/tn5250_qt/client/ibmrseed.h"
 #include "logger/logger.h"
 #include <QByteArray>
@@ -27,6 +28,9 @@ class TestIBMRSeed : public QObject {
 
   private slots:
     void testRFC4777Vector();
+    void testSha1Substitute();
+    void testSha512Substitute_data();
+    void testSha512Substitute();
     void testJTOpenVectors_data();
     void testJTOpenVectors();
     void testEscapeNewEnviron();
@@ -46,6 +50,44 @@ void TestIBMRSeed::testRFC4777Vector() {
                                                   serverSeed, clientSeed);
 
     QCOMPARE(result.toHex(), expected.toHex());
+}
+
+void TestIBMRSeed::testSha1Substitute() {
+    using tn5250::client::PasswordSubstitute;
+    const core::CodePage cp(core::CodePage::ID::CP037);
+    const auto server = QByteArray::fromHex("3e3a71c78795e5f5");
+    const auto client = QByteArray::fromHex("b1c806d5d377d994");
+    // RFC 4777 §5.2, including case-sensitive password and padded user ID.
+    QCOMPARE(IBMRSeed::substitutePassword(PasswordSubstitute::Sha1, "user123", "AbCdEfGh123?+",
+                                          server, client, cp).toHex(),
+             QByteArray("e7fab5f034beda42e91f439dd07532a24140e3dd"));
+    QVERIFY(IBMRSeed::substitutePassword(PasswordSubstitute::Sha1, "user123", "AbCdEfGh123?+",
+                                         server.chopped(1), client, cp).isEmpty());
+    QVERIFY(IBMRSeed::substitutePassword(PasswordSubstitute::Des, "user123", "AbCdEfGh123?+",
+                                         server, client, cp).isEmpty());
+}
+
+void TestIBMRSeed::testSha512Substitute_data() {
+    QTest::addColumn<QString>("password");
+    QTest::addColumn<QByteArray>("expected");
+    // Generated with IBM JTOpen 21.0.7 using synthetic passwords and seeds.
+    QTest::newRow("Unicode password") << QStringLiteral("SyntheticÅ8") << QByteArray(
+        "ce801fec3d98d106a3ab34541bf2f4c156213d33fa3fed5522e559f6814d7f810"
+        "a422fa5cb9609a79d27ce54a908796f4a4e58a24a995cdff6d03eea6e9113e8");
+    QTest::newRow("short password salt padding") << QStringLiteral("Å7") << QByteArray(
+        "a49a4636ed0c54ca91de3c15af50c20be8b81b43291e26d8aa26ad0954d8c432"
+        "1f9636e040eec33dfea50d3f219e856cc67ac9efc2316a44bb9eb827dc2e7a42");
+}
+
+void TestIBMRSeed::testSha512Substitute() {
+    using tn5250::client::PasswordSubstitute;
+    QFETCH(QString, password);
+    QFETCH(QByteArray, expected);
+    const core::CodePage cp(core::CodePage::ID::CP037);
+    const auto server = QByteArray::fromHex("4142434445464748");
+    const auto client = QByteArray::fromHex("5152535455565758");
+    QCOMPARE(IBMRSeed::substitutePassword(PasswordSubstitute::Sha512, "testuser", password,
+                                          server, client, cp).toHex(), expected);
 }
 
 void TestIBMRSeed::testEscapeNewEnviron() {

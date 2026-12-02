@@ -49,6 +49,7 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
     m_eorNegotiated = false;
     m_terminalTypeSent = false;
     m_deviceNameSent = false;
+    m_deviceNameRetries = 0;
     m_optionsHim.clear();
     m_optionsUs.clear();
     m_telnetReader.reset();

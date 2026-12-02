@@ -16,6 +16,7 @@
 
 #include "logger/logger.h"
 #include "network/tn5250_qt/client/client.h"
+#include "network/tn5250_qt/client/ibmrseed.h"
 #include "session/worker.h"
 #include <QScopeGuard>
 #include <QTcpServer>
@@ -77,6 +78,27 @@ class TestTelnetOptionState : public QObject {
     }
 
     static QByteArray cmd(char c, char opt) { return QByteArray() + IAC + c + opt; }
+
+    static QByteArray environValue(const QByteArray &frame, const char *name) {
+        const auto key = QByteArray() + '\x03' + name + '\x01';
+        const qsizetype start = frame.indexOf(key);
+        if (start < 0)
+            return {};
+        QByteArray value;
+        for (qsizetype i = start + key.size(); i < frame.size(); ++i) {
+            const char ch = frame[i];
+            if (ch == '\0' || ch == '\x03' || (ch == IAC && (i + 1 >= frame.size() || frame[i + 1] != IAC)))
+                break;
+            if (ch == '\x02' || ch == IAC) {
+                if (++i >= frame.size())
+                    break;
+                value.append(frame[i]);
+            } else {
+                value.append(ch);
+            }
+        }
+        return value;
+    }
 
   private slots:
     void init() {
@@ -199,6 +221,62 @@ class TestTelnetOptionState : public QObject {
         m_peer->write(header + '\x00' + "USER" + end);
         reply = readUntil(end);
         QVERIFY(reply.contains(user + "TESTUSER"));
+    }
+
+    void autoSignOnSubstitutesAndStartupVariables_data() {
+        QTest::addColumn<int>("method");
+        QTest::addColumn<int>("length");
+        QTest::newRow("QPWDLVL 2/3") << 2 << 20;
+        QTest::newRow("QPWDLVL 4") << 4 << 64;
+    }
+
+    void autoSignOnSubstitutesAndStartupVariables() {
+        using namespace tn5250::client;
+        QFETCH(int, method);
+        QFETCH(int, length);
+        const auto substitute = static_cast<PasswordSubstitute>(method);
+        const QString user = QStringLiteral("testuser");
+        const QString password = QStringLiteral("SyntheticÅ8");
+        m_client->setCredentials(user, password);
+        m_client->setSignOnOptions({substitute, "SYNTHLIB", "SYNTHMENU", "SYNTHPGM", "ukb"});
+
+        const auto header = QByteArray() + IAC + SB + NEW_ENVIRON + '\x01';
+        const auto end = QByteArray() + IAC + SE;
+        const auto serverSeed = QByteArray::fromHex("00010203ff454647");
+        m_peer->write(header + '\x03' + "IBMRSEED" + IBMRSeed::escapeNewEnviron(serverSeed) +
+                      '\x03' + "IBMSUBSPW" + '\0' + '\x03' + end);
+        const auto reply = readUntil(end);
+        const auto clientSeed = environValue(reply, "IBMRSEED");
+        const auto actual = environValue(reply, "IBMSUBSPW");
+        QCOMPARE(clientSeed.size(), 8);
+        QCOMPARE(actual.size(), length);
+        QCOMPARE(actual, IBMRSeed::substitutePassword(substitute, user, password, serverSeed, clientSeed,
+                                                      core::CodePage(core::CodePage::ID::CP037)));
+        QCOMPARE(environValue(reply, "IBMCURLIB"), QByteArray("SYNTHLIB"));
+        QCOMPARE(environValue(reply, "IBMIMENU"), QByteArray("SYNTHMENU"));
+        QCOMPARE(environValue(reply, "IBMPROGRAM"), QByteArray("SYNTHPGM"));
+        QCOMPARE(environValue(reply, "KBDTYPE"), QByteArray("UKB"));
+        QVERIFY(!reply.contains(password.toUtf8()));
+    }
+
+    void autoSignOnRetriesOnlyTheDeviceName() {
+        m_client->setDeviceName("ABCDEFGHI1");
+        const auto header = QByteArray() + IAC + SB + NEW_ENVIRON + '\x01';
+        const auto end = QByteArray() + IAC + SE;
+        m_peer->write(header + end);
+        QCOMPARE(environValue(readUntil(end), "DEVNAME"), QByteArray("ABCDEFGHI1"));
+
+        const auto retry = header + '\x03' + "DEVNAME" + end;
+        const auto replyHeader = QByteArray() + IAC + SB + NEW_ENVIRON + '\0';
+        const auto deviceVariable = QByteArray() + '\x03' + "DEVNAME" + '\x01';
+        m_peer->write(retry);
+        QCOMPARE(readUntil(end), replyHeader + deviceVariable + "ABCDEFGHI2" + end);
+        m_peer->write(retry);
+        QCOMPARE(readUntil(end), replyHeader + deviceVariable + "ABCDEFGHI3" + end);
+        m_peer->write(header + end);
+        const auto full = readUntil(end);
+        QCOMPARE(environValue(full, "DEVNAME"), QByteArray("ABCDEFGHI3"));
+        QVERIFY(full.contains("KBDTYPE"));
     }
 
     void inboundDiagnosticsOmitPayload() {

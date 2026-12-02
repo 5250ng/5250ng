@@ -24,7 +24,7 @@ namespace session {
 
 SessionConfig::SessionConfig(QObject *parent) : QObject(parent), m_name("New Session"), m_hostname(""), m_port(23), m_useTLS(false), m_deviceType("IBM-3179-2"), m_deviceName(""), m_screenRows(24), m_screenCols(80), m_codePage(core::CodePage::ID::CP037), m_terminalThemeId(ui::themes::defaultTerminalThemeId()) {}
 
-SessionConfig::SessionConfig(const SessionConfig &other) : QObject(other.parent()), m_name(other.m_name), m_hostname(other.m_hostname), m_port(other.m_port), m_useTLS(other.m_useTLS), m_allowInvalidCertificates(other.m_allowInvalidCertificates), m_deviceType(other.m_deviceType), m_deviceName(other.m_deviceName), m_screenRows(other.m_screenRows), m_screenCols(other.m_screenCols), m_codePage(other.m_codePage), m_terminalThemeId(other.m_terminalThemeId), m_terminalZoomPercent(other.m_terminalZoomPercent), m_startupScriptSource(other.m_startupScriptSource), m_startupScriptName(other.m_startupScriptName), m_startupScriptPath(other.m_startupScriptPath), m_startupScriptLinked(other.m_startupScriptLinked), m_startupScriptTrigger(other.m_startupScriptTrigger), m_startupScriptOnReconnect(other.m_startupScriptOnReconnect), m_sessionVariables(other.m_sessionVariables), m_username(other.m_username), m_password(other.m_password), m_mcpAllowed(other.m_mcpAllowed), m_pcCommandPolicy(other.m_pcCommandPolicy), m_connectTimeoutSeconds(other.m_connectTimeoutSeconds), m_keepaliveIntervalSeconds(other.m_keepaliveIntervalSeconds), m_autoReconnect(other.m_autoReconnect), m_autoReconnectDelaySeconds(other.m_autoReconnectDelaySeconds), m_autoReconnectMaxAttempts(other.m_autoReconnectMaxAttempts), m_tlsCaCertificateFile(other.m_tlsCaCertificateFile), m_tlsClientCertificateFile(other.m_tlsClientCertificateFile), m_tlsClientKeyFile(other.m_tlsClientKeyFile), m_replayPcapFile(other.m_replayPcapFile), m_selectedReplay(other.m_selectedReplay), m_replayGeometryOverride(other.m_replayGeometryOverride), m_matchReplaceEnabled(other.m_matchReplaceEnabled), m_matchReplaceRules(other.m_matchReplaceRules) {}
+SessionConfig::SessionConfig(const SessionConfig &other) : QObject(other.parent()), m_name(other.m_name), m_hostname(other.m_hostname), m_port(other.m_port), m_useTLS(other.m_useTLS), m_allowInvalidCertificates(other.m_allowInvalidCertificates), m_deviceType(other.m_deviceType), m_deviceName(other.m_deviceName), m_screenRows(other.m_screenRows), m_screenCols(other.m_screenCols), m_codePage(other.m_codePage), m_terminalThemeId(other.m_terminalThemeId), m_terminalZoomPercent(other.m_terminalZoomPercent), m_startupScriptSource(other.m_startupScriptSource), m_startupScriptName(other.m_startupScriptName), m_startupScriptPath(other.m_startupScriptPath), m_startupScriptLinked(other.m_startupScriptLinked), m_startupScriptTrigger(other.m_startupScriptTrigger), m_startupScriptOnReconnect(other.m_startupScriptOnReconnect), m_sessionVariables(other.m_sessionVariables), m_username(other.m_username), m_password(other.m_password), m_signOnOptions(other.m_signOnOptions), m_mcpAllowed(other.m_mcpAllowed), m_pcCommandPolicy(other.m_pcCommandPolicy), m_connectTimeoutSeconds(other.m_connectTimeoutSeconds), m_keepaliveIntervalSeconds(other.m_keepaliveIntervalSeconds), m_autoReconnect(other.m_autoReconnect), m_autoReconnectDelaySeconds(other.m_autoReconnectDelaySeconds), m_autoReconnectMaxAttempts(other.m_autoReconnectMaxAttempts), m_tlsCaCertificateFile(other.m_tlsCaCertificateFile), m_tlsClientCertificateFile(other.m_tlsClientCertificateFile), m_tlsClientKeyFile(other.m_tlsClientKeyFile), m_replayPcapFile(other.m_replayPcapFile), m_selectedReplay(other.m_selectedReplay), m_replayGeometryOverride(other.m_replayGeometryOverride), m_matchReplaceEnabled(other.m_matchReplaceEnabled), m_matchReplaceRules(other.m_matchReplaceRules) {}
 
 SessionConfig &SessionConfig::operator=(const SessionConfig &other) {
     if (this != &other) {
@@ -49,6 +49,7 @@ SessionConfig &SessionConfig::operator=(const SessionConfig &other) {
         m_sessionVariables = other.m_sessionVariables;
         m_username = other.m_username;
         m_password = other.m_password;
+        m_signOnOptions = other.m_signOnOptions;
         m_mcpAllowed = other.m_mcpAllowed;
         m_pcCommandPolicy = other.m_pcCommandPolicy;
         m_connectTimeoutSeconds = other.m_connectTimeoutSeconds;
@@ -139,6 +140,17 @@ QJsonObject SessionConfig::toJson() const {
         json["username"] = m_username;
     if (!m_password.isEmpty())
         json["password"] = m_password;
+    using tn5250::client::PasswordSubstitute;
+    if (m_signOnOptions.passwordSubstitute != PasswordSubstitute::Des)
+        json["passwordSubstitute"] = static_cast<int>(m_signOnOptions.passwordSubstitute);
+    if (!m_signOnOptions.currentLibrary.isEmpty())
+        json["currentLibrary"] = m_signOnOptions.currentLibrary;
+    if (!m_signOnOptions.initialMenu.isEmpty())
+        json["initialMenu"] = m_signOnOptions.initialMenu;
+    if (!m_signOnOptions.initialProgram.isEmpty())
+        json["initialProgram"] = m_signOnOptions.initialProgram;
+    if (!m_signOnOptions.keyboardType.isEmpty())
+        json["keyboardType"] = m_signOnOptions.keyboardType;
     if (m_mcpAllowed)
         json["mcpAllowed"] = true;
     // Only persist the policy when it diverges from the default (DenyAndAlert),
@@ -284,6 +296,14 @@ bool SessionConfig::fromJson(const QJsonObject &json) {
     if (json.contains("password") && json["password"].isString()) {
         m_password = json["password"].toString();
     }
+    using tn5250::client::PasswordSubstitute;
+    const int level = json.value("passwordSubstitute").toInt();
+    m_signOnOptions.passwordSubstitute = level == 4 ? PasswordSubstitute::Sha512
+        : level == 2 ? PasswordSubstitute::Sha1 : PasswordSubstitute::Des;
+    m_signOnOptions.currentLibrary = json.value("currentLibrary").toString();
+    m_signOnOptions.initialMenu = json.value("initialMenu").toString();
+    m_signOnOptions.initialProgram = json.value("initialProgram").toString();
+    m_signOnOptions.keyboardType = json.value("keyboardType").toString();
     m_mcpAllowed = json.value("mcpAllowed").toBool(false);
     // STRPCCMD policy. Prefer the new "pcCommandPolicy" string field; fall
     // back to the older boolean pair for configs written by an earlier build:

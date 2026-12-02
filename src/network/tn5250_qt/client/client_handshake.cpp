@@ -81,131 +81,107 @@ void TN5250Client::sendDeviceName() {
     }
 }
 
-void TN5250Client::sendNewEnviron(bool includeUser) {
-    // NEW_ENVIRON subnegotiation per RFC 1572 / RFC 4777
-    // A reply can include the well-known USER variable and IBM user variables.
+namespace {
+
+bool isAsciiValue(const QString &value, qsizetype limit) {
+    return !value.isEmpty() && value.size() <= limit &&
+        std::all_of(value.cbegin(), value.cend(), [](QChar character) {
+            return character.unicode() >= 0x20 && character.unicode() <= 0x7E;
+        });
+}
+
+} // namespace
+
+void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
+    if (!m_socket)
+        return;
+
+    // IBM's collision response requests DEVNAME alone (RFC 4777 §7).
+    // Only that narrow request tries another suffix. A subsequent general
+    // SEND can ask for more variables for the same selected workstation.
+    constexpr int maxDeviceRetries = 99;
+    auto deviceNameForAttempt = [&] {
+        if (m_deviceNameRetries > maxDeviceRetries)
+            return QString(); // Let the server allocate a name.
+        if (m_deviceNameRetries == 0)
+            return m_deviceName;
+        const QString suffix = QString::number(m_deviceNameRetries);
+        return m_deviceName.left(10 - suffix.size()) + suffix;
+    };
+    QString requestedDevice = deviceNameForAttempt();
+    if (deviceNameOnly && m_deviceNameSent && !m_deviceName.isEmpty()) {
+        do {
+            m_deviceNameRetries = qMin(m_deviceNameRetries + 1, maxDeviceRetries + 1);
+            requestedDevice = deviceNameForAttempt();
+        } while (requestedDevice == m_deviceName);
+    }
+
     QByteArray negotiation;
     negotiation.append(static_cast<uint8_t>(TelnetCommand::IAC));
     negotiation.append(static_cast<uint8_t>(TelnetCommand::SB));
     negotiation.append(static_cast<uint8_t>(TelnetOption::NEW_ENVIRON));
-    negotiation.append(static_cast<uint8_t>(0x00)); // IS
+    negotiation.append(char(0)); // IS
+    auto append = [&](const char *name, const QByteArray &value, bool wellKnown = false) {
+        negotiation.append(wellKnown ? char(0) : char(3)); // VAR or USERVAR
+        negotiation.append(name);
+        negotiation.append(char(1)); // VALUE
+        negotiation.append(IBMRSeed::escapeNewEnviron(value));
+    };
 
-    const QString user = m_username.toUpper();
-    const bool validUser = includeUser && !user.isEmpty() && user.size() <= 10 &&
-        std::all_of(user.cbegin(), user.cend(), [](QChar character) {
-            return character.unicode() >= 0x21 && character.unicode() <= 0x7e;
-        });
-    if (validUser) {
-        // RFC 4777 defines USER as a well-known RFC 1572 variable.
-        negotiation.append(static_cast<uint8_t>(0x00)); // VAR
-        negotiation.append("USER");
-        negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-        negotiation.append(IBMRSeed::escapeNewEnviron(user.toLatin1()));
-    }
-
-    // DEVNAME - virtual device name (empty = server auto-assigns)
-    // If the server re-requests DEVNAME after we already sent it, the name is
-    // taken. Send empty to let the server auto-assign a unique name.
-    negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
-    negotiation.append("DEVNAME");
-    negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-    if (!m_deviceNameSent && !m_deviceName.isEmpty()) {
-        // RFC 1572 reserves 0x00 (VAR), 0x01 (VALUE), 0x02 (ESC) and 0x03
-        // (USERVAR) as in-band markers, and 0xFF (IAC) must be doubled
-        // inside the subnegotiation; user-supplied bytes must be escaped
-        // before being placed in the value, otherwise a
-        // NUL or SOH in the device name would prematurely terminate the
-        // value and confuse the host parser.
-        negotiation.append(IBMRSeed::escapeNewEnviron(m_deviceName.toUtf8()));
-    } else if (m_deviceNameSent) {
-        logger::Logger::instance()->debug(
-            "[TN5250->Client]: Server re-requested DEVNAME, sending empty (auto-assign)");
-    }
-    m_deviceNameSent = true;
-
-    // IBMRSEED + IBMSUBSPW: password encryption (RFC 4777)
     bool encrypted = false;
-    QByteArray clientSeed;
-    core::CodePage cp(m_codePage);
-    if (m_serverSeed.size() == 8 && validUser && !m_password.isEmpty()) {
-        clientSeed = IBMRSeed::generateClientSeed();
-        QByteArray pwSub = IBMRSeed::encryptPassword(
-            user, m_password, m_serverSeed, clientSeed, cp);
-        if (!pwSub.isEmpty()) {
-            encrypted = true;
-            // IBMRSEED VALUE <escaped client seed>
-            negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
-            negotiation.append("IBMRSEED");
-            negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-            negotiation.append(IBMRSeed::escapeNewEnviron(clientSeed));
+    if (!deviceNameOnly) {
+        const QString user = m_username.toUpper();
+        const bool validUser = includeUser && isAsciiValue(user, 10) && !user.contains(QLatin1Char(' '));
+        if (validUser)
+            append("USER", user.toLatin1(), true);
+        append("DEVNAME", requestedDevice.toUtf8());
 
-            // IBMSUBSPW VALUE <escaped encrypted password>
-            negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
-            negotiation.append("IBMSUBSPW");
-            negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-            negotiation.append(IBMRSeed::escapeNewEnviron(pwSub));
-
-            // The seed and password substitute are not logged: with the
-            // server seed they allow an offline attack on the password.
-            logger::Logger::instance()->debug(
-                "[TN5250->Client]: IBMRSEED encrypted password prepared");
+        if (validUser && !m_password.isEmpty() && m_serverSeed.size() == 8) {
+            const QByteArray clientSeed = IBMRSeed::generateClientSeed();
+            const auto substitute = IBMRSeed::substitutePassword(m_signOnOptions.passwordSubstitute,
+                user, m_password, m_serverSeed, clientSeed, core::CodePage(m_codePage));
+            if (!substitute.isEmpty()) {
+                append("IBMRSEED", clientSeed);
+                append("IBMSUBSPW", substitute);
+                encrypted = true;
+            }
         }
-    }
-    if (!encrypted) {
-        // No encryption - send empty IBMRSEED
-        negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
-        negotiation.append("IBMRSEED");
-        negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-        // Empty value
-
-        if (includeUser && m_serverSeed.size() == 8) {
-            logger::Logger::instance()->warning(
-                "[TN5250->Client]: Password substitute unavailable; continuing with manual sign-on");
+        if (!encrypted) {
+            append("IBMRSEED", {});
+            if (includeUser && m_serverSeed.size() == 8)
+                LOG_WARNING("[TN5250->Client]: Password substitute unavailable; continuing with manual sign-on");
         }
+
+        const auto startupValue = [&](const char *name, const QString &configured) {
+            const auto nameValue = configured.trimmed();
+            if (isAsciiValue(nameValue, 10))
+                append(name, nameValue.toLatin1());
+        };
+        startupValue("IBMCURLIB", m_signOnOptions.currentLibrary);
+        startupValue("IBMIMENU", m_signOnOptions.initialMenu);
+        startupValue("IBMPROGRAM", m_signOnOptions.initialProgram);
+        append("IBMSUBSVAR", {});
+
+        const auto configuredKeyboard = m_signOnOptions.keyboardType.trimmed().toUpper();
+        const bool validKeyboard = configuredKeyboard.size() == 3 &&
+            std::all_of(configuredKeyboard.cbegin(), configuredKeyboard.cend(), [](QChar character) {
+                const auto ch = character.unicode();
+                return (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+            });
+        const auto keyboard = validKeyboard ? configuredKeyboard : core::CodePage::keyboardType(m_codePage);
+        append("KBDTYPE", keyboard.toLatin1());
+        append("CODEPAGE", QByteArray::number(static_cast<int>(m_codePage)));
+        append("CHARSET", QByteArray::number(core::CodePage::characterSet(m_codePage)));
+    } else {
+        append("DEVNAME", requestedDevice.toUtf8());
     }
-
-    // IBMSUBSVAR - subsystem info (empty)
-    negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
-    negotiation.append("IBMSUBSVAR");
-    negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-
-    // KBDTYPE and CHARSET follow the session's code page, so the host
-    // creates the device with a matching keyboard and a valid CCSID pair
-    const QByteArray keyboardType = core::CodePage::keyboardType(m_codePage).toLatin1();
-    const QByteArray characterSet = QByteArray::number(core::CodePage::characterSet(m_codePage));
-
-    // KBDTYPE - national keyboard type
-    negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
-    negotiation.append("KBDTYPE");
-    negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-    negotiation.append(keyboardType);
-
-    // CODEPAGE - use the session's configured code page
-    negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
-    negotiation.append("CODEPAGE");
-    negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-    negotiation.append(QByteArray::number(static_cast<int>(m_codePage)));
-
-    // CHARSET - graphic character set paired with the code page
-    negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
-    negotiation.append("CHARSET");
-    negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-    negotiation.append(characterSet);
 
     negotiation.append(static_cast<uint8_t>(TelnetCommand::IAC));
     negotiation.append(static_cast<uint8_t>(TelnetCommand::SE));
-
-    if (m_socket) {
-        m_socket->write(negotiation);
-        logger::Logger::instance()->debug(
-            QString("[TN5250->Client]: Sent NEW_ENVIRON: DEVNAME=%1 IBMRSEED=%2"
-                    " IBMSUBSVAR=(empty) KBDTYPE=%3 CODEPAGE=%4 CHARSET=%5")
-                .arg(m_deviceName.isEmpty() ? "(auto)" : m_deviceName)
-                .arg(encrypted ? "encrypted" : "(empty)")
-                .arg(QString::fromLatin1(keyboardType))
-                .arg(static_cast<int>(m_codePage))
-                .arg(QString::fromLatin1(characterSet)));
-    }
+    m_socket->write(negotiation);
+    m_deviceNameSent = true;
+    LOG_DEBUG(QString("[TN5250->Client]: Sent NEW_ENVIRON (device name only=%1, password substitute=%2)")
+        .arg(deviceNameOnly).arg(encrypted));
 }
 
 void TN5250Client::processHandshakeData(const QByteArray &data) {

@@ -317,6 +317,7 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
 
     case TelnetOption::NEW_ENVIRON: {
         bool includeUser = data.size() <= 1;
+        bool deviceNameOnly = false;
         // Handle NEW_ENVIRON subnegotiation (RFC 1572 / RFC 4777)
         // Server may send:
         // - IAC SB NEW_ENVIRON SEND (0x01) [USERVAR name]... IAC SE
@@ -339,9 +340,7 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
                         // The IBMRSEED seed is 8 raw binary bytes embedded in
                         // the USERVAR name: bytes equal to VAR/VALUE/ESC/
                         // USERVAR arrive escaped, and treating them as
-                        // markers truncates the seed — which silently
-                        // downgrades the RFC 4777 password encryption to
-                        // cleartext (the seed fails the 8-byte check).
+                        // markers truncates the seed and prevents substitution.
                         int nameStart = si + 1;
                         int nameEnd = nameStart;
                         QByteArray rawName;
@@ -359,10 +358,11 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
                         if (sb == 0x00 && (rawName.isEmpty() || rawName == "USER")) {
                             includeUser = true;
                         }
+                        deviceNameOnly = requestedVariables == 1 && sb == 0x03 && rawName == "DEVNAME";
                         // Check if this is IBMRSEED with embedded seed bytes
                         QByteArray ibmrseedTag("IBMRSEED");
-                        if (rawName.startsWith(ibmrseedTag) &&
-                            rawName.size() > ibmrseedTag.size()) {
+                        if (sb == 0x03 && rawName.startsWith(ibmrseedTag) &&
+                            rawName.size() == ibmrseedTag.size() + 8) {
                             m_serverSeed = rawName.mid(ibmrseedTag.size());
                         }
                         si = nameEnd - 1; // loop will increment
@@ -400,7 +400,7 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
         // DEVNAME as sent before the real SEND arrives. A SEND is answered
         // even without DO NEW-ENVIRON first, as tn5250j does.
         if (data.isEmpty() || static_cast<uint8_t>(data[0]) == 0x01)
-            sendNewEnviron(includeUser);
+            sendNewEnviron(includeUser, deviceNameOnly);
         break;
     }
 

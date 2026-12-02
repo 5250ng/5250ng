@@ -107,6 +107,11 @@ class ConnectDialog : public qt_ui_style::BaseFramelessDialog {
     QRadioButton *m_pcCmdAllowAlwaysRadio;
     QLineEdit *m_usernameEdit;
     QLineEdit *m_passwordEdit;
+    QComboBox *m_passwordSubstituteCombo;
+    QLineEdit *m_currentLibraryEdit;
+    QLineEdit *m_initialMenuEdit;
+    QLineEdit *m_initialProgramEdit;
+    QLineEdit *m_keyboardTypeEdit;
     QCheckBox *m_mcpAllowedCheck;
     QComboBox *m_deviceCombo;
     QLineEdit *m_customDeviceEdit;   // Device type (only for "Custom device")

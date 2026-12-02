@@ -17,6 +17,7 @@
 #pragma once
 
 #include "core/codepage.h"
+#include "sign_on_options.h"
 #include "network/tn5250_qt/telnet/commands.h"
 #include "network/tn5250_qt/telnet/options.h"
 #include "network/tn5250_qt/telnet/stream_reader.h"
@@ -88,6 +89,7 @@ class TN5250Client : public QObject {
 
     // Credentials for IBMRSEED password encryption (RFC 4777)
     void setCredentials(const QString &username, const QString &password);
+    void setSignOnOptions(const SignOnOptions &options) { m_signOnOptions = options; }
     QString username() const { return m_username; }
     QString password() const { return m_password; }
 
@@ -158,7 +160,7 @@ class TN5250Client : public QObject {
     // TN5250 handshake
     void performHandshake();
     void sendDeviceName();
-    void sendNewEnviron(bool includeUser);
+    void sendNewEnviron(bool includeUser, bool deviceNameOnly);
     void processHandshakeData(const QByteArray &data);
     void checkHandshakeComplete();
 
@@ -188,6 +190,7 @@ class TN5250Client : public QObject {
     quint16 m_port;
     QString m_deviceName;
     bool m_deviceNameSent = false; // Track if we already sent DEVNAME
+    int m_deviceNameRetries = 0;
     // Options enabled on the server side (it WILL) and on ours (we WILL)
     QSet<uint8_t> m_optionsHim;
     QSet<uint8_t> m_optionsUs;
@@ -198,6 +201,7 @@ class TN5250Client : public QObject {
 
     // IBMRSEED state (RFC 4777)
     QByteArray m_serverSeed;  // 8-byte seed from server's NEW_ENVIRON SEND
+    SignOnOptions m_signOnOptions;
 
     telnet::StreamReader m_telnetReader;
     // Application bytes of the current record, held until IAC EOR once EOR
