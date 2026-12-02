@@ -91,7 +91,7 @@ class SessionConfig : public QObject {
 
     // Device type is the terminal model (e.g. IBM-3179-2) sent via TERMINAL_TYPE
     QString deviceType() const { return m_deviceType; }
-    void setDeviceType(const QString &type) { m_deviceType = type; }
+    void setDeviceType(const QString &type);
 
     // Device name is the workstation identifier (e.g. MYTERM01) sent via DEVNAME.
     // Empty = server auto-assigns (recommended).
