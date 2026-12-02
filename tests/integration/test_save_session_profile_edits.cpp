@@ -262,7 +262,7 @@ void TestSaveSessionProfileEdits::replayThemeDoesNotChangeSameNamedProfile() {
     QVERIFY(tabs);
     const int initialTabCount = tabs->count();
     m_window->startPcapReplay(capture.fileName());
-    QCOMPARE(tabs->count(), initialTabCount + 1);
+    QTRY_COMPARE(tabs->count(), initialTabCount + 1);
     QCOMPARE(tabs->currentIndex(), tabs->count() - 1);
     auto *status = tabs->currentWidget()->findChild<ui::widgets::QConnectionStatusWidget *>();
     QVERIFY(status);
