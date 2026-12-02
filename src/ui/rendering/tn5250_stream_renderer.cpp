@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "tn5250_stream_renderer.h"
+#include "tn5250/erase_to_address.h"
 #include "display_attributes.h"
 #include "logger/logger.h"
 #include "tn5250/protocol_constants.h"
@@ -243,7 +244,9 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
         }
 
         case 0x03: { // EA - Erase to Address
-            if (i + 2 >= data.size()) {
+            const auto size = tn5250::protocol::eraseToAddressOrderSize(
+                reinterpret_cast<const uint8_t *>(data.constData() + i), data.size() - i);
+            if (size == 0) {
                 i = data.size();
                 break;
             }
@@ -253,7 +256,7 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             if (targetCol < 0) targetCol = 0;
             LOG_DEBUG(QString("[StreamRenderer] EA: from=(%1,%2) to=(%3,%4)")
                 .arg(currentRow).arg(currentCol).arg(targetRow).arg(targetCol));
-            i += 3;
+            i += static_cast<int>(size);
 
             int currentAddr = currentRow * screen->cols() + currentCol;
             int targetAddr = targetRow * screen->cols() + targetCol;

@@ -857,6 +857,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         applyThemeToSession(session, themeId);
     }
 
+    if (reopened && reopened->history) {
+        auto *display = session->displayWidget;
+        display->setReadOnly(config.isReplay() || reopened->readOnly);
+        display->setHotspotsEnabled(reopened->hotspots);
+        display->setShowCursorRules(reopened->cursorRules);
+        display->setShowFieldProtection(reopened->fieldProtection);
+        display->setShowInputFields(reopened->inputFields);
+        display->setShowCellGrid(reopened->cellGrid);
+        // Keep archived screens available while starting the new connection live.
+        *display->screenHistory() = *reopened->history;
+    }
+
     // Match & Replace rules saved with the session (#462)
     applySavedMatchReplace(session);
 
@@ -1532,7 +1544,7 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
         int tabIndex = m_tabWidget->tabBar()->tabAt(ce->pos());
         if (tabIndex >= 0) {
             QMenu menu(this);
-            QAction *rename = menu.addAction("Rename");
+            QAction *rename = menu.addAction(tr("Rename Tab…"));
 
             // Theme submenu in context menu
             QMenu *themeSubMenu = menu.addMenu("Theme");
@@ -1563,14 +1575,14 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
             // A tab can be closed or moved while the context menu is open.
             const QPointer<QWidget> targetTab = m_tabWidget->widget(tabIndex);
             QAction *chosen = menu.exec(ce->globalPos());
+            const int targetIndex = targetTab ? m_tabWidget->indexOf(targetTab) : -1;
             if (chosen == rename) {
-                onRenameTabRequested(tabIndex);
+                onRenameTabRequested(targetIndex);
             } else if (chosen == close) {
                 onCloseTabRequested(tabIndex);
             } else if (chosen && chosen->parent() == themeSubMenu) {
                 // Theme was chosen from context menu
                 QString themeId = chosen->data().toString();
-                const int targetIndex = targetTab ? m_tabWidget->indexOf(targetTab) : -1;
                 if (!themeId.isEmpty() && targetIndex >= 0 && targetIndex < m_sessions.size()) {
                     Session *target = m_sessions[targetIndex];
                     applyThemeToSession(target, themeId);

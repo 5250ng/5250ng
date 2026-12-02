@@ -17,6 +17,8 @@
 #include "../main_window.h"
 #include "ui/dialogs/keyboard_remap_dialog.h"
 #include <QtUiStyle/BaseFramelessDialog.h>
+#include <QScreen>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 void MainWindow::onToggleVirtualKeyboard() {
@@ -29,8 +31,12 @@ void MainWindow::onToggleVirtualKeyboard() {
         m_virtualKeyboardWindow->setWindowModality(Qt::NonModal);
         m_virtualKeyboardWindow->setAttribute(Qt::WA_QuitOnClose, false);
 
-        m_virtualKeyboard = new ui::widgets::QVirtualKeyboardWidget(m_virtualKeyboardWindow);
-        m_virtualKeyboardWindow->contentLayout()->addWidget(m_virtualKeyboard);
+        auto *scroll = new QScrollArea(m_virtualKeyboardWindow);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        m_virtualKeyboard = new ui::widgets::QVirtualKeyboardWidget(scroll);
+        scroll->setWidget(m_virtualKeyboard);
+        m_virtualKeyboardWindow->contentLayout()->addWidget(scroll);
         connect(m_virtualKeyboard, &ui::widgets::QVirtualKeyboardWidget::actionTriggered,
                 this, &MainWindow::onVirtualKeyboardAction);
         connect(m_virtualKeyboard, &ui::widgets::QVirtualKeyboardWidget::characterTriggered,
@@ -51,9 +57,15 @@ void MainWindow::onToggleVirtualKeyboard() {
 
     m_virtualKeyboard->refreshChordLabels();
     if (firstShow) {
-        m_virtualKeyboardWindow->resize(900, 380);
-        m_virtualKeyboardWindow->move(
-            frameGeometry().center() - m_virtualKeyboardWindow->rect().center());
+        const QRect available = screen()->availableGeometry();
+        const QSize contentSize = m_virtualKeyboard->sizeHint() + QSize(32, 54);
+        m_virtualKeyboardWindow->resize(contentSize.expandedTo(QSize(1040, 290)).boundedTo(available.size()));
+        const QRect geometry = m_virtualKeyboardWindow->rect();
+        const QPoint centered = frameGeometry().center() - geometry.center();
+        const int rightmost = available.left() + qMax(0, available.width() - geometry.width());
+        const int bottommost = available.top() + qMax(0, available.height() - geometry.height());
+        m_virtualKeyboardWindow->move(qBound(available.left(), centered.x(), rightmost),
+                                      qBound(available.top(), centered.y(), bottommost));
     }
     m_virtualKeyboardWindow->show();
     m_virtualKeyboardWindow->raise();

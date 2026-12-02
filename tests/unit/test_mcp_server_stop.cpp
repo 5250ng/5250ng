@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-#include "mcp/McpServer.h"
+#include "mcp_test_transport.h"
 #include <QApplication>
 #include <QStandardPaths>
 #include <QTcpSocket>
@@ -31,18 +31,20 @@ class TestMcpServerStop : public QObject {
     void stopDisconnectsKeepAliveClient() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
 
         QTcpSocket client;
         client.connectToHost(QHostAddress::LocalHost, server.port());
         QVERIFY(client.waitForConnected(5000));
-        QVERIFY(!send(client, 1).isEmpty());
+        QVERIFY(!send(client, 1, sessionId).isEmpty());
 
         server.stop();
         QVERIFY(!server.isRunning());
 
         // The server drops the connection; a request on it gets no answer.
         QTRY_COMPARE_WITH_TIMEOUT(client.state(), QAbstractSocket::UnconnectedState, 5000);
-        QVERIFY(send(client, 2).isEmpty());
+        QVERIFY(send(client, 2, sessionId).isEmpty());
     }
 
     // A request already sitting in the socket when the server stops is not
@@ -50,12 +52,14 @@ class TestMcpServerStop : public QObject {
     void requestQueuedBeforeStopIsNotRun() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
         QTcpSocket client;
         client.connectToHost(QHostAddress::LocalHost, server.port());
         QVERIFY(client.waitForConnected(5000));
-        QVERIFY(!send(client, 1).isEmpty());
+        QVERIFY(!send(client, 1, sessionId).isEmpty());
 
-        client.write(request(2));
+        client.write(request(2, sessionId));
         QVERIFY(client.waitForBytesWritten(5000));
         server.stop(); // before the event loop delivers readyRead
         QTRY_COMPARE_WITH_TIMEOUT(client.state(), QAbstractSocket::UnconnectedState, 5000);
@@ -68,10 +72,12 @@ class TestMcpServerStop : public QObject {
     void pipelinedRequestAfterStopIsNotRun() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
         QTcpSocket client;
         client.connectToHost(QHostAddress::LocalHost, server.port());
         QVERIFY(client.waitForConnected(5000));
-        QVERIFY(!send(client, 1).isEmpty());
+        QVERIFY(!send(client, 1, sessionId).isEmpty());
 
         // Stop the server while it handles the first of the two requests
         // (as a tool call's nested event loop would), and count the requests
@@ -84,7 +90,7 @@ class TestMcpServerStop : public QObject {
             if (++handled == 1)
                 server.stop();
         });
-        client.write(request(2) + request(3));
+        client.write(request(2, sessionId) + request(3, sessionId));
         QVERIFY(client.waitForBytesWritten(5000));
         QTRY_COMPARE_WITH_TIMEOUT(client.state(), QAbstractSocket::UnconnectedState, 5000);
         QTest::qWait(200);
@@ -92,18 +98,19 @@ class TestMcpServerStop : public QObject {
     }
 
   private:
-    static QByteArray request(int id) {
+    static QByteArray request(int id, const QByteArray &sessionId) {
         const QByteArray body =
             QString("{\"jsonrpc\":\"2.0\",\"id\":%1,\"method\":\"ping\"}").arg(id).toUtf8();
         return "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
-               "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body;
+               + mcp_test::sessionHeader(sessionId) + "Content-Length: " + QByteArray::number(body.size())
+               + "\r\n\r\n" + body;
     }
 
     // Sends a ping and returns the response, or empty if none arrives.
-    static QByteArray send(QTcpSocket &client, int id) {
+    static QByteArray send(QTcpSocket &client, int id, const QByteArray &sessionId) {
         if (client.state() != QAbstractSocket::ConnectedState)
             return QByteArray();
-        client.write(request(id));
+        client.write(request(id, sessionId));
         QByteArray response;
         QElapsedTimer t;
         t.start();
