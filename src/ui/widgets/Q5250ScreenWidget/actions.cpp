@@ -64,6 +64,10 @@ void Q5250ScreenWidget::onScreenChanged() {
     // paint, not once per written cell
     m_matchReplaceDirty = true;
     update();
+    if (m_hostScreenUpdateInProgress)
+        m_hostScreenChangePending = true;
+    else
+        emit screenContentsChanged();
 }
 
 void Q5250ScreenWidget::onCursorMoved(const QPoint &pos) {

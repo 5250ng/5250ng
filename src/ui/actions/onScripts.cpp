@@ -366,7 +366,7 @@ void MainWindow::onRunScript(const QString &path) {
         });
 
     // Screen change notifications to executor
-    *connScreen = connect(s->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::screenChanged,
+    *connScreen = connect(s->displayWidget, &ui::widgets::Q5250ScreenWidget::screenContentsChanged,
         s->scriptExecutor, &core::scripting::ScriptExecutor::notifyScreenChanged);
 
     *connState = connect(s->displayWidget, &ui::widgets::Q5250ScreenWidget::terminalStateChanged,
@@ -601,9 +601,8 @@ void MainWindow::scheduleStartupScript(Session *s) {
 
     conns->append(connect(display, &ui::widgets::Q5250ScreenWidget::terminalStateChanged,
                           timeout, check));
-    if (display->screenBuffer())
-        conns->append(connect(display->screenBuffer(), &ui::widgets::ScreenBuffer::screenChanged,
-                              timeout, check));
+    conns->append(connect(display, &ui::widgets::Q5250ScreenWidget::screenContentsChanged,
+                          timeout, check));
     connect(timeout, &QTimer::timeout, this, [finish]() { finish(true); });
     timeout->start(kFirstScreenTimeoutMs);
     check();
@@ -762,7 +761,7 @@ void MainWindow::runStartupScript(Session *s) {
             }
         });
 
-    *connScreen = connect(s->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::screenChanged,
+    *connScreen = connect(s->displayWidget, &ui::widgets::Q5250ScreenWidget::screenContentsChanged,
         s->scriptExecutor, &core::scripting::ScriptExecutor::notifyScreenChanged);
 
     *connState = connect(s->displayWidget, &ui::widgets::Q5250ScreenWidget::terminalStateChanged,

@@ -104,7 +104,7 @@ class Q5250ScreenWidget : public QWidget {
     void invalidateLiveHistorySnapshot();
     void beginHostScreenUpdate();
     void finishHostScreenRecord();
-    void endHostScreenUpdate();
+    void endHostScreenUpdate(bool captureFinalScreen = true);
 
     // Screen buffer access
     ScreenBuffer *screenBuffer() { return m_screenBuffer; }
@@ -257,6 +257,8 @@ class Q5250ScreenWidget : public QWidget {
     void attentionRequested();
     void systemRequestRequested();
     void terminalStateChanged();
+    // Host changes are published at completion of their presentation record.
+    void screenContentsChanged();
     void hostPresentationChanged();
     void hotspotActivated(const core::Hotspot &hotspot);
     void historyViewChanged(int index, int total);
@@ -478,6 +480,9 @@ class Q5250ScreenWidget : public QWidget {
     void notifyHistoryViewChanged();
     bool m_hostScreenUpdateInProgress = false;
     bool m_hostTerminalStateChangePending = false;
+    bool m_hostScreenChangePending = false;
+    void rememberHostScreen();
+    void publishPendingHostChanges();
     void captureHostScreen();
     void notifyTerminalStateChanged();
     QSize m_hostComparisonGrid;

@@ -127,7 +127,7 @@ void TN5250CommandHandler::connectDecoder(tn5250::client::DecoderAdapter *parser
         if (m_renderer)
             m_renderer->endRecord();
         if (m_displayWidget)
-            m_displayWidget->endHostScreenUpdate();
+            m_displayWidget->endHostScreenUpdate(/*captureFinalScreen=*/false);
     });
     connect(parser, &tn5250::client::DecoderAdapter::commandReceived,
             this, &TN5250CommandHandler::handleTN5250Command);

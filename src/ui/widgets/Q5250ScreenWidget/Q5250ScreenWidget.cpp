@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <type_traits>
+#include <utility>
 #include "logger/logger.h"
 #include <QApplication>
 #include <QClipboard>
@@ -909,6 +910,10 @@ static bool samePresentationCell(const ScreenCell &left, const ScreenCell &right
 void Q5250ScreenWidget::beginHostScreenUpdate() {
     hideOperatorErrorLine();
     m_hostScreenUpdateInProgress = true;
+    rememberHostScreen();
+}
+
+void Q5250ScreenWidget::rememberHostScreen() {
     m_hostComparisonGrid = QSize(m_screenBuffer->cols(), m_screenBuffer->rows());
     m_hostComparisonCells = m_screenBuffer->cells();
     m_hostComparisonGraphics = m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage();
@@ -926,10 +931,19 @@ void Q5250ScreenWidget::finishHostScreenRecord() {
     if (!m_hostScreenUpdateInProgress)
         return;
     captureHostScreen();
-    if (m_hostTerminalStateChangePending) {
-        m_hostTerminalStateChangePending = false;
+    publishPendingHostChanges();
+    // Synchronous observers can change the screen. The next record should
+    // compare against what is on screen after those observers return.
+    rememberHostScreen();
+}
+
+void Q5250ScreenWidget::publishPendingHostChanges() {
+    const bool terminalChanged = std::exchange(m_hostTerminalStateChangePending, false);
+    const bool screenChanged = std::exchange(m_hostScreenChangePending, false);
+    if (terminalChanged)
         emit terminalStateChanged();
-    }
+    if (screenChanged)
+        emit screenContentsChanged();
 }
 
 void Q5250ScreenWidget::captureHostScreen() {
@@ -941,20 +955,19 @@ void Q5250ScreenWidget::captureHostScreen() {
     const bool changed = grid != m_hostComparisonGrid || graphics != m_hostComparisonGraphics ||
         (cells.constData() != m_hostComparisonCells.constData() &&
          !std::equal(cells.cbegin(), cells.cend(), m_hostComparisonCells.cbegin(), samePresentationCell));
-    m_hostComparisonGrid = grid;
-    m_hostComparisonCells = cells;
-    m_hostComparisonGraphics = graphics;
     if (changed) {
         pushScreenToHistory();
         emit hostPresentationChanged();
     }
 }
 
-void Q5250ScreenWidget::endHostScreenUpdate() {
-    finishHostScreenRecord();
+void Q5250ScreenWidget::endHostScreenUpdate(bool captureFinalScreen) {
+    if (captureFinalScreen)
+        finishHostScreenRecord();
     m_hostScreenUpdateInProgress = false;
     m_hostComparisonCells.clear();
     m_hostComparisonGraphics = {};
+    publishPendingHostChanges();
     showOperatorErrorLine();
 }
 

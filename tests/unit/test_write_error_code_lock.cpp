@@ -19,6 +19,9 @@
 #include "ui/rendering/tn5250_command_handler.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
+#include "ui/widgets/Q5250ScreenWidget/screen_buffer_adapter.h"
+#include <5250script/script_executor.h>
+#include <5250script/script_parser.h>
 #include <QtTest/QtTest>
 
 using ui::rendering::TN5250CommandHandler;
@@ -116,6 +119,32 @@ class TestWriteErrorCodeLock : public QObject {
         QCOMPARE(history->count(), 2);
         QVERIFY(history->at(1).cellData.startsWith('B'));
         QVERIFY(history->at(0).cellData.startsWith(' '));
+    }
+
+    void scriptExpectIgnoresTextOverwrittenInTheSameRecord() {
+        tn5250::client::DecoderAdapter decoder;
+        m_handler->connectDecoder(&decoder);
+        core::scripting::ScreenBufferAdapter screen(m_widget);
+        core::scripting::ScriptExecutor executor;
+        executor.setScreen(&screen);
+        executor.setDefaults({500, 0, 0, 0});
+        connect(m_widget, &Q5250ScreenWidget::screenContentsChanged,
+                &executor, &core::scripting::ScriptExecutor::notifyScreenChanged);
+        connect(m_widget, &Q5250ScreenWidget::terminalStateChanged,
+                &executor, &core::scripting::ScriptExecutor::notifyTerminalStateChanged);
+        QSignalSpy log(&executor, &core::scripting::ScriptExecutor::logMessage);
+        core::scripting::ScriptParser parser;
+        const auto script = parser.parse("EXPECT TEXT \"A\" AT 1 1\nLOG \"$EXPECT_RESULT\"\n");
+        QVERIFY(!script.hasErrors());
+        executor.execute(script);
+        QTest::qWait(25);
+        QVERIFY(executor.isRunning());
+
+        decoder.parseData(QByteArray::fromHex("001a12a0000004000002"
+                                              "04110000110101c1"
+                                              "04110000110101c2"));
+        QTRY_COMPARE_WITH_TIMEOUT(log.count(), 1, 2000);
+        QCOMPARE(log.at(0).at(0).toString(), QStringLiteral("TIMEOUT"));
     }
 
     void trailingErrorDoesNotPublishTemporaryUnlock() {
