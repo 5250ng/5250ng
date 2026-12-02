@@ -43,8 +43,8 @@ class McpError(Exception):
 class Client5250:
     """High-level Python wrapper around the 5250ng MCP server.
 
-    All tool methods return the text content of the MCP response on success
-    and raise :class:`McpError` on failure.
+    Most tool methods return text and raise :class:`McpError` on failure.
+    `create_session_and_wait` returns the structured connection outcome.
     """
 
     def __init__(
@@ -185,6 +185,18 @@ class Client5250:
     # Session lifecycle tools
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _create_session_arguments(
+        hostname: str | None, port: int, use_tls: bool, profile: str | None,
+    ) -> dict[str, Any]:
+        if bool(hostname) == bool(profile):
+            raise ValueError("Provide either hostname or profile")
+        if profile:
+            if port != 23 or use_tls:
+                raise ValueError("Port and TLS settings come from the saved profile")
+            return {"profile": profile}
+        return {"hostname": hostname, "port": port, "useTLS": use_tls}
+
     def create_session(
         self,
         hostname: str | None = None,
@@ -195,23 +207,37 @@ class Client5250:
     ) -> str:
         """Create a new session using a hostname or an allowed saved profile.
 
-        Returns the ``session_id`` needed by all session-aware methods.
-        A profile supplies its own port and TLS settings.
+        Returns the ``session_id`` when the tab opens. A saved profile supplies
+        its own port and TLS settings.
         """
-        if bool(hostname) == bool(profile):
-            raise ValueError("Provide either hostname or profile")
-        if profile:
-            if port != 23 or use_tls:
-                raise ValueError("Port and TLS settings come from the saved profile")
-            args = {"profile": profile}
-        else:
-            args = {"hostname": hostname, "port": port, "useTLS": use_tls}
+        args = self._create_session_arguments(hostname, port, use_tls, profile)
         text = self._call_tool("create_session", args)
         # Response format: "session_id: <uuid>\nConnecting to host:port. ..."
         for line in text.splitlines():
             if line.startswith("session_id:"):
                 return line.split(":", 1)[1].strip()
         raise McpError("Could not parse session_id from response: " + text)
+
+    def create_session_and_wait(
+        self,
+        hostname: str | None = None,
+        port: int = 23,
+        use_tls: bool = False,
+        *,
+        profile: str | None = None,
+        await_ready_seconds: int = 15,
+    ) -> dict[str, Any]:
+        """Open a tab and return the connection outcome after a bounded wait."""
+        if type(await_ready_seconds) is not int or not 1 <= await_ready_seconds <= 60:
+            raise ValueError("await_ready_seconds must be an integer between 1 and 60")
+        args = self._create_session_arguments(hostname, port, use_tls, profile)
+        args["await_ready_seconds"] = await_ready_seconds
+        result = self._rpc("tools/call", {"name": "create_session", "arguments": args})
+        outcome = result.get("_meta", {}).get("5250ng/connection")
+        if outcome is None:
+            text = "\n".join(content.get("text", "") for content in result.get("content", []))
+            raise McpError(text if result.get("isError") else "Server did not return a connection outcome")
+        return outcome
 
     def close_session(self, session_id: str) -> str:
         """Close a TN5250 session."""

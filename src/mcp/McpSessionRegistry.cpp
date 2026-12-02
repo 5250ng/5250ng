@@ -19,6 +19,17 @@
 
 namespace mcp {
 
+QString connectionStateName(McpConnectionState state) {
+    switch (state) {
+    case McpConnectionState::Connecting: return QStringLiteral("connecting");
+    case McpConnectionState::Negotiating: return QStringLiteral("negotiating");
+    case McpConnectionState::Ready: return QStringLiteral("ready");
+    case McpConnectionState::Failed: return QStringLiteral("failed");
+    case McpConnectionState::Disconnected: return QStringLiteral("disconnected");
+    }
+    Q_UNREACHABLE();
+}
+
 McpSessionRegistry::McpSessionRegistry(QObject *parent) : QObject(parent) {}
 
 void McpSessionRegistry::addSession(const McpSessionInfo &info) {
@@ -43,17 +54,25 @@ QList<McpSessionInfo> McpSessionRegistry::allSessions() const {
     return m_sessions.values();
 }
 
-void McpSessionRegistry::setConnected(const QString &sessionId, bool connected) {
+void McpSessionRegistry::setConnectionState(const QString &sessionId, McpConnectionState state,
+                                            const QString &error) {
     auto it = m_sessions.find(sessionId);
-    if (it != m_sessions.end())
-        it->connected = connected;
+    if (it == m_sessions.end())
+        return;
+    if (it->state == McpConnectionState::Failed && state == McpConnectionState::Disconnected)
+        return;
+    it->state = state;
+    it->connectionError = error;
+    emit sessionChanged(sessionId);
 }
 
 void McpSessionRegistry::setDisplayWidget(const QString &sessionId,
                                           ui::widgets::Q5250ScreenWidget *widget) {
     auto it = m_sessions.find(sessionId);
-    if (it != m_sessions.end())
+    if (it != m_sessions.end()) {
         it->displayWidget = widget;
+        emit sessionChanged(sessionId);
+    }
 }
 
 bool McpSessionRegistry::hasSession(const QString &sessionId) const {
