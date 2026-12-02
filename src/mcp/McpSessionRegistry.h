@@ -26,6 +26,10 @@ namespace ui::widgets { class Q5250ScreenWidget; }
 
 namespace mcp {
 
+enum class McpConnectionState { Connecting, Negotiating, Ready, Failed, Disconnected };
+
+QString connectionStateName(McpConnectionState state);
+
 struct McpSessionInfo {
     QString sessionId;
     QString hostname;
@@ -35,7 +39,13 @@ struct McpSessionInfo {
     // an MCP tool call is in flight), so lookups after destruction return
     // cleanly instead of dereferencing a dangling pointer.
     QPointer<ui::widgets::Q5250ScreenWidget> displayWidget;
-    bool connected = false;
+    McpConnectionState state = McpConnectionState::Connecting;
+    QString connectionError;
+
+    // Keep the historical list_sessions flag for clients that use it.
+    bool connected() const {
+        return state == McpConnectionState::Ready || state == McpConnectionState::Negotiating;
+    }
 };
 
 /// Registry mapping MCP session IDs to their display widgets and metadata.
@@ -59,8 +69,9 @@ class McpSessionRegistry : public QObject {
     /// Return all registered sessions.
     QList<McpSessionInfo> allSessions() const;
 
-    /// Update the connected status of a session.
-    void setConnected(const QString &sessionId, bool connected);
+    /// Update the connection state and preserve the failure across socket teardown.
+    void setConnectionState(const QString &sessionId, McpConnectionState state,
+                            const QString &error = {});
 
     /// Update the display widget pointer for a session.
     void setDisplayWidget(const QString &sessionId,
@@ -69,6 +80,7 @@ class McpSessionRegistry : public QObject {
     bool hasSession(const QString &sessionId) const;
 
   signals:
+    void sessionChanged(const QString &sessionId);
     void sessionRemoved(const QString &sessionId);
 
   private:

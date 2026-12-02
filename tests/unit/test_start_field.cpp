@@ -1,0 +1,132 @@
+// 5250ng - A modern IBM TN5250 terminal emulator
+// Copyright (C) 2025-2026 Remi GASCOU (Podalirius)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "network/tn5250_qt/client/decoder_adapter.h"
+#include "ui/rendering/tn5250_command_handler.h"
+#include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include "tn5250/protocol_constants.h"
+#include <QtEndian>
+#include <QtTest/QtTest>
+
+namespace {
+
+QByteArray gdsRecord(uint8_t opcode, const QByteArray &payload) {
+    QByteArray record = QByteArray::fromHex("000012A0000004000000") + payload;
+    qToBigEndian<quint16>(record.size(), record.data());
+    record[9] = static_cast<char>(opcode);
+    return record;
+}
+
+void present(ui::widgets::Q5250ScreenWidget &widget, const QByteArray &orders) {
+    tn5250::client::DecoderAdapter decoder;
+    ui::rendering::TN5250CommandHandler handler;
+    handler.setDisplayWidget(&widget);
+    handler.connectDecoder(&decoder);
+    decoder.parseData(gdsRecord(tn5250::protocol::GDS_OPCODE_PUT_GET,
+                                QByteArray::fromHex("04110000") + orders));
+}
+
+} // namespace
+
+class TestStartField : public QObject {
+    Q_OBJECT
+
+  private slots:
+    void startFieldPreservesFollowingTextAndOrders_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::addColumn<bool>("protectedField");
+        QTest::newRow("output-only field") << QByteArray::fromHex("1D200005") << true;
+        QTest::newRow("input field") << QByteArray::fromHex("1D4000200005") << false;
+        QTest::newRow("input field with control word") << QByteArray::fromHex("1D40008000200005") << false;
+    }
+
+    void startFieldPreservesFollowingTextAndOrders() {
+        QFETCH(QByteArray, field);
+        QFETCH(bool, protectedField);
+        ui::widgets::Q5250ScreenWidget widget;
+        // Position the attribute, write HELLO in the new field, then move
+        // to the next row and write W.
+        present(widget, QByteArray::fromHex("110101") + field + QByteArray::fromHex("C8C5D3D3D6110201E6"));
+        auto *screen = widget.screenBuffer();
+        QCOMPARE(screen->fields().size(), 1);
+        QCOMPARE(screen->fields().first().startCol, 1);
+        QCOMPARE(screen->fields().first().length, 5);
+        QCOMPARE(screen->fields().first().protected_field, protectedField);
+        QByteArray text;
+        for (int col = 1; col <= 5; ++col)
+            text.append(static_cast<char>(screen->displayedCharacter(0, col)));
+        QCOMPARE(text, QByteArray::fromHex("C8C5D3D3D6"));
+        QCOMPARE(screen->displayedCharacter(1, 0), uint8_t(0xE6));
+    }
+
+    void outputFieldCanPrecedeGraphics() {
+        ui::widgets::Q5250ScreenWidget widget;
+        const QByteArray outputField = QByteArray::fromHex("1101011D200004");
+        const QByteArray graphic = QByteArray::fromHex("FF93B041A04040404A41644072425640599295");
+        present(widget, outputField + graphic);
+        QCOMPARE(widget.screenBuffer()->fields().size(), 1);
+        QVERIFY(widget.screenBuffer()->fields().first().protected_field);
+        QVERIFY(widget.gddmGraphicsVisible());
+        QCOMPARE(widget.gddmGraphicsPlane().pixelColor(0, 277), QColor(Qt::red));
+    }
+
+    void outputFieldCanHidePreviouslyWrittenCells() {
+        ui::widgets::Q5250ScreenWidget widget;
+        present(widget, QByteArray::fromHex("110102C1C21101011D270002"));
+        auto *screen = widget.screenBuffer();
+        QCOMPARE(screen->character(0, 1), uint8_t(0xC1));
+        QCOMPARE(screen->displayedCharacter(0, 1), uint8_t(0x40));
+        QCOMPARE(screen->displayedCharacter(0, 2), uint8_t(0x40));
+    }
+
+    void saveRestoreKeepsOutputFieldsAndHiddenData() {
+        using namespace tn5250::protocol;
+        ui::widgets::Q5250ScreenWidget widget;
+        tn5250::client::DecoderAdapter decoder;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.connectDecoder(&decoder);
+        const auto writeDisplay = [&](const char *orders) {
+            decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET,
+                QByteArray::fromHex("04110000") + QByteArray::fromHex(orders)));
+        };
+
+        // A visible underlined output field, a visible ordinary input field,
+        // and a hidden output field updated in a later record.
+        writeDisplay("1101011D260002C8C91102011D4000200003C1C21103011D270002");
+        writeDisplay("110302C3C4110401E6");
+
+        auto *screen = widget.screenBuffer();
+        const auto attributes = handler.buildReadScreenResponse(true);
+        QCOMPARE(attributes.mid(0, 3), QByteArray::fromHex("26C8C9"));
+        QCOMPARE(attributes.mid(screen->cols() * 2, 3), QByteArray::fromHex("27C3C4"));
+        QCOMPARE(screen->displayedCharacter(2, 1), uint8_t(0x40));
+        QCOMPARE(screen->displayedCharacter(3, 0), uint8_t(0xE6));
+
+        QByteArray saved;
+        uint8_t responseOpcode = 0;
+        handler.setSendGDSCallback([&](uint8_t, uint8_t opcode, const QByteArray &payload) {
+            responseOpcode = opcode;
+            saved = payload;
+        });
+        decoder.parseData(gdsRecord(GDS_OPCODE_SAVE_SCREEN, QByteArray::fromHex("04110000")));
+        QCOMPARE(responseOpcode, GDS_OPCODE_SAVE_SCREEN);
+        QVERIFY(saved.contains(QByteArray::fromHex("1D260002C8C9")));
+        QVERIFY(saved.contains(QByteArray::fromHex("1D270002C3C4")));
+        decoder.parseData(gdsRecord(GDS_OPCODE_RESTORE, saved));
+
+        QCOMPARE(screen->fields().size(), 3);
+        QVERIFY(screen->isProtected(0, 1));
+        QVERIFY(!screen->isProtected(1, 1));
+        QVERIFY(screen->isProtected(2, 1));
+        QVERIFY(screen->attributes(0, 1).underline);
+        QCOMPARE(screen->character(2, 1), uint8_t(0xC3));
+        QCOMPARE(screen->character(2, 2), uint8_t(0xC4));
+        QCOMPARE(screen->displayedCharacter(2, 1), uint8_t(0x40));
+        QCOMPARE(screen->displayedCharacter(3, 0), uint8_t(0xE6));
+    }
+};
+
+QTEST_MAIN(TestStartField)
+#include "test_start_field.moc"

@@ -26,6 +26,7 @@
 #include "agent/providers/anthropic_provider.h"
 #include "agent/providers/openai_provider.h"
 #include <QApplication>
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFormLayout>
@@ -50,6 +51,11 @@ void SettingsDialog::setTerminalTheme(const ui::themes::TerminalTheme &theme) {
     if (m_terminalThemePage) {
         m_terminalThemePage->setTheme(theme);
     }
+}
+
+void SettingsDialog::setMcpBearerToken(const QByteArray &token) {
+    m_mcpBearerTokenEdit->setText(QString::fromLatin1(token));
+    m_mcpCopyBearerToken->setEnabled(!token.isEmpty());
 }
 
 void SettingsDialog::setupUI() {
@@ -730,6 +736,29 @@ QWidget *SettingsDialog::buildMcpServerPage() {
 
     layout->addWidget(networkGroup);
 
+    auto *authGroup = new QGroupBox("Authentication", page);
+    auto *authLayout = new QFormLayout(authGroup);
+    auto *tokenRow = new QHBoxLayout();
+    m_mcpBearerTokenEdit = new QLineEdit(authGroup);
+    m_mcpBearerTokenEdit->setObjectName("mcpBearerToken");
+    m_mcpBearerTokenEdit->setReadOnly(true);
+    m_mcpBearerTokenEdit->setPlaceholderText("Token unavailable");
+    tokenRow->addWidget(m_mcpBearerTokenEdit, 1);
+    m_mcpCopyBearerToken = new QPushButton("Copy token", authGroup);
+    m_mcpCopyBearerToken->setObjectName("mcpCopyBearerToken");
+    m_mcpCopyBearerToken->setEnabled(false);
+    tokenRow->addWidget(m_mcpCopyBearerToken);
+    auto *tokenLabel = new QLabel("Access token:", authGroup);
+    tokenLabel->setBuddy(m_mcpBearerTokenEdit);
+    authLayout->addRow(tokenLabel, tokenRow);
+    auto *authHint = new QLabel("Use this bearer token in your MCP client. It changes each time 5250ng launches.", authGroup);
+    authHint->setWordWrap(true);
+    authLayout->addRow(authHint);
+    connect(m_mcpCopyBearerToken, &QPushButton::clicked, this, [this] {
+        QApplication::clipboard()->setText(m_mcpBearerTokenEdit->text());
+    });
+    layout->addWidget(authGroup);
+
     layout->addStretch();
     return page;
 }
@@ -1114,15 +1143,12 @@ void SettingsDialog::ensureThemesLoaded() {
     // Populate combo: visible text = displayName, user data = internal name
     m_themeCombo->blockSignals(true);
     m_themeCombo->clear();
-    const QString current = mgr.currentThemeName();
-    int selectIdx = 0;
+    m_themeCombo->addItem(tr("Automatic (follow system)"), ui::themes::automaticAppTheme());
     for (const QString &name : mgr.availableThemes()) {
         m_themeCombo->addItem(mgr.theme(name).displayName, name);
-        if (name == current) {
-            selectIdx = m_themeCombo->count() - 1;
-        }
     }
-    m_themeCombo->setCurrentIndex(selectIdx);
+    const int selected = m_themeCombo->findData(ui::themes::savedAppTheme());
+    m_themeCombo->setCurrentIndex(selected >= 0 ? selected : 0);
     m_themeCombo->blockSignals(false);
 }
 
@@ -1175,12 +1201,8 @@ void SettingsDialog::savePage(QWidget *currentPage) {
 
     if (currentPage == m_themePage) {
         const QString name = m_themeCombo->currentData().toString();
-        if (!name.isEmpty()) {
-            auto &mgr = ui::themes::ThemeManager::instance();
-            if (mgr.hasTheme(name)) {
-                mgr.setCurrentTheme(name);
-                ui::themes::saveAppTheme(name); // restored at the next launch
-            }
+        if (ui::themes::ThemeManager::instance().setCurrentTheme(name)) {
+            ui::themes::saveAppTheme(name);
         }
     } else if (currentPage == m_terminalThemePage) {
         m_terminalThemePage->onApplyToAll();

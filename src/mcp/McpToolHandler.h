@@ -29,6 +29,7 @@ namespace ui::widgets { class Q5250ScreenWidget; }
 namespace mcp {
 
 class McpSessionRegistry;
+struct McpSessionInfo;
 
 /// Executes MCP tool calls, accessing terminal sessions and the filesystem.
 class McpToolHandler : public QObject {
@@ -46,8 +47,10 @@ class McpToolHandler : public QObject {
     /// removed or is not offered over MCP.
     static QString unknownToolMessage(const QString &name);
 
-    /// Execute a tool and return the MCP tools/call result object.
-    QJsonObject callTool(const QString &name, const QJsonObject &arguments);
+    using DeferredResult = std::function<void(const QJsonObject &)>;
+    /// Execute a tool. An empty object means the result will arrive via deferredResult.
+    QJsonObject callTool(const QString &name, const QJsonObject &arguments,
+                         QObject *requestContext = nullptr, DeferredResult deferredResult = {});
 
     QJsonObject makeResult(const QString &text, bool isError = false) const;
 
@@ -81,7 +84,10 @@ class McpToolHandler : public QObject {
                                                     QJsonObject &errorResult);
 
     // Session lifecycle tools
-    QJsonObject handleCreateSession(const QJsonObject &args);
+    QJsonObject handleCreateSession(const QJsonObject &args, QObject *requestContext,
+                                    DeferredResult deferredResult);
+    QJsonObject createSessionResult(const QString &sessionId, const McpSessionInfo &info,
+                                    bool waitRequested, bool expired) const;
     QJsonObject handleCloseSession(const QJsonObject &args);
     QJsonObject handleListSessions();
     QJsonObject handleListSavedSessions();
@@ -134,10 +140,6 @@ class McpToolHandler : public QObject {
         QString password;
     };
     QHash<QString, SavedCredentials> m_savedCredentials;
-
-    // Pending create_session state
-    QString m_pendingSessionId;
-    bool m_sessionCreated = false;
 
     // Per-session busy guard: tracks which sessions are inside a nested
     // event loop (e.g. handleRunScript, handleCreateSession).  Tool calls

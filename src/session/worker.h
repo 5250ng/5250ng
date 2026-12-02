@@ -37,6 +37,7 @@ class Worker : public QObject {
   public slots:
     void start();
     void stop();
+    void stopByUser();
     void sendInput(const QByteArray &data);
     void sendAttention();
     void sendSystemRequest();
@@ -45,14 +46,15 @@ class Worker : public QObject {
   signals:
     void connected();
     void disconnected();
+    void stoppedByUser();
     void errorOccurred(const QString &error);
     void stateChanged(tn5250::client::TN5250Client::ConnectionState state);
     void appData(const QByteArray &data);
     void tlsDetailsReceived(const QString &details);
     void deviceNameRequested(const QString &name);
     void deviceConfirmed(const QString &name, const QString &system);
-    // Emitted by replay sessions once the last captured record was delivered.
-    void replayFinished();
+    void applicationBytesQueued(qsizetype bytes);
+    void replayLoaded(const core::pcap::ReplaySession &replay);
     // Emitted when a dropped session will be reconnected automatically.
     // maxAttempts is 0 when attempts are unlimited.
     void reconnectScheduled(int attempt, int maxAttempts, int delaySeconds);
@@ -61,10 +63,7 @@ class Worker : public QObject {
     ::session::SessionConfig m_config;
     tn5250::client::TN5250Client *m_client;
 
-    // PCAP replay state (active when m_config.isReplay())
-    QTimer *m_replayTimer = nullptr;
-    QVector<core::pcap::ReplayRecord> m_replayRecords;
-    int m_replayIndex = 0;
+    bool m_replayLoaded = false;
 
     void onClientData(const QByteArray &data);
     void createClientAndConnect();
@@ -79,7 +78,6 @@ class Worker : public QObject {
     bool m_everConnected = false; // only reconnect sessions that were established
     int m_reconnectAttempt = 0;
     void startReplay();
-    void onReplayTick();
 };
 
 } // namespace tn5250::session

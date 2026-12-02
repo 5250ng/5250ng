@@ -198,6 +198,47 @@ class TestTelnetOptionState : public QObject {
         QVERIFY(data.isEmpty());
     }
 
+    void autoSignOnSendsUserAsWellKnownVariable() {
+        m_client->setCredentials(QStringLiteral("testuser"), QStringLiteral("mockpass"));
+        m_peer->write(cmd(DO, NEW_ENVIRON));
+        QCOMPARE(readBytes(3), cmd(WILL, NEW_ENVIRON));
+        const QByteArray serverSeed = QByteArray::fromHex("4142434445464748");
+        const QByteArray request = QByteArray() + IAC + SB + NEW_ENVIRON + '\x01'
+            + '\x03' + "IBMRSEED" + serverSeed + '\x03' + "IBMSUBSPW" + '\x00' + '\x03' + IAC + SE;
+        m_peer->write(request);
+        const QByteArray reply = readUntil(QByteArray() + IAC + SE);
+        const QByteArray user = QByteArray() + '\x00' + "USER" + '\x01' + "TESTUSER";
+        const qsizetype profile = reply.indexOf(user);
+        const qsizetype substitute = reply.indexOf(QByteArray() + '\x03' + "IBMSUBSPW" + '\x01');
+        QVERIFY(profile >= 0);
+        QVERIFY(substitute > profile);
+        QVERIFY(!reply.contains("mockpass"));
+    }
+
+    void autoSignOnChecksUserRequestAndLength() {
+        m_client->setCredentials(QStringLiteral("testuser"), QStringLiteral("mockpass"));
+        m_peer->write(cmd(DO, NEW_ENVIRON));
+        QCOMPARE(readBytes(3), cmd(WILL, NEW_ENVIRON));
+        const QByteArray header = QByteArray() + IAC + SB + NEW_ENVIRON + '\x01';
+        const QByteArray end = QByteArray() + IAC + SE;
+        const QByteArray user = QByteArray() + '\x00' + "USER" + '\x01';
+        m_peer->write(header + '\x03' + "DEVNAME" + end);
+        QByteArray reply = readUntil(end);
+        QVERIFY(reply.contains("DEVNAME"));
+        QVERIFY(!reply.contains(user));
+
+        m_client->setCredentials(QStringLiteral("elevenchars"), QStringLiteral("mockpass"));
+        m_peer->write(header + '\x00' + "USER" + end);
+        reply = readUntil(end);
+        QVERIFY(!reply.contains(user));
+        QVERIFY(!reply.contains("IBMSUBSPW"));
+
+        m_client->setCredentials(QStringLiteral("testuser"), {});
+        m_peer->write(header + '\x00' + "USER" + end);
+        reply = readUntil(end);
+        QVERIFY(reply.contains(user + "TESTUSER"));
+    }
+
     void inboundDiagnosticsOmitPayload() {
         auto *log = logger::Logger::instance();
         const auto previousLevel = log->logLevel();

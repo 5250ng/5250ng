@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "tn5250_command_handler.h"
+#include "tn5250/start_field.h"
 #include "core/codepage.h"
 #include "logger/logger.h"
 #include "tn5250/protocol_constants.h"
@@ -42,19 +43,12 @@ int findGddmStart(const QByteArray &data) {
             continue;
         }
 
-        if (byte == 0x1D) { // SF, including any optional FCW pairs
-            if (offset + 4 >= data.size())
+        if (byte == 0x1D) { // SF
+            const auto field = tn5250::protocol::readStartFieldHeader(
+                reinterpret_cast<const uint8_t *>(data.constData() + offset), data.size() - offset);
+            if (!field)
                 return -1;
-            int fieldOffset = offset + 3;
-            while (fieldOffset < data.size()
-                   && (static_cast<uint8_t>(data[fieldOffset]) & 0xE0) != 0x20) {
-                if (fieldOffset + 1 >= data.size())
-                    return -1;
-                fieldOffset += 2;
-            }
-            if (fieldOffset + 2 >= data.size())
-                return -1;
-            offset = fieldOffset + 3;
+            offset += static_cast<int>(field->size());
             continue;
         }
 
@@ -344,14 +338,15 @@ void TN5250CommandHandler::onClearScreenRequested() {
     // CMD_CLEAR_UNIT semantics): the host uses it to leave 132-column
     // mode, so the buffer geometry must follow or the session stays
     // stuck at 27x132 (issue #213).  setScreenSize() clears the buffer.
-    m_displayWidget->setScreenSize(24, 80);
+    const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(80, 24);
+    m_displayWidget->setScreenSize(size.height(), size.width());
     m_displayWidget->screenBuffer()->notifyCursor();
     m_displayWidget->setCursorBlinkRate(0);
 }
 
 void TN5250CommandHandler::onKeyboardUnlockRequested() {
     logger::Logger::instance()->debug("CommandHandler: Keyboard unlock requested by host");
-    if (m_displayWidget && m_displayWidget->isVisible()) {
+    if (!m_replayMode && m_displayWidget && m_displayWidget->isVisible()) {
         m_displayWidget->setFocus();
     }
 }
@@ -509,7 +504,7 @@ void TN5250CommandHandler::processDeferredCC2(uint8_t cc2) {
                 }
             }
         }
-        if (m_displayWidget->isVisible())
+        if (!m_replayMode && m_displayWidget->isVisible())
             m_displayWidget->setFocus();
     }
     // 0x10: Turn on cursor blink (cursor visible and blinking)
@@ -683,72 +678,36 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
         out.append(static_cast<char>(mask[2]));
     }
 
-    // Track which cells belong to field attribute markers so we skip them
-    // when dumping cell content (they are recreated by the SF orders).
-    QVector<bool> isAttrMarker(rows * cols, false);
+    // 4) Index fields by their attribute position.
+    QVector<const ui::widgets::ScreenBuffer::Field *> fieldAt(rows * cols, nullptr);
+    for (const auto &field : screen->fields()) {
+        const int address = qMax(0, field.startRow * cols + field.startCol - 1);
+        fieldAt[address] = &field;
+    }
+
+    // 5) Emit fields, positional attributes, and data in screen order so
+    // Restore Screen applies each attribute before writing the cells after it.
     for (int r = 0; r < rows; ++r) {
+        out.append(static_cast<char>(ORDER_SBA));
+        out.append(static_cast<char>(r + 1));
+        out.append(static_cast<char>(1));
         for (int c = 0; c < cols; ++c) {
             const auto &cell = screen->cell(r, c);
-            if (cell.attributes.nonDisplay && cell.attributes.protected_field) {
-                isAttrMarker[r * cols + c] = true;
-            }
-        }
-    }
-
-    // 4) Emit an SF order for every known field.
-    //    Attribute byte sits one cell before the field data (with wrap).
-    for (const auto &f : screen->fields()) {
-        int attrAddr = f.startRow * cols + f.startCol - 1;
-        if (attrAddr < 0) attrAddr = 0;
-        const int attrRow = attrAddr / cols;
-        const int attrCol = attrAddr % cols;
-
-        out.append(static_cast<char>(ORDER_SBA));
-        out.append(static_cast<char>(attrRow + 1));
-        out.append(static_cast<char>(attrCol + 1));
-
-        // Reconstruct a reasonable attribute byte from the stored cell.
-        // Field attribute bytes are 0x20-0x3F; low nibble carries display bits.
-        uint8_t attrByte = 0x20;
-        if (attrRow < rows && attrCol < cols) {
-            const auto &attrCell = screen->cell(attrRow, attrCol);
-            attrByte = 0x20 | (attrCell.attributes.color & 0x0F);
-        }
-
-        out.append(static_cast<char>(ORDER_SF));
-        out.append(static_cast<char>(f.ffw1));
-        out.append(static_cast<char>(f.ffw2));
-        out.append(static_cast<char>(attrByte));
-        out.append(static_cast<char>((f.length >> 8) & 0xFF));
-        out.append(static_cast<char>(f.length & 0xFF));
-    }
-
-    // 5) Dump visible cell content as runs of text, one SBA per run.
-    //    Skip attribute marker cells (already emitted by SF above).
-    for (int r = 0; r < rows; ++r) {
-        int c = 0;
-        while (c < cols) {
-            while (c < cols && isAttrMarker[r * cols + c]) {
-                c++;
-            }
-            if (c >= cols) break;
-
-            const int runStartCol = c;
-            QByteArray runData;
-            while (c < cols && !isAttrMarker[r * cols + c]) {
-                uint8_t ch = screen->cell(r, c).character;
-                // Any byte in 0x00-0x3F would be parsed as a display order by
-                // the decoder. Nulls and any stray control-range bytes are
-                // coerced to EBCDIC space so the round-trip stays well-formed.
-                if (ch < 0x40) ch = 0x40;
-                runData.append(static_cast<char>(ch));
-                c++;
-            }
-            if (!runData.isEmpty()) {
-                out.append(static_cast<char>(ORDER_SBA));
-                out.append(static_cast<char>(r + 1));
-                out.append(static_cast<char>(runStartCol + 1));
-                out.append(runData);
+            const uint8_t marker = cell.attributes.markerByte;
+            if (const auto *field = fieldAt[r * cols + c]) {
+                out.append(static_cast<char>(ORDER_SF));
+                if (field->hasFormatWord) {
+                    out.append(static_cast<char>(field->ffw1));
+                    out.append(static_cast<char>(field->ffw2));
+                }
+                out.append(static_cast<char>(marker ? marker : 0x20));
+                out.append(static_cast<char>((field->length >> 8) & 0xFF));
+                out.append(static_cast<char>(field->length & 0xFF));
+            } else if (marker) {
+                out.append(static_cast<char>(marker));
+            } else {
+                // Coerce control-range data to a space to keep WTD well-formed.
+                out.append(static_cast<char>(cell.character < 0x40 ? 0x40 : cell.character));
             }
         }
     }
@@ -770,7 +729,8 @@ void TN5250CommandHandler::onClearScreenAlternateRequested() {
     }
     m_displayWidget->clearICAddress();
     m_displayWidget->setCmdKeyMask(0, 0, 0);
-    m_displayWidget->setScreenSize(27, 132);
+    const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(132, 27);
+    m_displayWidget->setScreenSize(size.height(), size.width());
     if (m_displayWidget->screenBuffer()) {
         m_displayWidget->screenBuffer()->clear();
     }
@@ -828,9 +788,23 @@ void TN5250CommandHandler::onInviteReceived() {
     // Invite unlocks the keyboard for user input
     m_displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
     m_displayWidget->setCursorBlinkRate(250);
-    if (m_displayWidget->isVisible())
+    if (!m_replayMode && m_displayWidget->isVisible())
         m_displayWidget->setFocus();
     LOG_DEBUG("CommandHandler: Invite received - keyboard unlocked");
+}
+
+void TN5250CommandHandler::setReplayMode(const QSize &geometryOverride) {
+    m_replayMode = true;
+    m_replayGeometryOverride = geometryOverride;
+    m_pcCommandPolicy = session::PcCommandPolicy::Deny;
+}
+
+void TN5250CommandHandler::resetReplayState() {
+    m_gddmDecoder = Gddm5292Decoder();
+    m_pendingCC2 = 0;
+    m_errorCodeAfterCC2 = false;
+    m_errorCodeSetCursor = false;
+    m_readType = 0;
 }
 
 void TN5250CommandHandler::onCancelInviteReceived() {
@@ -887,9 +861,8 @@ QByteArray TN5250CommandHandler::buildReadScreenResponse(bool includeAttributes)
     for (int r = 0; r < rows; ++r) {
         for (int c = 0; c < cols; ++c) {
             const auto &cell = screen->cell(r, c);
-            if (includeAttributes && cell.attributes.protected_field && cell.attributes.nonDisplay) {
-                // This is a field attribute position - emit the attribute byte
-                response.append(static_cast<char>(0x20 | (cell.attributes.color & 0x0F)));
+            if (includeAttributes && cell.attributes.markerByte) {
+                response.append(static_cast<char>(cell.attributes.markerByte));
             } else {
                 uint8_t ch = cell.character;
                 if (ch == 0x00) ch = 0x40; // Null → space

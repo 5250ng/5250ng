@@ -131,6 +131,7 @@ class TN5250Client : public QObject {
     void tlsDetailsReceived(const QString &details);
     void deviceNameRequested(const QString &name);
     void deviceConfirmed(const QString &name, const QString &system);
+    void applicationBytesQueued(qsizetype bytes);
     void errorOccurred(const QString &error);
     void stateChanged(ConnectionState state);
 
@@ -161,7 +162,7 @@ class TN5250Client : public QObject {
     // TN5250 handshake
     void performHandshake();
     void sendDeviceName();
-    void sendNewEnviron();
+    void sendNewEnviron(bool includeUser);
     void processHandshakeData(const QByteArray &data);
     bool processStartupResponse(const QByteArray &record);
     void checkHandshakeComplete();

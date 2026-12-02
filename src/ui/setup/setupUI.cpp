@@ -65,10 +65,10 @@
 void MainWindow::setupUI() {
     // Load built-in themes before applying one (must come first)
     ui::themes::ThemeManager::instance().loadBuiltinThemes();
-    // Set the UI theme to dark via ThemeManager
+    // Apply the stored theme selection or follow the system appearance.
     // A stored theme that no longer exists falls back to the default
     if (!ui::themes::ThemeManager::instance().setCurrentTheme(ui::themes::savedAppTheme()))
-        ui::themes::ThemeManager::instance().setCurrentTheme(QStringLiteral("dark"));
+        ui::themes::ThemeManager::instance().setCurrentTheme(ui::themes::automaticAppTheme());
 
     // Use BaseFramelessWindow content area
     QVBoxLayout *content = contentLayout();
@@ -86,7 +86,7 @@ void MainWindow::setupUI() {
 
     // Double-click empty tab bar area → new session
     connect(m_tabWidget->tabBar(), &QTabBar::tabBarDoubleClicked, this, [this](int index) {
-        if (index == -1) onNewSession();
+        if (index == -1) onConnect();
     });
 
     // Use Qt's platform bindings so macOS gets physical Control+Tab rather
@@ -146,7 +146,7 @@ void MainWindow::setupUI() {
     emptyLayout->addSpacing(8);
     QPushButton *newSessionBtn = new QPushButton("Create New Session", this);
     newSessionBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    connect(newSessionBtn, &QPushButton::clicked, this, &MainWindow::onNewSession);
+    connect(newSessionBtn, &QPushButton::clicked, this, &MainWindow::onConnect);
     emptyLayout->addWidget(newSessionBtn);
     // hrule
     emptyLayout->addSpacing(12);

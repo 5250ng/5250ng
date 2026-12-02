@@ -21,10 +21,13 @@
 
 namespace ui::themes {
 
-// The application (UI) theme chosen in Settings > Appearance, kept across
-// launches. "dark" until the user picks another one.
+inline QString automaticAppTheme() {
+    return QStringLiteral("automatic");
+}
+
+// Keep the selected policy separate from the effective light or dark theme.
 inline QString savedAppTheme() {
-    return QSettings().value(QStringLiteral("Appearance/theme"), QStringLiteral("dark")).toString();
+    return QSettings().value(QStringLiteral("Appearance/theme"), automaticAppTheme()).toString();
 }
 
 inline void saveAppTheme(const QString &name) {

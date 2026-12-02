@@ -25,6 +25,18 @@ class McpSavedProfileTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.client.create_session("localhost", profile="Production")
 
+    def test_create_session_wait_returns_structured_failure(self):
+        state = {"session_id": "test", "status": "failed", "error": "Connection refused"}
+        response = {"isError": True, "_meta": {"5250ng/connection": state}}
+        with patch.object(self.client, "_rpc", return_value=response) as rpc:
+            self.assertEqual(self.client.create_session_and_wait(
+                profile="Production", await_ready_seconds=2), state)
+            rpc.assert_called_once_with("tools/call", {"name": "create_session", "arguments": {
+                "profile": "Production", "await_ready_seconds": 2,
+            }})
+        with self.assertRaises(ValueError):
+            self.client.create_session_and_wait("localhost", await_ready_seconds=True)
+
     def test_login_preserves_absent_and_explicit_passwords(self):
         for arguments, expected in (
             ((), {}),
@@ -64,13 +76,18 @@ class McpSavedProfileCliTest(unittest.TestCase):
                 request = requests[-1]
                 if request["method"] == "initialize":
                     result = {"serverInfo": {"name": "5250ng", "version": "test"}}
+                elif request["method"] == "notifications/initialized":
+                    return b""
                 else:
                     name = request["params"]["name"]
                     result = {"content": [{"text": responses.get(name, "")}]}
                 return json.dumps({"result": result}).encode()
 
             connection.request.side_effect = request
-            connection.getresponse.return_value.read.side_effect = respond
+            response = connection.getresponse.return_value
+            response.status = 200
+            response.getheader.return_value = None
+            response.read.side_effect = respond
             with patch.object(sys, "argv", ["mcp_client.py", *argv]), redirect_stdout(output):
                 try:
                     runpy.run_path("tools/mcp_client.py", run_name="__main__")

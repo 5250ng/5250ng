@@ -22,6 +22,7 @@
 #include "core/macro_recorder.h"
 #include <5250script/script_executor.h>
 #include "core/session_logger.h"
+#include "core/screen_history.h"
 #include "logger/logger.h"
 #include "network/tn5250_qt/client/client.h"
 #include "network/tn5250_qt/client/decoder_adapter.h"
@@ -37,6 +38,7 @@
 #include "mcp/McpServer.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include "ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.h"
+#include "ui/widgets/QReplayControls.h"
 #include <QAction>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -50,6 +52,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolBar>
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
@@ -112,7 +115,7 @@ class MainWindow : public MainWindowBase {
     void onTabMoved(int from, int to);
     void onCloseTabRequested(int index);
     void onRenameTabRequested(int index);
-    void onNewSession();
+    void onEditSavedSessions();
     void onAbout();
     void onTakeScreenshot();
     void onToggleCursorRules();
@@ -175,9 +178,15 @@ class MainWindow : public MainWindowBase {
   private:
     void setupUI();
     void setupMenuBar();
+    void setupKeypadBar(QMenu *viewMenu);
+    void saveKeypadBarState() const;
+    void updateKeypadActions();
+    bool keypadAcceptsInput(core::MappedAction action) const;
     void setupStatusBar();
     void connectToServer(const session::SessionConfig &config,
                          const QString &mcpSessionId = QString());
+    void loadPcapReplay(const QString &path, bool chooseStream);
+    void cancelPcapReplayLoad();
     void refreshAgentProviders();
     void setActiveSession(int index);
     void openContextMenuForTab(const QPoint &pos);
@@ -188,6 +197,7 @@ class MainWindow : public MainWindowBase {
         QWidget *terminalContainer = nullptr;
         QSplitter *splitter = nullptr;
         ui::widgets::QAgentPanelWidget *agentPanel = nullptr;
+        ui::widgets::QReplayControls *replayControls = nullptr;
         ui::widgets::Q5250TerminalView *terminalView;
         ui::widgets::Q5250ScreenWidget *displayWidget;
         tn5250::client::DecoderAdapter *parser;
@@ -236,9 +246,12 @@ class MainWindow : public MainWindowBase {
         QByteArray lastScreenHash;
     };
     static void setAgentPanelVisible(Session *session, bool visible);
+    void adjustTerminalZoom(Session *session, int steps);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
     static void updateOperatorStatus(Session *session);
+    void syncHistoryActions(const ui::widgets::Q5250ScreenWidget *display);
+    void persistViewOption(session::SessionViewOption option, bool enabled);
     // The tab configuration as Session > Save writes it
     static session::SessionConfig savedConfig(const Session *s);
     // The saved profile of the tab's session as serialized JSON, or empty
@@ -271,6 +284,8 @@ class MainWindow : public MainWindowBase {
     ui::widgets::Q5250ScreenWidget *m_displayWidget;
     tn5250::client::DecoderAdapter *m_parser;
     session::SessionConfig m_currentSession;
+    QPointer<QThread> m_replayReader;
+    QPointer<QDialog> m_replayDialog;
     // Set by onReconnect() when the session's startup script must not run
     // for the tab it is about to open; consumed by connectToServer().
     bool m_skipStartupScriptOnce = false;
@@ -287,6 +302,13 @@ class MainWindow : public MainWindowBase {
         core::SessionLogger::Verbosity logVerbosity = core::SessionLogger::ScreensAndKeys;
         QPointer<ui::widgets::QAgentPanelWidget> agentPanel;
         bool agentPanelVisible = false;
+        bool readOnly = false;
+        bool hotspots = false;
+        bool cursorRules = false;
+        bool fieldProtection = false;
+        bool inputFields = false;
+        bool cellGrid = false;
+        std::optional<core::ScreenHistory> history;
     };
     std::optional<ReopenedTab> m_reopenTabOnce;
     // The MCP tab onReconnect() is closing to reopen under the same id: the
@@ -295,7 +317,6 @@ class MainWindow : public MainWindowBase {
     const Session *m_closingForReconnect = nullptr;
 
     // UI elements
-    QAction *m_connectAction;
     QAction *m_disconnectAction;
     QAction *m_exitAction;
     QAction *m_reconnectAction;
@@ -307,6 +328,9 @@ class MainWindow : public MainWindowBase {
     QAction *m_debugLoggingAction;
     QAction *m_fullscreenAction;
     QAction *m_hotspotsAction;
+    QAction *m_terminalZoomInAction = nullptr;
+    QAction *m_terminalZoomOutAction = nullptr;
+    QAction *m_terminalZoomResetAction = nullptr;
     QAction *m_scriptRecordAction;
     QAction *m_scriptStopAction;
     QMenu *m_scriptsSubmenu;
@@ -316,8 +340,13 @@ class MainWindow : public MainWindowBase {
     QAction *m_showInputFieldsAction;
     QAction *m_showCellGridAction;
     QAction *m_agentPanelAction;
+    QAction *m_historyBackAction = nullptr;
+    QAction *m_historyForwardAction = nullptr;
+    QAction *m_historyExitAction = nullptr;
     QAction *m_historyExportAction = nullptr;
     QAction *m_historyImportAction = nullptr;
+    QToolBar *m_keypadBar = nullptr;
+    QList<QPair<core::MappedAction, QAction *>> m_keypadActions;
     QAction *m_mcpEnableAction;
     QAction *m_mcpReadOnlyAction;
     QAction *m_matchReplaceEnableAction;
