@@ -18,11 +18,14 @@
 
 #include "core/codepage.h"
 #include "core/match_replace_engine.h"
+#include "core/pcap_replay.h"
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <cstdint>
+#include <optional>
+#include <utility>
 
 namespace session {
 
@@ -43,6 +46,19 @@ enum class StartupScriptTrigger {
     AfterConnect,  // Shortly after the session reports Connected (default).
     FirstScreen,   // Once the host has sent an input screen and unlocked the keyboard.
 };
+
+// An unset preference uses the existing default for this kind of tab.
+struct SessionViewOptions {
+    std::optional<bool> hotspots;
+    std::optional<bool> cursorRules;
+    std::optional<bool> fieldProtection;
+    std::optional<bool> inputFields;
+    std::optional<bool> cellGrid;
+    std::optional<bool> agentPanelVisible;
+    std::optional<bool> readOnly;
+};
+
+using SessionViewOption = std::optional<bool> SessionViewOptions::*;
 
 // Session configuration for TN5250 connections
 class SessionConfig : public QObject {
@@ -75,7 +91,7 @@ class SessionConfig : public QObject {
 
     // Device type is the terminal model (e.g. IBM-3179-2) sent via TERMINAL_TYPE
     QString deviceType() const { return m_deviceType; }
-    void setDeviceType(const QString &type) { m_deviceType = type; }
+    void setDeviceType(const QString &type);
 
     // Device name is the workstation identifier (e.g. MYTERM01) sent via DEVNAME.
     // Empty = server auto-assigns (recommended).
@@ -89,6 +105,10 @@ class SessionConfig : public QObject {
     int screenCols() const { return m_screenCols; }
     void setScreenCols(int cols) { m_screenCols = cols; }
 
+    const SessionViewOptions &viewOptions() const { return m_viewOptions; }
+    void setViewOptions(const SessionViewOptions &options) { m_viewOptions = options; }
+    void setViewOption(SessionViewOption option, bool enabled) { m_viewOptions.*option = enabled; }
+
     // Code page
     core::CodePage::ID codePage() const { return m_codePage; }
     void setCodePage(core::CodePage::ID cp) { m_codePage = cp; }
@@ -96,6 +116,11 @@ class SessionConfig : public QObject {
     // Terminal theme
     QString terminalThemeId() const { return m_terminalThemeId; }
     void setTerminalThemeId(const QString &id) { m_terminalThemeId = id; }
+    static constexpr int kDefaultTerminalZoom = 100;
+    static constexpr int kMinimumTerminalZoom = 50;
+    static constexpr int kMaximumTerminalZoom = 200;
+    int terminalZoomPercent() const { return m_terminalZoomPercent; }
+    void setTerminalZoomPercent(int percent);
 
     // Startup script (embedded source)
     QString startupScriptSource() const { return m_startupScriptSource; }
@@ -199,8 +224,17 @@ class SessionConfig : public QObject {
     // connection. Transient: never serialized to JSON — a replay session is
     // bound to a file picked at open time, not a saved profile.
     QString replayPcapFile() const { return m_replayPcapFile; }
-    void setReplayPcapFile(const QString &path) { m_replayPcapFile = path; }
+    void setReplayPcapFile(const QString &path) {
+        if (m_replayPcapFile == path) return;
+        m_replayPcapFile = path;
+        m_selectedReplay.reset();
+        m_replayGeometryOverride = false;
+    }
     bool isReplay() const { return !m_replayPcapFile.isEmpty(); }
+    const std::optional<core::pcap::ReplaySession> &selectedReplay() const { return m_selectedReplay; }
+    void setSelectedReplay(core::pcap::ReplaySession replay) { m_selectedReplay = std::move(replay); }
+    bool replayGeometryOverride() const { return m_replayGeometryOverride; }
+    void setReplayGeometryOverride(bool enabled) { m_replayGeometryOverride = enabled; }
 
     // Serialization
     QJsonObject toJson() const;
@@ -224,6 +258,8 @@ class SessionConfig : public QObject {
     int m_screenCols;
     core::CodePage::ID m_codePage;
     QString m_terminalThemeId;
+    SessionViewOptions m_viewOptions;
+    int m_terminalZoomPercent = kDefaultTerminalZoom;
     QString m_startupScriptSource;
     QString m_startupScriptName;
     QString m_startupScriptPath;
@@ -244,6 +280,8 @@ class SessionConfig : public QObject {
     QString m_tlsClientCertificateFile;
     QString m_tlsClientKeyFile;
     QString m_replayPcapFile;
+    std::optional<core::pcap::ReplaySession> m_selectedReplay;
+    bool m_replayGeometryOverride = false;
     bool m_matchReplaceEnabled = false;
     QVector<core::MatchReplaceRule> m_matchReplaceRules;
 

@@ -24,6 +24,7 @@
 #include "agent/script_generator.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
+#include "core/read_text_file.h"
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
@@ -196,6 +197,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     for (const QKeySequence &sequence :
          QKeySequence::keyBindings(QKeySequence::ZoomIn)) {
         auto *shortcut = new QShortcut(sequence, this);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
         shortcut->setWhatsThis(tr("Agent Panel Zoom In"));
         connect(shortcut, &QShortcut::activated, this,
                 [this]() { adjustFontSize(1); });
@@ -203,6 +205,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     for (const QKeySequence &sequence :
          QKeySequence::keyBindings(QKeySequence::ZoomOut)) {
         auto *shortcut = new QShortcut(sequence, this);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
         shortcut->setWhatsThis(tr("Agent Panel Zoom Out"));
         connect(shortcut, &QShortcut::activated, this,
                 [this]() { adjustFontSize(-1); });
@@ -1020,16 +1023,21 @@ void QAgentPanelWidget::onReadFileToolCall(const agent::ToolCall &call) {
 
     appendToolStatus("Reading file:", QStringLiteral(" ") + path.toHtmlEscaped());
 
-    QFile file(path);
     agent::ToolResult result;
     result.toolCallId = call.id;
-    if (file.open(QIODevice::ReadOnly)) {
+    const auto encoding = QJsonDocument::fromJson(call.arguments.toUtf8()).object().value("encoding");
+    QString error;
+    std::optional<QString> text;
+    if (encoding.isUndefined() || encoding.isString())
+        text = core::readToolTextFile(path, encoding.toString(), error);
+    else
+        error = QStringLiteral("File encoding must be a string.");
+    if (text) {
         result.success = true;
-        result.output = QString::fromUtf8(file.readAll());
-        file.close();
+        result.output = *text;
     } else {
         result.success = false;
-        result.output = "Failed to read file: " + file.errorString();
+        result.output = error;
         appendError(result.output);
     }
 

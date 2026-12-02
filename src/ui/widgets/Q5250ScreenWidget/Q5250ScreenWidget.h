@@ -95,6 +95,7 @@ class Q5250ScreenWidget : public QWidget {
     bool importHistoryJson(const QString &path, QString &error);
     bool isViewingHistory() const { return m_historyIndex >= 0; }
     int historyIndex() const { return m_historyIndex; }
+    bool canBrowseHistoryBack() const;
     void historyBack();
     void historyForward();
     void viewHistoryScreen(int index);
@@ -126,6 +127,7 @@ class Q5250ScreenWidget : public QWidget {
 
     // Display configuration
     void setScreenSize(int rows, int cols);
+    void resetReplayScreen(int rows, int cols);
     int screenRows() const { return m_screenBuffer->rows(); }
     int screenCols() const { return m_screenBuffer->cols(); }
 
@@ -155,9 +157,15 @@ class Q5250ScreenWidget : public QWidget {
     void setSelectionEnabled(bool enabled) { m_selectionEnabled = enabled; update(); }
     bool isSelectionEnabled() const { return m_selectionEnabled; }
 
+    QRect cursorCellRect() const;
+
     // Read-only mode (blocks user keyboard/mouse input except copy)
     // MCP-injected input bypasses read-only when m_mcpInjecting is set.
-    void setReadOnly(bool readOnly) { m_readOnly = readOnly; }
+    void setReadOnly(bool readOnly) {
+        if (m_readOnly == readOnly) return;
+        m_readOnly = readOnly;
+        emit terminalStateChanged();
+    }
     bool isReadOnly() const { return m_readOnly; }
 
     // MCP injection guard — set by AgentScriptRunner around sendEvent() calls
@@ -166,9 +174,15 @@ class Q5250ScreenWidget : public QWidget {
 
     // 5250 terminal state (keyboard lock, insert mode, etc.)
     KeyboardState keyboardState() const { return m_keyboardState; }
-    void setKeyboardState(KeyboardState state);
+    void setKeyboardState(KeyboardState state, bool awaitingHost = false);
+    bool awaitingHost() const { return m_awaitingHost; }
     bool insertMode() const { return m_insertMode; }
-    void setInsertMode(bool enabled) { m_insertMode = enabled; update(); }
+    void setInsertMode(bool enabled) {
+        if (m_insertMode == enabled) return;
+        m_insertMode = enabled;
+        emit terminalStateChanged();
+        update();
+    }
     bool messageWaiting() const { return m_messageWaiting; }
     void setMessageWaiting(bool on) { m_messageWaiting = on; emit terminalStateChanged(); }
     int icRow() const { return m_icRow; }
@@ -181,15 +195,17 @@ class Q5250ScreenWidget : public QWidget {
     }
     void clearICAddress() { m_hasICAddress = false; }
     int errorLineRow() const { return m_errorLineRow; }
-    void setErrorLineRow(int row) { m_errorLineRow = row; }
+    void setErrorLineRow(int row);
     const uint8_t *cmdKeyMask() const { return m_cmdKeyMask; }
     void setCmdKeyMask(uint8_t m1, uint8_t m2, uint8_t m3) { m_cmdKeyMask[0]=m1; m_cmdKeyMask[1]=m2; m_cmdKeyMask[2]=m3; }
-    // True when the SOH command key switches mark this PF key's AID as one
-    // sent without field data (a command attention key). The three mask
-    // bytes cover PF24-PF17, PF16-PF9 and PF8-PF1, low bit first: PF1 is
-    // bit 0x01 of the third byte (lib5250 tn5250_dbuffer_send_data_for_aid_key).
+    // Clear, Help and Print return only the cursor and AID. The SOH mask
+    // also marks PF keys as command-attention keys: three bytes cover PF24
+    // through PF1, low bit first within each group of eight.
     static bool aidSendsNoFieldData(const uint8_t mask[3], uint8_t aidByte);
-    void setSavedErrorLine(const QVector<ScreenCell> &line) { m_savedErrorLine = line; }
+    void saveErrorLine();
+    void hideOperatorErrorLine();
+    void showOperatorErrorLine();
+    int operatorErrorCode() const { return m_operatorErrorCode; }
 
   public slots:
     void updateScreen();
@@ -231,14 +247,18 @@ class Q5250ScreenWidget : public QWidget {
   signals:
     void screenSizeChanged(int rows, int cols);
     void inputReady(const QByteArray &data);
+    void operatorHelpRequested(const QByteArray &packedErrorCode);
     void attentionRequested();
     void systemRequestRequested();
     void terminalStateChanged();
+    void hostPresentationChanged();
     void hotspotActivated(const core::Hotspot &hotspot);
     void historyViewChanged(int index, int total);
     void cellSizeChanged();
     void keyRecorded(int key, Qt::KeyboardModifiers mods, const QString &text);
     void aidKeyRecorded(uint8_t aidByte);
+    void displayedScreenRecorded(const QString &text, int rows, int cols);
+    void sessionKeyUsed(const QString &description);
 
   protected:
     bool event(QEvent *event) override;
@@ -246,6 +266,7 @@ class Q5250ScreenWidget : public QWidget {
     void resizeEvent(QResizeEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
@@ -287,8 +308,11 @@ class Q5250ScreenWidget : public QWidget {
     bool isCellSelected(int row,
                         int col) const; // Check if a cell is in the selection
     bool hasSelection() const;
+    void copyDisplayRectangle(const QRect &cells);
   public:
     void copySelection();
+    void copyScreen();
+    void copyFieldsAsTable();
     void clearSelection();
     void selectAll();
   private:
@@ -297,6 +321,7 @@ class Q5250ScreenWidget : public QWidget {
     ScreenBuffer::Field findPreviousField(int startRow, int startCol) const;
     bool isValidEditPosition(int row, int col) const;
     QByteArray buildAIDResponse(uint8_t aidByte);
+    bool checkMandatoryEnter(uint8_t aidByte);
     // True for keys the encoder turns into an AID (F-keys, Enter, Roll, ...)
     bool isEncoderAidChord(int key, Qt::KeyboardModifiers mods) const;
     // The chord whose binding an unbound modifier variant of such a key follows
@@ -307,6 +332,26 @@ class Q5250ScreenWidget : public QWidget {
     void handleEraseInput();
     void clearToFieldEnd(const ScreenBuffer::Field &field, int row, int col);
     void writeSign(const ScreenBuffer::Field &field, uint8_t sign);
+    enum class OperatorError {
+        Protected = 5,
+        MandatoryEnter = 7,
+        AlphabeticOnly = 8,
+        NumericOnly = 9,
+        SignedDigitsOnly = 10,
+        SignPosition = 11,
+        InsertFull = 12,
+        MandatoryFillExit = 17,
+        FieldExitRequired = 18,
+        DupDisallowed = 19,
+        MandatoryEnterExit = 21,
+        DigitsOnly = 24
+    };
+    void raiseOperatorError(OperatorError error);
+    void captureErrorLine();
+    void restoreErrorLine();
+    void clearLocalOperatorError();
+    void resetOperatorError();
+    bool finishFieldInput(const ScreenBuffer::Field &field, const QPoint &cursor);
     void handleFieldExit();
     void handleEraseEOF();
     void handleEraseField();
@@ -362,6 +407,7 @@ class Q5250ScreenWidget : public QWidget {
     // Selection state
     bool m_selecting;
     QPoint m_selectionStart; // Cell coordinates (row, col)
+    bool m_selectSingleCell = false;
     QPoint m_selectionEnd;   // Cell coordinates (row, col)
     bool m_selectionEnabled = true;
     bool m_readOnly = false;
@@ -379,6 +425,7 @@ class Q5250ScreenWidget : public QWidget {
 
     // 5250 terminal state
     KeyboardState m_keyboardState;
+    bool m_awaitingHost = false;
     bool m_insertMode;
     int m_wheelAccumulator = 0; // wheel delta not yet turned into a Roll
     bool m_messageWaiting;
@@ -388,6 +435,10 @@ class Q5250ScreenWidget : public QWidget {
     int m_errorLineRow;                // Error line row from SOH (default: last row)
     uint8_t m_cmdKeyMask[3];           // SOH command key masks
     QVector<ScreenCell> m_savedErrorLine; // Saved error line contents for Error Reset
+    int m_savedErrorLineRow = -1;
+    int m_operatorErrorCode = 0;
+    bool m_operatorHelpPending = false;
+    QPoint m_pendingFieldExit{-1, -1};
     uint8_t m_readType = 0x52; // 0x52=READ_MDT (default), 0x42=READ_INPUT
 
     // Hotspot detection

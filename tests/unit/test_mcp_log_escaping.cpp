@@ -15,10 +15,12 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "logger/logger.h"
-#include "mcp/McpServer.h"
+#include "mcp_test_transport.h"
+#include <QJsonDocument>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTcpSocket>
+#include <QTemporaryFile>
 #include <QtTest/QtTest>
 
 // Regression test for issue #435: the request log line carried the
@@ -26,16 +28,6 @@
 // MCP log viewer.
 class TestMcpLogEscaping : public QObject {
     Q_OBJECT
-
-    static void post(mcp::McpServer &server, const QByteArray &body) {
-        QTcpSocket client;
-        client.connectToHost(QHostAddress::LocalHost, server.port());
-        QVERIFY(client.waitForConnected(5000));
-        client.write("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
-                     "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
-        QVERIFY(client.waitForBytesWritten(5000));
-        QTRY_VERIFY_WITH_TIMEOUT(client.bytesAvailable() > 0 || client.waitForReadyRead(50), 3000);
-    }
 
     static QString requestLine(const QSignalSpy &spy) {
         for (const QList<QVariant> &args : spy) {
@@ -49,12 +41,39 @@ class TestMcpLogEscaping : public QObject {
   private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
 
+    void fileContentsStayOutOfTheRequestLog() {
+        QTemporaryFile file;
+        QVERIFY(file.open());
+        const QByteArray text = "synthetic file content marker";
+        QCOMPARE(file.write(text), text.size());
+        QVERIFY(file.flush());
+        file.close();
+
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        const auto sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        QSignalSpy spy(&server, &mcp::McpServer::requestLog);
+        const auto request = QJsonDocument(QJsonObject{
+            {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+            {"params", QJsonObject{
+                {"name", "read_file"}, {"arguments", QJsonObject{{"path", file.fileName()}}},
+            }},
+        }).toJson(QJsonDocument::Compact);
+        QVERIFY(mcp_test::post(server, request, sessionId).contains(text));
+        QCOMPARE(spy.size(), 2);
+        for (const auto &entry : spy)
+            QVERIFY(!entry.first().toString().contains(QString::fromUtf8(text)));
+    }
+
     void toolNameIsEscaped() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
         QSignalSpy spy(&server, &mcp::McpServer::requestLog);
-        post(server, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":"
-                     "{\"name\":\"x\\u001b[31mfake\\n[00:00:00] <- OK\",\"arguments\":{}}}");
+        mcp_test::post(server, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":"
+                     "{\"name\":\"x\\u001b[31mfake\\n[00:00:00] <- OK\",\"arguments\":{}}}", sessionId);
         const QString line = requestLine(spy);
         QVERIFY2(!line.isEmpty(), "no request log line");
         QVERIFY2(!line.contains(QChar(0x1b)) && !line.contains('\n'), qPrintable(line));
@@ -65,8 +84,10 @@ class TestMcpLogEscaping : public QObject {
     void methodIsEscaped() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
         QSignalSpy spy(&server, &mcp::McpServer::requestLog);
-        post(server, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\\r\\nforged\"}");
+        mcp_test::post(server, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\\r\\nforged\"}", sessionId);
         const QString line = requestLine(spy);
         QVERIFY2(!line.isEmpty(), "no request log line");
         QVERIFY2(!line.contains('\r') && !line.contains('\n'), qPrintable(line));
@@ -78,9 +99,11 @@ class TestMcpLogEscaping : public QObject {
     void wideCharactersUseUnicodeEscapes() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
         QSignalSpy spy(&server, &mcp::McpServer::requestLog);
-        post(server, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\","
-                     "\"params\":{\"name\":\"a\\u202eevil\",\"arguments\":{}}}");
+        mcp_test::post(server, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\","
+                     "\"params\":{\"name\":\"a\\u202eevil\",\"arguments\":{}}}", sessionId);
         const QString line = requestLine(spy);
         QVERIFY2(!line.contains(QChar(0x202e)), qPrintable(line));
         QVERIFY2(line.contains(QStringLiteral("\\u202eevil")), qPrintable(line));
@@ -112,9 +135,11 @@ class TestMcpLogEscaping : public QObject {
     void plainNamesAreUnchanged() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
         QSignalSpy spy(&server, &mcp::McpServer::requestLog);
-        post(server, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\","
-                     "\"params\":{\"name\":\"list_sessions\",\"arguments\":{}}}");
+        mcp_test::post(server, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\","
+                     "\"params\":{\"name\":\"list_sessions\",\"arguments\":{}}}", sessionId);
         QVERIFY2(requestLine(spy).endsWith(QStringLiteral("-> tools/call: list_sessions")),
                  qPrintable(requestLine(spy)));
     }

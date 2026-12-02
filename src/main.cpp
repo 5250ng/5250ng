@@ -265,10 +265,9 @@ int main(int argc, char *argv[]) {
 
     // Load themes early so UI can query theme colors
     ui::themes::ThemeManager::instance().loadBuiltinThemes();
-    // Optionally set a default theme
-    // A stored theme that no longer exists falls back to the default
+    // A stored theme that no longer exists falls back to the system appearance.
     if (!ui::themes::ThemeManager::instance().setCurrentTheme(ui::themes::savedAppTheme()))
-        ui::themes::ThemeManager::instance().setCurrentTheme(QStringLiteral("dark"));
+        ui::themes::ThemeManager::instance().setCurrentTheme(ui::themes::automaticAppTheme());
 
     // Load terminal themes (builtin + user-created)
     ui::themes::TerminalThemeManager::instance().loadBuiltinThemes();

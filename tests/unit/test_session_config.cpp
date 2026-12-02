@@ -33,10 +33,21 @@ class TestSessionConfig : public QObject {
     Q_OBJECT
 
   private slots:
+    void legacyMisadvertisedDbcsDevicesUseSupportedModels() {
+        session::SessionConfig config;
+        QVERIFY(config.fromJson({{"hostname", "example.invalid"}, {"deviceType", "IBM-5555-C01"}}));
+        QCOMPARE(config.deviceType(), QStringLiteral("IBM-3179-2"));
+        config.setDeviceType(QStringLiteral("ibm-5555-b01"));
+        QCOMPARE(config.deviceType(), QStringLiteral("IBM-5291-1"));
+        config.setDeviceType(QStringLiteral("custom-5250"));
+        QCOMPARE(config.deviceType(), QStringLiteral("custom-5250"));
+    }
+
     void init();
     void cleanup();
 
     void testInitialization();
+    void defaultSessionKeepsAutomaticDeviceName();
     void testSettersGetters();
     void testValidation();
     void testSerialization();
@@ -82,6 +93,13 @@ void TestSessionConfig::testInitialization() {
     QCOMPARE(m_config->deviceName(), QString(""));
     QCOMPARE(m_config->screenRows(), 24);
     QCOMPARE(m_config->screenCols(), 80);
+}
+
+void TestSessionConfig::defaultSessionKeepsAutomaticDeviceName() {
+    QStandardPaths::setTestModeEnabled(true);
+    const SessionConfig defaults = SessionManager().defaultSession();
+    QCOMPARE(defaults.deviceType(), QStringLiteral("IBM-3179-2"));
+    QVERIFY(defaults.deviceName().isEmpty());
 }
 
 void TestSessionConfig::testSettersGetters() {

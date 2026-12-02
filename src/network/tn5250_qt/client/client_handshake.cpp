@@ -18,6 +18,9 @@
 #include "ibmrseed.h"
 #include "logger/logger.h"
 
+#include <QRegularExpression>
+#include <algorithm>
+
 namespace tn5250::client {
 
 using telnet::TelnetCommand;
@@ -79,15 +82,27 @@ void TN5250Client::sendDeviceName() {
     }
 }
 
-void TN5250Client::sendNewEnviron() {
+void TN5250Client::sendNewEnviron(bool includeUser) {
     // NEW_ENVIRON subnegotiation per RFC 1572 / RFC 4777
-    // Format: IAC SB NEW_ENVIRON IS [USERVAR name VALUE value]... IAC SE
-    // Type codes: IS=0x00, USERVAR=0x03, VALUE=0x01
+    // A reply can include the well-known USER variable and IBM user variables.
     QByteArray negotiation;
     negotiation.append(static_cast<uint8_t>(TelnetCommand::IAC));
     negotiation.append(static_cast<uint8_t>(TelnetCommand::SB));
     negotiation.append(static_cast<uint8_t>(TelnetOption::NEW_ENVIRON));
     negotiation.append(static_cast<uint8_t>(0x00)); // IS
+
+    const QString user = m_username.toUpper();
+    const bool validUser = includeUser && !user.isEmpty() && user.size() <= 10 &&
+        std::all_of(user.cbegin(), user.cend(), [](QChar character) {
+            return character.unicode() >= 0x21 && character.unicode() <= 0x7e;
+        });
+    if (validUser) {
+        // RFC 4777 defines USER as a well-known RFC 1572 variable.
+        negotiation.append(static_cast<uint8_t>(0x00)); // VAR
+        negotiation.append("USER");
+        negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
+        negotiation.append(IBMRSeed::escapeNewEnviron(user.toLatin1()));
+    }
 
     // DEVNAME - virtual device name (empty = server auto-assigns)
     // If the server re-requests DEVNAME after we already sent it, the name is
@@ -95,14 +110,15 @@ void TN5250Client::sendNewEnviron() {
     negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
     negotiation.append("DEVNAME");
     negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-    if (!m_deviceNameSent && !m_deviceName.isEmpty()) {
+    const QString requestedDevice = m_deviceNameSent ? QString() : m_deviceName;
+    if (!requestedDevice.isEmpty()) {
         // RFC 1572 reserves 0x00 (VAR), 0x01 (VALUE), 0x02 (ESC) and 0x03
         // (USERVAR) as in-band markers, and 0xFF (IAC) must be doubled
         // inside the subnegotiation; user-supplied bytes must be escaped
         // before being placed in the value, otherwise a
         // NUL or SOH in the device name would prematurely terminate the
         // value and confuse the host parser.
-        negotiation.append(IBMRSeed::escapeNewEnviron(m_deviceName.toUtf8()));
+        negotiation.append(IBMRSeed::escapeNewEnviron(requestedDevice.toUtf8()));
     } else if (m_deviceNameSent) {
         logger::Logger::instance()->debug(
             "[TN5250->Client]: Server re-requested DEVNAME, sending empty (auto-assign)");
@@ -113,10 +129,10 @@ void TN5250Client::sendNewEnviron() {
     bool encrypted = false;
     QByteArray clientSeed;
     core::CodePage cp(m_codePage);
-    if (m_serverSeed.size() == 8 && !m_username.isEmpty() && !m_password.isEmpty()) {
+    if (m_serverSeed.size() == 8 && validUser && !m_password.isEmpty()) {
         clientSeed = IBMRSeed::generateClientSeed();
         QByteArray pwSub = IBMRSeed::encryptPassword(
-            m_username, m_password, m_serverSeed, clientSeed, cp);
+            user, m_password, m_serverSeed, clientSeed, cp);
         if (!pwSub.isEmpty()) {
             encrypted = true;
             // IBMRSEED VALUE <escaped client seed>
@@ -144,10 +160,9 @@ void TN5250Client::sendNewEnviron() {
         negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
         // Empty value
 
-        if (m_serverSeed.size() == 8) {
+        if (includeUser && m_serverSeed.size() == 8) {
             logger::Logger::instance()->warning(
-                "[TN5250->Client]: Server sent IBMRSEED seed but credentials not "
-                "provided - sending empty seed (password will be sent in cleartext)");
+                "[TN5250->Client]: Password substitute unavailable; continuing with manual sign-on");
         }
     }
 
@@ -179,20 +194,53 @@ void TN5250Client::sendNewEnviron() {
     negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
     negotiation.append(characterSet);
 
+    // Ask the server for the actual device and system names (RFC 4777 §10).
+    negotiation.append(static_cast<uint8_t>(0x03)); // USERVAR
+    negotiation.append("IBMSENDCONFREC");
+    negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
+    negotiation.append("YES");
+
     negotiation.append(static_cast<uint8_t>(TelnetCommand::IAC));
     negotiation.append(static_cast<uint8_t>(TelnetCommand::SE));
 
     if (m_socket) {
         m_socket->write(negotiation);
+        emit deviceNameRequested(requestedDevice);
         logger::Logger::instance()->debug(
             QString("[TN5250->Client]: Sent NEW_ENVIRON: DEVNAME=%1 IBMRSEED=%2"
                     " IBMSUBSVAR=(empty) KBDTYPE=%3 CODEPAGE=%4 CHARSET=%5")
-                .arg(m_deviceName.isEmpty() ? "(auto)" : m_deviceName)
+                .arg(requestedDevice.isEmpty() ? "(auto)" : requestedDevice)
                 .arg(encrypted ? "encrypted" : "(empty)")
                 .arg(QString::fromLatin1(keyboardType))
                 .arg(static_cast<int>(m_codePage))
                 .arg(QString::fromLatin1(characterSet)));
     }
+}
+
+bool TN5250Client::processStartupResponse(const QByteArray &record) {
+    // RFC 4777 §10.1/10.2. The startup response is a 73-byte pass-through
+    // record with a diagnostic fixed header rather than display commands.
+    static const auto header = QByteArray::fromHex("004912a0900005600600");
+    static const auto diagnostics = QByteArray::fromHex("003d0000");
+    if (record.size() != 73 || !record.startsWith(header) || record.sliced(12, 4) != diagnostics)
+        return false;
+
+    static const auto success = QByteArray::fromHex("c9f9f0"); // EBCDIC I90
+    if (record.sliced(16, 3) != success ||
+        (record[19] != char(0xf1) && record[19] != char(0xf2) && record[19] != char(0xf6)))
+        return true;
+
+    const core::CodePage codePage(m_codePage);
+    static const QRegularExpression objectName(QStringLiteral("^[A-Z$#@][A-Z0-9_$#@]*$"));
+    auto readName = [&](qsizetype offset, qsizetype length) {
+        QByteArray bytes = record.mid(offset, length);
+        if (const auto end = bytes.indexOf('\0'); end >= 0)
+            bytes.truncate(end);
+        const QString name = codePage.toUnicode(bytes).trimmed();
+        return objectName.match(name).hasMatch() ? name : QString();
+    };
+    emit deviceConfirmed(readName(28, 10), readName(20, 8));
+    return true;
 }
 
 void TN5250Client::processHandshakeData(const QByteArray &data) {

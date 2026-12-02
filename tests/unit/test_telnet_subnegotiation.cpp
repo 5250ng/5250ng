@@ -49,44 +49,28 @@ class TestTelnetSubnegotiation : public QObject {
 };
 
 // Regression test for the IAC-IAC routing bug in
-// TN5250Client::processTelnetData: an escaped 0xFF inside an SB payload
-// must be appended to m_subnegotiationBuffer, not to the application data
-// stream emitted via dataReceived().
+// TN5250Client::processTelnetData: escaped 0xFF bytes belong to the seed
+// inside the subnegotiation and must leave the application stream intact.
 void TestTelnetSubnegotiation::testEscapedIacInsideSubnegotiationStaysInSbBuffer() {
     TN5250Client client;
     client.m_handshakeComplete = true; // dataReceived() guarded on this flag
 
     QSignalSpy spy(&client, &TN5250Client::dataReceived);
 
-    // Use NAWS as the SB option because handleSubnegotiation for NAWS only
-    // logs and returns — it doesn't try to write a reply through the (null)
-    // socket. The payload contains two IAC IAC pairs, each of which must
-    // decode to a single 0xFF byte inside the SB buffer.
     const uint8_t IAC = static_cast<uint8_t>(TelnetCommand::IAC);
     const uint8_t SB = static_cast<uint8_t>(TelnetCommand::SB);
     const uint8_t SE = static_cast<uint8_t>(TelnetCommand::SE);
-    const uint8_t NAWS = static_cast<uint8_t>(TelnetOption::NEGOTIATE_ABOUT_WINDOW_SIZE);
+    const uint8_t newEnviron = static_cast<uint8_t>(TelnetOption::NEW_ENVIRON);
+    const QByteArray seed = QByteArray::fromHex("88FF99AACCDDFFEE");
+    QByteArray encodedSeed = seed;
+    encodedSeed.replace(QByteArray(1, char(IAC)), QByteArray(2, char(IAC)));
 
-    QByteArray frame = makeFrame({
-        IAC, SB, NAWS,        // begin subnegotiation
-        0x00, IAC, IAC,       // width = 0x00FF
-        0x00, IAC, IAC,       // height = 0x00FF
-        IAC, SE,              // end subnegotiation
-        'A', 'B', 'C'         // application data that should flow through
-    });
+    client.processTelnetData(makeFrame({IAC, SB}));
+    client.processTelnetData(makeFrame({newEnviron, 0x01, 0x03}) + "IBMRSEED" + encodedSeed.left(2));
+    client.processTelnetData(encodedSeed.mid(2) + makeFrame({IAC}));
+    client.processTelnetData(makeFrame({SE, 'A', 'B', 'C'}));
 
-    client.processTelnetData(frame);
-
-    // 1. The SB buffer (snapshot just before clearing) contained the
-    //    correctly-unescaped 4-byte width/height payload.
-    //    handleSubnegotiation for NAWS doesn't expose the buffer to a
-    //    callback, so we verify the captured buffer was cleared and that
-    //    nothing leaked into the app stream.
-    QCOMPARE(client.m_inSubnegotiation, false);
-    QCOMPARE(client.m_subnegotiationBuffer.size(), 0);
-
-    // 2. The app-data path must contain ONLY "ABC" — no spurious 0xFF bytes
-    //    from the SB payload should have been emitted as application data.
+    QCOMPARE(client.m_serverSeed, seed);
     QByteArray received;
     for (const auto &args : spy) {
         received.append(args.at(0).toByteArray());
@@ -227,7 +211,7 @@ void TestTelnetSubnegotiation::testGdsLengthRepairedAtEor() {
 
     // Well-formed back-to-back records in one EOR are left alone.
     const QByteArray chained = QByteArray::fromHex("000A12A000000400000A" "000A12A000000400000A");
-    QCOMPARE(TN5250Client::repairGdsRecordLength(chained), chained);
+    QCOMPARE(telnet::repairGdsRecordLength(chained), chained);
 }
 
 // Between records, telnet commands such as the NOP keep-alive still work.

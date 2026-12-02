@@ -15,12 +15,17 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/ebcdic.h"
+#include "logger/logger.h"
 #include "mcp/McpSessionRegistry.h"
 #include "mcp/McpToolHandler.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer_adapter.h"
+#include <QClipboard>
 #include <QJsonArray>
+#include <QMouseEvent>
+#include <QKeyEvent>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
 
@@ -42,6 +47,9 @@ class TestNonDisplayExports : public QObject {
     void testFindTextSkipsNonDisplayCells();
     void testScriptReadsBlankNonDisplayCells();
     void testHostStillGetsFieldData();
+    void testClipboardExportsBlankNonDisplayCells();
+    void testWordAndSingleCellSelection();
+    void typedSecretIsAbsentFromDiagnostics();
 
   private:
     QString call(const QString &tool, QJsonObject args);
@@ -126,6 +134,77 @@ void TestNonDisplayExports::testHostStillGetsFieldData() {
     auto *buf = m_widget->screenBuffer();
     const QByteArray raw = buf->getFieldData(buf->getField(4, 20));
     QVERIFY(core::EBCDIC::ebcdicToString(raw).startsWith(QStringLiteral("SECRET")));
+}
+
+void TestNonDisplayExports::testClipboardExportsBlankNonDisplayCells() {
+    auto *buffer = m_widget->screenBuffer();
+    buffer->setField(4, 33, 5, false);
+    buffer->setField(6, 20, 5, false);
+    for (const QPoint cell : {QPoint(33, 4), QPoint(20, 6)})
+        buffer->writeChar(cell.y(), cell.x(), core::EBCDIC::charToEBCDIC(QLatin1Char('V')));
+
+    auto *clipboard = QApplication::clipboard();
+    m_widget->copyScreen();
+    const QStringList screenLines = clipboard->text().split(QLatin1Char('\n'));
+    QCOMPARE(screenLines.size(), 24);
+    QCOMPARE(screenLines.at(4).size(), 80);
+    QCOMPARE(screenLines.at(4).mid(5, 8), QStringLiteral("Password"));
+    QCOMPARE(screenLines.at(4).mid(20, 10), QString(10, QLatin1Char(' ')));
+
+    m_widget->copyFieldsAsTable();
+    QCOMPARE(clipboard->text(), QStringLiteral("\tV\nV\t"));
+    QCOMPARE(buffer->getFieldData(buffer->getField(4, 20)).left(6),
+             core::EBCDIC::stringToEBCDIC("SECRET"));
+}
+
+void TestNonDisplayExports::testWordAndSingleCellSelection() {
+    m_widget->setGridMode(ui::themes::TerminalTheme::Wide);
+    m_widget->resize(800, 480);
+    m_widget->show();
+    QCoreApplication::processEvents();
+    auto position = [&](int row, int col) {
+        return QPoint(qRound((col + 0.5) * m_widget->cellWidthF()),
+                      qRound((row + 0.5) * m_widget->cellHeightF()));
+    };
+    auto *clipboard = QApplication::clipboard();
+    QTest::mouseDClick(m_widget, Qt::LeftButton, Qt::NoModifier, position(4, 7));
+    m_widget->copySelection();
+    QCOMPARE(clipboard->text(), QStringLiteral("Password"));
+
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::AltModifier, position(4, 5));
+    m_widget->copySelection();
+    QCOMPARE(clipboard->text(), QStringLiteral("P"));
+
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::AltModifier, position(4, 20));
+    m_widget->copySelection();
+    QCOMPARE(clipboard->text(), QStringLiteral(" "));
+
+    const auto from = position(4, 6);
+    const auto to = position(4, 5);
+    QTest::mousePress(m_widget, Qt::LeftButton, Qt::AltModifier, from);
+    QMouseEvent move(QEvent::MouseMove, to, m_widget->mapToGlobal(to), Qt::NoButton,
+                     Qt::LeftButton, Qt::AltModifier);
+    QCoreApplication::sendEvent(m_widget, &move);
+    QTest::mouseRelease(m_widget, Qt::LeftButton, Qt::AltModifier, to);
+    m_widget->copySelection();
+    QCOMPARE(clipboard->text(), QStringLiteral("Pa"));
+}
+
+void TestNonDisplayExports::typedSecretIsAbsentFromDiagnostics() {
+    auto *log = logger::Logger::instance();
+    const auto previousLevel = log->logLevel();
+    const auto restoreLevel = qScopeGuard([&] { log->setLogLevel(previousLevel); });
+    log->setLogLevel(logger::LogLevel::Debug);
+    m_widget->moveCursor(4, 20);
+    m_widget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+    const QString secret = QStringLiteral("mockinput");
+    QKeyEvent key(QEvent::KeyPress, Qt::Key_M, Qt::NoModifier, secret);
+    QCoreApplication::sendEvent(m_widget, &key);
+
+    const QString diagnostics = log->recentLogs().join('\n');
+    QVERIFY(diagnostics.contains(QStringLiteral("character input length=9")));
+    QVERIFY(!diagnostics.contains(secret));
+    QVERIFY(!diagnostics.contains(QStringLiteral("key=0x4d")));
 }
 
 QTEST_MAIN(TestNonDisplayExports)

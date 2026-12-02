@@ -55,7 +55,7 @@ class QVirtualKeyboardWidget : public QWidget {
   private:
     void buildLayout();
     QPushButton *addActionKey(QGridLayout *grid, int row, int col, int rowSpan, int colSpan,
-                              const QString &label, core::MappedAction action);
+                              const QString &label, core::MappedAction action, bool keypad = false);
     QPushButton *addCharKey(QGridLayout *grid, int row, int col, int rowSpan, int colSpan,
                             QChar unshifted, QChar shifted);
     QPushButton *addModifierKey(QGridLayout *grid, int row, int col, int rowSpan, int colSpan,
@@ -69,6 +69,7 @@ class QVirtualKeyboardWidget : public QWidget {
         QPushButton *button;
         core::MappedAction action;
         QString baseLabel;
+        bool keypad;
     };
     QList<ActionButton> m_actionButtons;
 

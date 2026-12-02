@@ -14,7 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "logger/logger.h"
 #include "network/tn5250_qt/client/client.h"
+#include "session/worker.h"
+#include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QtTest/QtTest>
@@ -155,6 +158,145 @@ class TestTelnetOptionState : public QObject {
         m_peer->write(QByteArray() + IAC + SB + NEW_ENVIRON + '\x01' + IAC + SE);
         const QByteArray reply = readUntil("QPADEV9999");
         QVERIFY2(reply.contains("DEVNAME") && reply.contains("QPADEV9999"), reply.toHex().constData());
+    }
+
+    void startupResponseReportsConfirmedDeviceAndSystem() {
+        QSignalSpy requested(m_client.get(), &TN5250Client::deviceNameRequested);
+        QSignalSpy confirmed(m_client.get(), &TN5250Client::deviceConfirmed);
+        QSignalSpy data(m_client.get(), &TN5250Client::dataReceived);
+        const QByteArray end = QByteArray() + IAC + SE;
+        m_peer->write(QByteArray() + IAC + SB + NEW_ENVIRON + '\x01' + end);
+        const auto environment = readUntil(end);
+        QVERIFY(environment.contains(QByteArray("IBMSENDCONFREC\x01YES")));
+        QCOMPARE(requested.size(), 1);
+        QCOMPARE(requested.first().first().toString(), QStringLiteral("QPADEV9999"));
+        m_peer->write(QByteArray() + IAC + SB + NEW_ENVIRON + '\x01' + end);
+        QVERIFY(readUntil(end).contains(QByteArray("IBMSENDCONFREC\x01YES")));
+        QCOMPARE(requested.size(), 2);
+        QVERIFY(requested.last().first().toString().isEmpty());
+
+        m_peer->write(QByteArray::fromHex("fffb19fffb00fffa1801fff0"));
+        QTRY_COMPARE(m_client->state(), TN5250Client::ConnectionState::Connected);
+
+        // A refused startup response must not be reported as a device.
+        const QByteArray refused = QByteArray::fromHex(
+            "004912a09000056006008200003d0000f8f9f0f2e3c1d9c7c5e34040"
+            "d7c3d7d9c9d5e3c5d940") + QByteArray(35, '\0');
+        const QByteArray accepted = QByteArray::fromHex(
+            "004912a090000560060020c0003d0000c9f9f0f2e3c1d9c7c5e34040"
+            "d8d7c1c4c5e5f0f0f0f1") + QByteArray(35, '\0');
+        QCOMPARE(refused.size(), 73);
+        QCOMPARE(accepted.size(), 73);
+        const auto eor = QByteArray::fromHex("ffef");
+        m_peer->write(refused + eor + accepted.left(20));
+        QTest::qWait(50);
+        QCOMPARE(confirmed.size(), 0);
+        m_peer->write(accepted.mid(20) + eor);
+        QTRY_COMPARE(confirmed.size(), 1);
+        QCOMPARE(confirmed.first().at(0).toString(), QStringLiteral("QPADEV0001"));
+        QCOMPARE(confirmed.first().at(1).toString(), QStringLiteral("TARGET"));
+        QVERIFY(data.isEmpty());
+    }
+
+    void autoSignOnSendsUserAsWellKnownVariable() {
+        m_client->setCredentials(QStringLiteral("testuser"), QStringLiteral("mockpass"));
+        m_peer->write(cmd(DO, NEW_ENVIRON));
+        QCOMPARE(readBytes(3), cmd(WILL, NEW_ENVIRON));
+        const QByteArray serverSeed = QByteArray::fromHex("4142434445464748");
+        const QByteArray request = QByteArray() + IAC + SB + NEW_ENVIRON + '\x01'
+            + '\x03' + "IBMRSEED" + serverSeed + '\x03' + "IBMSUBSPW" + '\x00' + '\x03' + IAC + SE;
+        m_peer->write(request);
+        const QByteArray reply = readUntil(QByteArray() + IAC + SE);
+        const QByteArray user = QByteArray() + '\x00' + "USER" + '\x01' + "TESTUSER";
+        const qsizetype profile = reply.indexOf(user);
+        const qsizetype substitute = reply.indexOf(QByteArray() + '\x03' + "IBMSUBSPW" + '\x01');
+        QVERIFY(profile >= 0);
+        QVERIFY(substitute > profile);
+        QVERIFY(!reply.contains("mockpass"));
+    }
+
+    void autoSignOnChecksUserRequestAndLength() {
+        m_client->setCredentials(QStringLiteral("testuser"), QStringLiteral("mockpass"));
+        m_peer->write(cmd(DO, NEW_ENVIRON));
+        QCOMPARE(readBytes(3), cmd(WILL, NEW_ENVIRON));
+        const QByteArray header = QByteArray() + IAC + SB + NEW_ENVIRON + '\x01';
+        const QByteArray end = QByteArray() + IAC + SE;
+        const QByteArray user = QByteArray() + '\x00' + "USER" + '\x01';
+        m_peer->write(header + '\x03' + "DEVNAME" + end);
+        QByteArray reply = readUntil(end);
+        QVERIFY(reply.contains("DEVNAME"));
+        QVERIFY(!reply.contains(user));
+
+        m_client->setCredentials(QStringLiteral("elevenchars"), QStringLiteral("mockpass"));
+        m_peer->write(header + '\x00' + "USER" + end);
+        reply = readUntil(end);
+        QVERIFY(!reply.contains(user));
+        QVERIFY(!reply.contains("IBMSUBSPW"));
+
+        m_client->setCredentials(QStringLiteral("testuser"), {});
+        m_peer->write(header + '\x00' + "USER" + end);
+        reply = readUntil(end);
+        QVERIFY(reply.contains(user + "TESTUSER"));
+    }
+
+    void inboundDiagnosticsOmitPayload() {
+        auto *log = logger::Logger::instance();
+        const auto previousLevel = log->logLevel();
+        const auto restoreLevel = qScopeGuard([&] { log->setLogLevel(previousLevel); });
+        log->setLogLevel(logger::LogLevel::Debug);
+        QSignalSpy packets(m_client.get(), &TN5250Client::dataReceived);
+
+        const QByteArray handshakeSample("handshake-sample");
+        m_peer->write(handshakeSample);
+        QTRY_COMPARE(packets.size(), 1);
+        QCOMPARE(packets.at(0).at(0).toByteArray(), handshakeSample);
+
+        m_peer->write(cmd(WILL, EOR));
+        QCOMPARE(readBytes(3), cmd(DO, EOR));
+        const QByteArray recordSample("record-sample");
+        QByteArray record = QByteArray::fromHex("000012a0000004000003") + recordSample;
+        record[1] = static_cast<char>(record.size());
+        m_peer->write(record + IAC + '\xEF'); // IAC End of Record
+        QTRY_COMPARE(packets.size(), 2);
+        QCOMPARE(packets.at(1).at(0).toByteArray(), record);
+
+        const QByteArray environmentSample("environment-sample");
+        m_peer->write(QByteArray() + IAC + SB + NEW_ENVIRON + '\x00' + environmentSample + IAC + SE);
+        QTRY_VERIFY(log->recentLogs().join('\n').contains("NEW_ENVIRON IS from server"));
+
+        const QString diagnostics = log->recentLogs().join('\n');
+        QVERIFY(diagnostics.contains(QString("Received %1 bytes during handshake").arg(handshakeSample.size())));
+        QVERIFY(diagnostics.contains(QString("Received %1 bytes of application data").arg(record.size())));
+        QVERIFY(!diagnostics.contains(QString::fromLatin1(handshakeSample.toHex())));
+        QVERIFY(!diagnostics.contains(QString::fromLatin1(recordSample.toHex())));
+        QVERIFY(!diagnostics.contains(QString::fromLatin1(environmentSample.toHex())));
+    }
+
+    void workerDiagnosticsOmitDecodedOrderData() {
+        auto *log = logger::Logger::instance();
+        const auto previousLevel = log->logLevel();
+        const auto restoreLevel = qScopeGuard([&] { log->setLogLevel(previousLevel); });
+        log->setLogLevel(logger::LogLevel::Debug);
+
+        tn5250::session::Worker worker;
+        session::SessionConfig config;
+        config.setHostname("127.0.0.1");
+        config.setPort(m_server.serverPort());
+        worker.setConfig(config);
+        QSignalSpy packets(&worker, &tn5250::session::Worker::appData);
+        worker.start();
+        QTRY_VERIFY(m_server.hasPendingConnections());
+        const std::unique_ptr<QTcpSocket> peer(m_server.nextPendingConnection());
+
+        // A Put/Get record with one Write to Display and Repeat to Address.
+        const QByteArray record = QByteArray::fromHex("001212a000000400000304110000020108") + 'M';
+        peer->write(record);
+        QTRY_COMPARE(packets.size(), 1);
+        QCOMPARE(packets.first().first().toByteArray(), record);
+
+        const QString diagnostics = log->recentLogs().join('\n');
+        QVERIFY(!diagnostics.contains("repeatedCharacter : [M]"));
+        QVERIFY(diagnostics.contains("[TN5250->Message]: bytes=18 opcode=Put/Get commands=1"));
     }
 
     // Issue #446: START_TLS (option 46) is refused both ways. The server's

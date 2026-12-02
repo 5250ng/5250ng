@@ -19,6 +19,7 @@
 #include "core/codepage.h"
 #include "network/tn5250_qt/telnet/commands.h"
 #include "network/tn5250_qt/telnet/options.h"
+#include "network/tn5250_qt/telnet/stream_reader.h"
 #include <QByteArray>
 #include <QObject>
 #include <QSet>
@@ -127,6 +128,10 @@ class TN5250Client : public QObject {
     void connected();
     void disconnected();
     void dataReceived(const QByteArray &data);
+    void tlsDetailsReceived(const QString &details);
+    void deviceNameRequested(const QString &name);
+    void deviceConfirmed(const QString &name, const QString &system);
+    void applicationBytesQueued(qsizetype bytes);
     void errorOccurred(const QString &error);
     void stateChanged(ConnectionState state);
 
@@ -147,9 +152,6 @@ class TN5250Client : public QObject {
     // Telnet negotiation
     void processTelnetData(const QByteArray &data);
     void flushRecord();
-    // Make the GDS length fields of one EOR-delimited record agree with the
-    // record's actual size. Returns the record unchanged when they already do.
-    static QByteArray repairGdsRecordLength(const QByteArray &record);
     void sendTelnetCommand(telnet::TelnetCommand cmd, telnet::TelnetOption opt);
     // Agree to the server's WILL (reply DO) or DO (reply WILL) and record
     // the option as enabled, so a repeat is not acknowledged again
@@ -160,8 +162,9 @@ class TN5250Client : public QObject {
     // TN5250 handshake
     void performHandshake();
     void sendDeviceName();
-    void sendNewEnviron();
+    void sendNewEnviron(bool includeUser);
     void processHandshakeData(const QByteArray &data);
+    bool processStartupResponse(const QByteArray &record);
     void checkHandshakeComplete();
 
     // TLS (implicit, from the first byte; telnet START_TLS is refused)
@@ -170,6 +173,9 @@ class TN5250Client : public QObject {
     bool applyTlsFiles(QString *error);
 
     bool m_allowInvalidCertificates = false;
+#ifdef HAVE_QT6_SSL
+    bool m_ignoredTlsErrors = false;
+#endif
     int m_connectTimeoutMs = 30000;
     int m_keepaliveIntervalMs = 30000;
     QString m_tlsCaCertificateFile;
@@ -201,13 +207,10 @@ class TN5250Client : public QObject {
     // IBMRSEED state (RFC 4777)
     QByteArray m_serverSeed;  // 8-byte seed from server's NEW_ENVIRON SEND
 
-    QByteArray m_receiveBuffer;
+    telnet::StreamReader m_telnetReader;
     // Application bytes of the current record, held until IAC EOR once EOR
     // is negotiated so each record reaches the decoder whole.
     QByteArray m_recordBuffer;
-    bool m_inSubnegotiation;
-    telnet::TelnetOption m_currentSubnegotiation;
-    QByteArray m_subnegotiationBuffer;
 
     bool m_handshakeComplete;
     QByteArray m_handshakeBuffer;

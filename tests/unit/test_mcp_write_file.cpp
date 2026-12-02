@@ -32,6 +32,8 @@ class TestMcpWriteFile : public QObject {
     void testMissingContentLeavesFileUntouched_data();
     void testMissingContentLeavesFileUntouched();
     void testEmptyContentTruncates();
+    void testReadFilePreservesTextEncodingAndLineEndings();
+    void testReadFileRejectsMalformedAndBinaryInputs();
 
   private:
     static QString resultText(const QJsonObject &result);
@@ -110,6 +112,45 @@ void TestMcpWriteFile::testEmptyContentTruncates() {
 
     QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
     QCOMPARE(readAll(path), QByteArray());
+}
+
+void TestMcpWriteFile::testReadFilePreservesTextEncodingAndLineEndings() {
+    const auto expected = QStringLiteral("café\r\n");
+    QFile file(m_dir->filePath("encoded.txt"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray utf16 = QByteArray::fromHex("FFFE630061006600E9000D000A00");
+    QCOMPARE(file.write(utf16), utf16.size());
+    file.close();
+    const auto bom = m_handler->callTool(agent::kToolReadFile, {{"path", file.fileName()}});
+    QVERIFY2(!bom.value("isError").toBool(), qPrintable(resultText(bom)));
+    QCOMPARE(resultText(bom), expected);
+
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QByteArray latin1 = QByteArray::fromHex("636166E90D0A");
+    QCOMPARE(file.write(latin1), latin1.size());
+    file.close();
+    const auto override = m_handler->callTool(agent::kToolReadFile, {
+        {"path", file.fileName()}, {"encoding", "ISO-8859-1"},
+    });
+    QVERIFY2(!override.value("isError").toBool(), qPrintable(resultText(override)));
+    QCOMPARE(resultText(override), expected);
+}
+
+void TestMcpWriteFile::testReadFileRejectsMalformedAndBinaryInputs() {
+    QFile file(m_dir->filePath("incomplete.txt"));
+    for (const auto &data : {QByteArray::fromHex("61C3"), QByteArray::fromHex("610062")}) {
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(data), data.size());
+        file.close();
+        const auto result = m_handler->callTool(agent::kToolReadFile, {{"path", file.fileName()}});
+        QVERIFY2(result.value("isError").toBool(), qPrintable(resultText(result)));
+        QVERIFY(resultText(result).contains("not valid text"));
+    }
+    const auto invalid = m_handler->callTool(agent::kToolReadFile, {
+        {"path", file.fileName()}, {"encoding", false},
+    });
+    QVERIFY(invalid.value("isError").toBool());
+    QVERIFY(resultText(invalid).contains("encoding must be a string"));
 }
 
 QTEST_MAIN(TestMcpWriteFile)

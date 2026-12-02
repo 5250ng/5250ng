@@ -49,6 +49,8 @@ class TestMcpLogin : public QObject {
     void testCreateSessionRejectsUnavailableProfile();
     void testCreateSessionFromProfileUsesSavedSettings();
     void testCreateSessionDoesNotClaimConnection();
+    void testCreateSessionRejectsInvalidWait_data();
+    void testCreateSessionRejectsInvalidWait();
     void testLoginUsesSavedCredentials();
     void testLoginAsOtherUserPrompts();
     void testExplicitCredentialsOverrideSavedOnes();
@@ -152,7 +154,7 @@ void TestMcpLogin::testCancelledPromptTypesNothing() {
     showSignOnScreen();
     QString seenSession, seenHost, seenUser;
     m_handler->setPasswordPrompt([&](const QString &sessionId, const QString &hostname,
-                                     const QString &username, QString *) {
+                                     const QString &username, QString *, mcp::McpRequestCancellation *) {
         seenSession = sessionId;
         seenHost = hostname;
         seenUser = username;
@@ -175,7 +177,7 @@ void TestMcpLogin::testPromptedPasswordIsTypedButNotReturned() {
     const QString secret = QStringLiteral("S3CRETPW");
     int prompts = 0;
     m_handler->setPasswordPrompt([&](const QString &, const QString &, const QString &,
-                                     QString *password) {
+                                     QString *password, mcp::McpRequestCancellation *) {
         ++prompts;
         *password = secret;
         return true;
@@ -193,7 +195,7 @@ void TestMcpLogin::testExplicitPasswordSkipsPrompt() {
     showSignOnScreen();
     int prompts = 0;
     m_handler->setPasswordPrompt([&](const QString &, const QString &, const QString &,
-                                     QString *) {
+                                     QString *, mcp::McpRequestCancellation *) {
         ++prompts;
         return false;
     });
@@ -298,12 +300,39 @@ void TestMcpLogin::testCreateSessionRejectsUnavailableProfile() {
 void TestMcpLogin::testCreateSessionDoesNotClaimConnection() {
     QString sessionId;
     const QJsonObject result =
-        createSession(QJsonObject{{"hostname", "192.0.2.1"}}, &sessionId);
+        createSession(QJsonObject{{"hostname", "127.0.0.1"}}, &sessionId);
     QVERIFY(!result.value("isError").toBool());
     QVERIFY(!sessionId.isEmpty());
     const QString text = resultText(result);
     QVERIFY2(!text.contains(QStringLiteral("Connected to")), qPrintable(text));
-    QVERIFY2(text.contains(QStringLiteral("Connecting to 192.0.2.1:23")), qPrintable(text));
+    QVERIFY2(text.contains(QStringLiteral("Connecting to 127.0.0.1:23")), qPrintable(text));
+    const auto state = result.value("_meta").toObject().value("5250ng/connection").toObject();
+    QCOMPARE(state.value("status").toString(), QStringLiteral("connecting"));
+    QCOMPARE(state.value("session_id").toString(), sessionId);
+    QVERIFY(!state.value("ready").toBool());
+
+    const auto zeroWait = createSession({{"hostname", "127.0.0.1"}, {"await_ready_seconds", 0}});
+    QVERIFY(!zeroWait.value("isError").toBool());
+    QCOMPARE(zeroWait.value("_meta").toObject().value("5250ng/connection").toObject()
+                 .value("status").toString(), QStringLiteral("connecting"));
+}
+
+void TestMcpLogin::testCreateSessionRejectsInvalidWait_data() {
+    QTest::addColumn<QJsonValue>("wait");
+    QTest::newRow("negative") << QJsonValue(-1);
+    QTest::newRow("too long") << QJsonValue(61);
+    QTest::newRow("fractional") << QJsonValue(1.5);
+    QTest::newRow("string") << QJsonValue("1");
+    QTest::newRow("null") << QJsonValue(QJsonValue::Null);
+    QTest::newRow("boolean") << QJsonValue(true);
+}
+
+void TestMcpLogin::testCreateSessionRejectsInvalidWait() {
+    QFETCH(QJsonValue, wait);
+    const auto result = createSession({{"hostname", "127.0.0.1"}, {"await_ready_seconds", wait}});
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY(resultText(result).contains("await_ready_seconds"));
+    QCOMPARE(m_createRequests, 0);
 }
 
 // The tab is opened with the saved session's settings, credentials
@@ -329,7 +358,7 @@ void TestMcpLogin::testLoginUsesSavedCredentials() {
     QVERIFY(!createSession({{"profile", "PROD"}}, &sessionId).value("isError").toBool());
     int prompts = 0;
     m_handler->setPasswordPrompt([&](const QString &, const QString &, const QString &,
-                                     QString *) {
+                                     QString *, mcp::McpRequestCancellation *) {
         ++prompts;
         return false;
     });
@@ -351,7 +380,7 @@ void TestMcpLogin::testLoginAsOtherUserPrompts() {
     QVERIFY(!createSession({{"profile", "PROD"}}, &sessionId).value("isError").toBool());
     QString promptedUser;
     m_handler->setPasswordPrompt([&](const QString &, const QString &,
-                                     const QString &username, QString *) {
+                                     const QString &username, QString *, mcp::McpRequestCancellation *) {
         promptedUser = username;
         return false;
     });
@@ -372,7 +401,7 @@ void TestMcpLogin::testExplicitCredentialsOverrideSavedOnes() {
     QVERIFY(!createSession({{"profile", "PROD"}}, &sessionId).value("isError").toBool());
     int prompts = 0;
     m_handler->setPasswordPrompt([&](const QString &, const QString &, const QString &,
-                                     QString *) {
+                                     QString *, mcp::McpRequestCancellation *) {
         ++prompts;
         return false;
     });

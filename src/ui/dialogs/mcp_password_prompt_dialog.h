@@ -20,6 +20,7 @@
 #include <QString>
 
 class QLineEdit;
+namespace mcp { class McpRequestCancellation; }
 
 namespace ui::dialogs {
 
@@ -44,7 +45,8 @@ class McpPasswordPromptDialog : public qt_ui_style::BaseFramelessDialog {
                     const QString &username,
                     QString *password,
                     QWidget *parent,
-                    int timeoutMs);
+                    int timeoutMs,
+                    mcp::McpRequestCancellation *cancellation = nullptr);
 
   private:
     QLineEdit *m_passwordEdit = nullptr;
