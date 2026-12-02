@@ -999,22 +999,22 @@ void Q5250ScreenWidget::sendAutoEnter() {
 }
 
 bool Q5250ScreenWidget::aidSendsNoFieldData(const uint8_t mask[3], uint8_t aidByte) {
+    if (aidByte == 0xBD || aidByte == 0xF3 || aidByte == 0xF6) // Clear, Help, Print
+        return true;
     int pf = 0;
     if (aidByte >= 0x31 && aidByte <= 0x3C)
         pf = aidByte - 0x31 + 1;       // PF1-PF12
     else if (aidByte >= 0xB1 && aidByte <= 0xBC)
         pf = aidByte - 0xB1 + 13;      // PF13-PF24
     else
-        return false;                  // Enter, Roll, Help, ... always send data
+        return false;                  // Enter, Roll, and other data-bearing AIDs
     const int byte = 2 - (pf - 1) / 8;
     const uint8_t bit = uint8_t(1u << ((pf - 1) % 8));
     return (mask[byte] & bit) != 0;
 }
 
 bool Q5250ScreenWidget::checkMandatoryEnter(uint8_t aidByte) {
-    // Clear, Help, Print and SOH command-attention keys do not require field entry.
-    if (aidByte == 0xBD || aidByte == 0xF3 || aidByte == 0xF6
-        || aidSendsNoFieldData(m_cmdKeyMask, aidByte))
+    if (aidSendsNoFieldData(m_cmdKeyMask, aidByte))
         return true;
 
     const ScreenBuffer::Field *first = nullptr;
@@ -1052,10 +1052,9 @@ QByteArray Q5250ScreenWidget::buildAIDResponse(uint8_t aidByte) {
     response.append(static_cast<char>(cursor.x() + 1));
     response.append(static_cast<char>(aidByte));
 
-    // A PF key the host's SOH defined as a command attention key sends
-    // only the cursor address and the AID
+    // Non-data AIDs send only the cursor address and the AID.
     if (aidSendsNoFieldData(m_cmdKeyMask, aidByte)) {
-        LOG_DEBUG(QString("[Q5250Widget] buildAIDResponse: aid=0x%1 sends no field data (SOH key mask)")
+        LOG_DEBUG(QString("[Q5250Widget] buildAIDResponse: aid=0x%1 sends no field data")
             .arg(aidByte, 2, 16, QChar('0')));
         return response;
     }

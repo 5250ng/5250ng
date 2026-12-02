@@ -164,9 +164,11 @@ class TestAutoEnterAid : public QObject {
     void clearHelpAndPrintSkipMandatoryEntry() {
         QFETCH(int, action);
         m_widget->screenBuffer()->setFieldFFW(4, 19, 0x40, 0x08);
+        m_widget->dispatchCharacter('X'); // A different field has data to omit.
         QSignalSpy sent(m_widget, &Q5250ScreenWidget::inputReady);
         m_widget->dispatchMappedAction(static_cast<core::MappedAction>(action));
         QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.at(0).at(0).toByteArray().size(), 3);
         QCOMPARE(m_widget->operatorErrorCode(), 0);
     }
 
