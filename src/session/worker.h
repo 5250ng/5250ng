@@ -50,6 +50,7 @@ class Worker : public QObject {
     void errorOccurred(const QString &error);
     void stateChanged(tn5250::client::TN5250Client::ConnectionState state);
     void appData(const QByteArray &data);
+    void applicationBytesQueued(qsizetype bytes);
     void replayLoaded(const core::pcap::ReplaySession &replay);
     // Emitted when a dropped session will be reconnected automatically.
     // maxAttempts is 0 when attempts are unlimited.

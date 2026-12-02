@@ -25,8 +25,11 @@
 #include "../unit/mcp_test_transport.h"
 
 #include <QApplication>
+#include <QFile>
 #include <QInputDialog>
 #include <QJsonDocument>
+#include <QScopeGuard>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTcpServer>
@@ -51,6 +54,90 @@ class TestReconnectKeepsTab : public QObject {
 
   private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+
+    void logsRenderedScreensAndProtocolWithoutNonDisplayData() {
+        QSettings settings;
+        using Log = core::SessionLogger;
+        const QString key = QString::fromLatin1(Log::kVerbositySetting);
+        const QVariant previous = settings.value(key);
+        const auto restoreSetting = qScopeGuard([&]() {
+            if (previous.isValid())
+                settings.setValue(key, previous);
+            else
+                settings.remove(key);
+        });
+        settings.setValue(key, int(Log::FullProtocol));
+
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        QTcpSocket *peer = nullptr;
+        connect(&host, &QTcpServer::newConnection, this, [&]() {
+            peer = host.nextPendingConnection();
+            if (peer)
+                peer->write(QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+        });
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        MainWindow window;
+        window.autoConnect(config);
+        QTRY_VERIFY(peer);
+
+        auto *log = window.findChild<Log *>();
+        QVERIFY(log);
+        QVERIFY(QMetaObject::invokeMethod(&window, "onToggleSessionLogging"));
+        QVERIFY(log->isActive());
+        QCOMPARE(log->verbosity(), Log::FullProtocol);
+        const QString logPath = log->filePath();
+        auto *screen = window.findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(screen);
+        const auto readLog = [&]() {
+            QFile file(logPath);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+
+        // Host display contains a visible label and an input field with the
+        // non-display attribute. Its host-provided value is invisible.
+        QByteArray payload = QByteArray::fromHex("0411000811010120");
+        payload += core::EBCDIC::stringToEBCDIC("Logged display");
+        payload += QByteArray::fromHex("11050a1d4000270008");
+        payload += core::EBCDIC::stringToEBCDIC("HOSTHIDE");
+        QByteArray record = QByteArray::fromHex("000012a0000004000003");
+        record += payload;
+        record[0] = char(record.size() >> 8);
+        record[1] = char(record.size());
+        record += QByteArray::fromHex("ffef");
+        peer->write(record);
+        QTRY_VERIFY(readLog().contains("Logged display"));
+
+        screen->moveCursor(4, 10);
+        QVERIFY(screen->screenBuffer()->attributes(4, 10).nonDisplay);
+        screen->dispatchCharacter(QChar('Z'));
+        screen->dispatchMappedAction(core::MappedAction::Enter);
+        QTRY_VERIFY(readLog().contains("[SEND]"));
+        QByteArray result = readLog();
+        QVERIFY(result.contains("--- Screen #"));
+        QVERIFY(result.contains("[KEY] [redacted]"));
+        QVERIFY(result.contains("[AID] 0xf1"));
+        QVERIFY(result.contains(QByteArray("[RECV] ") + QByteArray::number(record.size() - 2) + " bytes"));
+        QVERIFY(!result.contains("HOSTHIDE"));
+        QVERIFY(!result.contains("[KEY] Z"));
+        QVERIFY(!result.contains("e9 d6 e2 e3 c8 c9 c4 c5"));
+
+        log->stop();
+        QVERIFY(log->start(logPath, Log::ScreensOnly));
+        const int offset = readLog().size();
+        screen->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        screen->moveCursor(4, 10);
+        screen->dispatchCharacter(QChar('Z'));
+        screen->dispatchMappedAction(core::MappedAction::Enter);
+        log->stop();
+        result = readLog().mid(offset);
+        QVERIFY(!result.contains("[KEY]"));
+        QVERIFY(!result.contains("[AID]"));
+        QVERIFY(!result.contains("[SEND]"));
+        QVERIFY(QFile::remove(logPath));
+    }
 
     void reconnectKeepsPositionAndLabel() {
         QTcpServer host;

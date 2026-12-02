@@ -991,6 +991,7 @@ void Q5250ScreenWidget::pushScreenToHistory() {
                                m_screenHistory.count() >= m_screenHistory.maxDepth() &&
                                m_historyIndex == m_screenHistory.count() - 1;
     m_screenHistory.push(snap);
+    emit displayedScreenRecorded(text, snap.rows, snap.cols);
 
     // Index 0 is the newest snapshot: keep showing the screen being viewed,
     // or return to the live screen when that screen left the history
