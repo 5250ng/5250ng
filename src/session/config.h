@@ -18,11 +18,14 @@
 
 #include "core/codepage.h"
 #include "core/match_replace_engine.h"
+#include "core/pcap_replay.h"
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <cstdint>
+#include <optional>
+#include <utility>
 
 namespace session {
 
@@ -204,8 +207,17 @@ class SessionConfig : public QObject {
     // connection. Transient: never serialized to JSON — a replay session is
     // bound to a file picked at open time, not a saved profile.
     QString replayPcapFile() const { return m_replayPcapFile; }
-    void setReplayPcapFile(const QString &path) { m_replayPcapFile = path; }
+    void setReplayPcapFile(const QString &path) {
+        if (m_replayPcapFile == path) return;
+        m_replayPcapFile = path;
+        m_selectedReplay.reset();
+        m_replayGeometryOverride = false;
+    }
     bool isReplay() const { return !m_replayPcapFile.isEmpty(); }
+    const std::optional<core::pcap::ReplaySession> &selectedReplay() const { return m_selectedReplay; }
+    void setSelectedReplay(core::pcap::ReplaySession replay) { m_selectedReplay = std::move(replay); }
+    bool replayGeometryOverride() const { return m_replayGeometryOverride; }
+    void setReplayGeometryOverride(bool enabled) { m_replayGeometryOverride = enabled; }
 
     // Serialization
     QJsonObject toJson() const;
@@ -250,6 +262,8 @@ class SessionConfig : public QObject {
     QString m_tlsClientCertificateFile;
     QString m_tlsClientKeyFile;
     QString m_replayPcapFile;
+    std::optional<core::pcap::ReplaySession> m_selectedReplay;
+    bool m_replayGeometryOverride = false;
     bool m_matchReplaceEnabled = false;
     QVector<core::MatchReplaceRule> m_matchReplaceRules;
 

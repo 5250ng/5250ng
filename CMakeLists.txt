@@ -309,6 +309,8 @@ set(UI_SOURCES
     src/ui/widgets/QCRTOverlayWidget/QCRTOverlayWidget.h
     src/ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.cpp
     src/ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.h
+    src/ui/widgets/QReplayControls.cpp
+    src/ui/widgets/QReplayControls.h
     src/ui/widgets/QVirtualKeyboardWidget/QVirtualKeyboardWidget.cpp
     src/ui/widgets/QVirtualKeyboardWidget/QVirtualKeyboardWidget.h
     # dialogs
@@ -1187,6 +1189,20 @@ if(BUILD_TESTS)
         target_compile_definitions(test_reconnect_keeps_tab PRIVATE HAVE_QT6_SSL)
     endif()
     add_test(NAME test_reconnect_keeps_tab COMMAND test_reconnect_keeps_tab)
+
+    add_executable(test_pcap_replay_controls
+        tests/integration/test_pcap_replay_controls.cpp
+        resources/resources.qrc
+        ${UI_SOURCES}
+        ${AGENT_SOURCES}
+    )
+    target_link_libraries(test_pcap_replay_controls PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    target_include_directories(test_pcap_replay_controls PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    if(HAVE_QT6_SSL)
+        target_compile_definitions(test_pcap_replay_controls PRIVATE HAVE_QT6_SSL)
+    endif()
+    add_test(NAME test_pcap_replay_controls COMMAND test_pcap_replay_controls)
 
     # Edited built-in terminal themes (issue #287)
     add_executable(test_edited_builtin_theme
