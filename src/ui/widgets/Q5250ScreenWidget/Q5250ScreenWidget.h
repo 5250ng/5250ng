@@ -324,6 +324,7 @@ class Q5250ScreenWidget : public QWidget {
         InsertFull = 12,
         MandatoryFillExit = 17,
         FieldExitRequired = 18,
+        DupDisallowed = 19,
         MandatoryEnterExit = 21,
         DigitsOnly = 24
     };

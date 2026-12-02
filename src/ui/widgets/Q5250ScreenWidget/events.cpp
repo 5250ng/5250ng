@@ -135,8 +135,14 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
         }
     }
 
-    // Handle the platform paste shortcut (Command+V on macOS, Ctrl+V elsewhere)
-    if (event->matches(QKeySequence::Paste)) {
+    Qt::KeyboardModifiers mods = event->modifiers() &
+        (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    core::MappedAction mapped = core::KeyboardMapping::instance().lookup(event->key(), mods);
+    // Qt also calls Shift+Insert Paste on some platforms. Honor the 5250 Dup
+    // binding on that alternate chord and keep the standard Paste key.
+    const bool dupOnShiftInsert = event->key() == Qt::Key_Insert && mods == Qt::ShiftModifier
+        && mapped == core::MappedAction::Dup;
+    if (event->matches(QKeySequence::Paste) && !dupOnShiftInsert) {
         handlePaste();
         event->accept();
         return;
@@ -156,12 +162,6 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
         }
     }
 
-    // Resolve the chord against the user-configurable keyboard mapping.
-    // Defaults mirror the previous hardcoded behavior (Shift+F1→PF13, Ctrl+End→
-    // FieldExit, Ctrl+Esc→Attn, …), so unmodified installations see no change.
-    Qt::KeyboardModifiers mods = event->modifiers() &
-        (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
-    core::MappedAction mapped = core::KeyboardMapping::instance().lookup(event->key(), mods);
     // A key the encoder turns into an AID (F-keys, Enter, Roll, ...) pressed
     // with an unbound modifier combination follows the binding of its base
     // key, as the encoder ignores those modifiers: Shift+Enter is Enter and
@@ -1294,7 +1294,23 @@ void Q5250ScreenWidget::rightAdjustField(int row, int col) {
     }
 
     int dataLen = lastData - fieldStart + 1;
-    if (dataLen <= 0 || dataLen >= fieldEnd - fieldStart) return; // Nothing to adjust or already full
+    if (dataLen <= 0) return;
+
+    // Right-zero fields also zero-fill existing leading blanks when the
+    // last position already contains data (for example after Dup).
+    if (field.rightAdjust == 5) {
+        const int cols = m_screenBuffer->cols();
+        for (int addr = fieldStart; addr < lastData; ++addr) {
+            const int r = addr / cols;
+            const int c = addr % cols;
+            const uint8_t byte = m_screenBuffer->character(r, c);
+            if (byte != 0x40 && byte != 0x00)
+                break;
+            m_screenBuffer->writeChar(r, c, 0xF0);
+            m_screenBuffer->markFieldModified(r, c);
+        }
+    }
+    if (dataLen >= fieldEnd - fieldStart) return;
 
     // Fill character: EBCDIC '0' (0xF0) for zero-fill, EBCDIC space (0x40) for blank-fill
     uint8_t fillChar = (field.rightAdjust == 5) ? 0xF0 : 0x40;
@@ -1436,19 +1452,47 @@ void Q5250ScreenWidget::handleEraseField() {
 
 void Q5250ScreenWidget::handleDup() {
     if (!m_screenBuffer) return;
-    QPoint cursor = m_screenBuffer->cursorPosition();
-    int row = cursor.y();
-    int col = cursor.x();
-    if (m_screenBuffer->isProtected(row, col)) return;
+    const QPoint cursor = m_screenBuffer->cursorPosition();
+    const int row = cursor.y();
+    const int col = cursor.x();
+    if (m_screenBuffer->isProtected(row, col)) {
+        raiseOperatorError(OperatorError::Protected);
+        return;
+    }
+    const ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
+    if ((field.ffw1 & 0x10) == 0) {
+        raiseOperatorError(OperatorError::DupDisallowed);
+        return;
+    }
+    if (field.fieldExitReq && cursor == m_pendingFieldExit) {
+        raiseOperatorError(OperatorError::FieldExitRequired);
+        return;
+    }
 
-    // Write Dup marker (0x1C) at cursor position
-    m_screenBuffer->writeChar(row, col, 0x1C);
-    m_screenBuffer->markFieldModified(row, col);
+    const int cols = m_screenBuffer->cols();
+    const int begin = row * cols + col;
+    const int end = field.startRow * cols + field.startCol + ScreenBuffer::inputLength(field);
+    if (begin >= end) {
+        raiseOperatorError(OperatorError::SignPosition);
+        return;
+    }
+    for (int address = begin; address < end; ++address)
+        m_screenBuffer->writeChar(address / cols, address % cols, 0x1C);
+    m_screenBuffer->markFieldModified(field.startRow, field.startCol);
 
-    // Advance to next field
-    ScreenBuffer::Field nextField = findNextField(row, col);
-    if (nextField.length > 0) {
-        m_screenBuffer->setCursorPosition(nextField.startRow, nextField.startCol);
+    if (field.fieldExitReq) {
+        const int last = end - 1;
+        m_screenBuffer->setCursorPosition(last / cols, last % cols);
+        m_pendingFieldExit = QPoint(last % cols, last / cols);
+    } else {
+        rightAdjustField(field.startRow, field.startCol);
+        if (field.autoEnter) {
+            sendAutoEnter();
+        } else {
+            const ScreenBuffer::Field nextField = findNextField(row, col);
+            if (nextField.length > 0)
+                m_screenBuffer->setCursorPosition(nextField.startRow, nextField.startCol);
+        }
     }
     update();
 }
