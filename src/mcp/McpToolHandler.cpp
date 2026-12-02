@@ -195,25 +195,37 @@ QJsonArray McpToolHandler::listTools() const {
 // Tool dispatch
 // ---------------------------------------------------------------------------
 
+QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arguments) {
+    QEventLoop loop;
+    QJsonObject deferred;
+    McpRequestCancellation cancellation;
+    const auto result = callTool(name, arguments, {&loop, &cancellation, [&](const QJsonObject &response) {
+        deferred = response;
+        loop.quit();
+    }});
+    if (!result.isEmpty())
+        return result;
+    if (deferred.isEmpty())
+        loop.exec();
+    return deferred;
+}
+
 QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arguments,
-                                    QObject *requestContext, DeferredResult deferredResult) {
+                                    const Request &request) {
     MCP_LOG(QString("Tool call: %1").arg(name));
 
-    // Per-session busy guard: only reject calls that target a session
-    // currently inside a nested event loop (script execution, session
-    // creation).  Calls to other sessions, or session-independent tools,
-    // proceed freely.  This prevents use-after-free (e.g. close_session
-    // deleting a widget while a script is using it) while allowing
-    // parallel work across different sessions.
-    QString sessionId = arguments.value("session_id").toString();
-    if (!sessionId.isEmpty() && m_busySessions.contains(sessionId)) {
+    const QString sessionId = arguments.value("session_id").toString();
+    const auto busy = m_busySessions.constFind(sessionId);
+    // Closing a tab stops its script before disposing of the display.
+    if (busy != m_busySessions.constEnd() &&
+        (name != agent::kToolCloseSession || *busy != BusyOperation::Script)) {
         MCP_LOG(QString("Rejected call to '%1' — session %2 is busy").arg(name, sessionId));
         return makeResult("Session is busy processing another tool call. Try again.", true);
     }
 
     // Session lifecycle
     if (name == agent::kToolCreateSession)
-        return handleCreateSession(arguments, requestContext, std::move(deferredResult));
+        return handleCreateSession(arguments, request);
     if (name == agent::kToolCloseSession)     return handleCloseSession(arguments);
     if (name == agent::kToolListSavedSessions) return handleListSavedSessions();
     if (name == agent::kToolListSessions)     return handleListSessions();
@@ -229,16 +241,16 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     if (name == agent::kToolFindText)         return handleFindText(arguments);
 
     // Session-aware tools (actions)
-    if (name == agent::kToolSendKeys)         return handleSendKeys(arguments);
-    if (name == agent::kToolPressKey)         return handlePressKey(arguments);
-    if (name == agent::kToolPressKeys)        return handlePressKeys(arguments);
-    if (name == agent::kToolTypeText)         return handleTypeText(arguments);
-    if (name == agent::kToolSetCursorPosition) return handleSetCursorPosition(arguments);
-    if (name == agent::kToolMoveCursor)       return handleMoveCursor(arguments);
-    if (name == agent::kToolWaitForText)      return handleWaitForText(arguments);
-    if (name == agent::kToolRunScript)        return handleRunScript(arguments);
-    if (name == agent::kToolLogin)            return handleLogin(arguments);
-    if (name == agent::kToolClearInputs)     return handleClearInputs(arguments);
+    if (name == agent::kToolSendKeys)         return handleSendKeys(arguments, request);
+    if (name == agent::kToolPressKey)         return handlePressKey(arguments, request);
+    if (name == agent::kToolPressKeys)        return handlePressKeys(arguments, request);
+    if (name == agent::kToolTypeText)         return handleTypeText(arguments, request);
+    if (name == agent::kToolSetCursorPosition) return handleSetCursorPosition(arguments, request);
+    if (name == agent::kToolMoveCursor)       return handleMoveCursor(arguments, request);
+    if (name == agent::kToolWaitForText)      return handleWaitForText(arguments, request);
+    if (name == agent::kToolRunScript)        return handleRunScript(arguments, request);
+    if (name == agent::kToolLogin)            return handleLogin(arguments, request);
+    if (name == agent::kToolClearInputs)     return handleClearInputs(arguments, request);
 
     // Session-independent
     if (name == agent::kToolListFiles)        return handleListFiles(arguments);
@@ -298,8 +310,7 @@ ui::widgets::Q5250ScreenWidget *McpToolHandler::resolveSession(
 // Session lifecycle tools
 // ---------------------------------------------------------------------------
 
-QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, QObject *requestContext,
-                                               DeferredResult deferredResult) {
+QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, const Request &request) {
     QString hostname = args.value("hostname").toString();
     QString profile = args.value("profile").toString();
     if (!hostname.isEmpty() && !profile.isEmpty())
@@ -313,9 +324,6 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, QObject
         return makeResult(QString("await_ready_seconds must be an integer between 0 and %1.")
                               .arg(agent::kMaxCreateSessionWaitSeconds), true);
     }
-    if (waitSeconds > 0 && (!requestContext || !deferredResult))
-        return makeResult("A request context is required to wait for connection readiness.", true);
-
     session::SessionConfig config;
     if (!profile.isEmpty()) {
         bool found = false;
@@ -366,15 +374,14 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, QObject
     };
 
     if (waitSeconds > 0) {
-        auto *timer = new QTimer(requestContext);
+        auto *timer = new QTimer(request.lifetime);
         timer->setSingleShot(true);
         timer->setTimerType(Qt::PreciseTimer);
-        const auto finish = [this, timer, requestContext, sessionId,
-                             callback = std::move(deferredResult)](bool expired) {
+        const auto finish = [this, timer, request, sessionId](bool expired, bool cancelled) {
             if (timer->property("finished").toBool())
                 return;
             const auto info = m_registry->session(sessionId);
-            if (!expired && !info.sessionId.isEmpty() &&
+            if (!expired && !cancelled && !info.sessionId.isEmpty() &&
                 (!info.displayWidget ||
                  (info.state != McpConnectionState::Ready && info.connectionError.isEmpty())))
                 return;
@@ -382,24 +389,27 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, QObject
             timer->setProperty("finished", true);
             timer->stop();
             timer->deleteLater();
-            const auto result = createSessionResult(sessionId, info, true, expired);
-            if (expired && !info.displayWidget)
+            const auto result = cancelled ? makeResult("Connection readiness wait cancelled.", true)
+                                          : createSessionResult(sessionId, info, true, expired);
+            if ((expired || cancelled) && !info.displayWidget)
                 m_registry->removeSession(sessionId);
             // The caller records the pending response after returning from
             // this method. Queue completion even when the host is ready now.
-            const QPointer<QObject> request(requestContext);
-            QMetaObject::invokeMethod(this, [request, callback, result] {
-                if (request)
+            const QPointer<QObject> lifetime(request.lifetime);
+            QMetaObject::invokeMethod(this, [lifetime, callback = request.finish, result] {
+                if (lifetime)
                     callback(result);
             }, Qt::QueuedConnection);
         };
         const auto sessionChanged = [sessionId, finish](const QString &changedSessionId) {
             if (changedSessionId == sessionId)
-                finish(false);
+                finish(false, false);
         };
         connect(m_registry, &McpSessionRegistry::sessionChanged, timer, sessionChanged);
         connect(m_registry, &McpSessionRegistry::sessionRemoved, timer, sessionChanged);
-        connect(timer, &QTimer::timeout, timer, [finish] { finish(true); });
+        connect(timer, &QTimer::timeout, timer, [finish] { finish(true, false); });
+        connect(request.cancellation, &McpRequestCancellation::cancelled, timer,
+                [finish] { finish(false, true); });
         timer->start(waitSeconds * 1000);
         QMetaObject::invokeMethod(timer, [timer, startSession] {
             if (!timer->property("finished").toBool())
@@ -421,10 +431,12 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, QObject
     connect(m_registry, &McpSessionRegistry::sessionChanged, &loop, tabChanged);
     connect(m_registry, &McpSessionRegistry::sessionRemoved, &loop, tabChanged);
     QTimer::singleShot(15000, &loop, &QEventLoop::quit);
-    m_busySessions.insert(sessionId);
+    connect(request.cancellation, &McpRequestCancellation::cancelled, &loop, &QEventLoop::quit);
+    m_busySessions.insert(sessionId, BusyOperation::Create);
     startSession();
     const auto sessionPending = m_registry->session(sessionId);
-    if (!sessionPending.sessionId.isEmpty() && !sessionPending.displayWidget)
+    if (!request.cancellation->isCancelled() && !sessionPending.sessionId.isEmpty() &&
+        !sessionPending.displayWidget)
         loop.exec();
     m_busySessions.remove(sessionId);
 
@@ -497,21 +509,6 @@ QJsonObject McpToolHandler::handleCloseSession(const QJsonObject &args) {
 
     if (!m_registry->hasSession(sessionId))
         return makeResult("Session not found: " + sessionId, true);
-
-    // Refuse to close a session whose widget is currently being used by
-    // another tool call inside a nested event loop (e.g. run_script,
-    // create_session).  Tearing the tab down while the script is stepping
-    // through the widget would destroy state that the nested loop still
-    // references, leading to use-after-free even with our QPointer guards
-    // (ScriptExecutor can call back into the adapter between the destruction
-    // and the nested loop's next iteration).  The client should wait for the
-    // in-flight call to return, then retry close_session.
-    if (m_busySessions.contains(sessionId)) {
-        MCP_ERROR(QString("Refusing to close busy session: %1").arg(sessionId));
-        return makeResult(
-            "Session is busy (a script or command is in progress); "
-            "wait for it to finish, then retry.", true);
-    }
 
     MCP_LOG(QString("Closing session: %1").arg(sessionId));
     // Remove from registry first to prevent dangling widget pointers.
@@ -911,7 +908,7 @@ QJsonObject McpToolHandler::handleWriteFile(const QJsonObject &args) {
 // Script tools (require GUI thread for script execution)
 // ---------------------------------------------------------------------------
 
-QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args) {
+QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args, const Request &request) {
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
@@ -923,66 +920,47 @@ QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args) {
     MCP_LOG(QString("Running script (%1 chars) on session %2")
                 .arg(script.length()).arg(args.value("session_id").toString()));
 
-    // Run script with a local event loop. Mark this session as busy to
-    // reject reentrant tool calls that could delete the widget while the
-    // script runs.  Other sessions remain accessible.
-    QString sessionId = args.value("session_id").toString();
-    m_busySessions.insert(sessionId);
-
-    bool success = false;
-    QString log;
-    bool done = false;
-
-    // Use QPointer to detect widget destruction during execution.
-    QPointer<ui::widgets::Q5250ScreenWidget> widgetGuard = widget;
-
-    int timeoutMs = scriptTimeoutMs(script);
-
+    const QString sessionId = args.value("session_id").toString();
+    m_busySessions.insert(sessionId, BusyOperation::Script);
     auto *runner = new agent::AgentScriptRunner(widget, this);
-    QEventLoop loop;
-    QObject::connect(runner, &agent::AgentScriptRunner::finished,
-                     &loop, [&](bool ok, const QString &output) {
-        if (done) return;
-        success = ok;
-        log = output;
-        done = true;
-        // Use a zero-timer to exit the loop after the current signal chain
-        // finishes, avoiding use-after-free in the script executor's cleanup.
-        QTimer::singleShot(0, &loop, &QEventLoop::quit);
+    auto *timer = new QTimer(runner);
+    timer->setSingleShot(true);
+    const int timeoutMs = scriptTimeoutMs(script);
+    const QPointer<QObject> lifetime(request.lifetime);
+    connect(runner, &agent::AgentScriptRunner::finished, this,
+            [this, runner, timer, sessionId, lifetime, finish = request.finish](
+                bool success, const QString &output) {
+        timer->stop();
+        m_busySessions.remove(sessionId);
+        runner->deleteLater();
+        MCP_LOG(QString("Script finished: %1").arg(success ? "OK" : "FAILED"));
+        const auto result = makeResult(output.isEmpty() ? "(script completed)" : output, !success);
+        QMetaObject::invokeMethod(this, [lifetime, finish, result] {
+            if (lifetime)
+                finish(result);
+        }, Qt::QueuedConnection);
+    }, Qt::SingleShotConnection);
+    connect(timer, &QTimer::timeout, runner, [runner, timeoutMs] {
+        runner->stop(QString("Script execution timed out after %1 seconds.").arg(timeoutMs / 1000));
     });
-    QTimer::singleShot(timeoutMs, &loop, [&]() {
-        if (done) return;
-        log = QString("Script execution timed out after %1 seconds.")
-                  .arg(timeoutMs / 1000);
-        done = true;
-        if (runner->isRunning()) runner->stop();
-        QTimer::singleShot(0, &loop, &QEventLoop::quit);
+    connect(request.cancellation, &McpRequestCancellation::cancelled, runner, [runner] {
+        runner->stop(QStringLiteral("Script execution cancelled."));
     });
-
+    const auto stopForClosedTab = [runner] {
+        runner->stop(QStringLiteral("Terminal session was closed during script execution."));
+    };
+    connect(m_registry, &McpSessionRegistry::sessionRemoved, runner,
+            [sessionId, stopForClosedTab](const QString &removed) {
+        if (removed == sessionId)
+            stopForClosedTab();
+    });
+    connect(widget, &QObject::destroyed, runner, stopForClosedTab);
+    timer->start(timeoutMs);
     runner->runScript(script);
-    if (!done)
-        loop.exec();
-
-    // Stop if still running (e.g. timeout).
-    if (runner->isRunning())
-        runner->stop();
-    // Use deleteLater — the runner's cleanup() defers executor/adapter
-    // deletion to the next event cycle, so synchronous delete would
-    // destroy the runner before those deferred deletions fire.
-    runner->deleteLater();
-
-    m_busySessions.remove(sessionId);
-
-    if (widgetGuard.isNull()) {
-        MCP_ERROR("Widget destroyed during script execution");
-        return makeResult("Terminal session was closed during script execution.", true);
-    }
-
-    MCP_LOG(QString("Script finished: %1").arg(success ? "OK" : "FAILED"));
-    return makeResult(log.isEmpty() ? "(script completed)" : log, !success);
+    return {};
 }
 
-QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args) {
+QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args, const Request &request) {
     // Validate session_id first
     QJsonObject err;
     auto *widget = resolveSession(args, err);
@@ -1024,7 +1002,7 @@ QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args) {
     QJsonObject scriptArgs;
     scriptArgs["script"] = scriptLines.join('\n');
     scriptArgs["session_id"] = args.value("session_id");
-    return handleRunScript(scriptArgs);
+    return handleRunScript(scriptArgs, request);
 }
 
 /// Valid key names for press_key / press_keys.
@@ -1059,7 +1037,7 @@ static QString keyToScriptLine(const QString &key) {
     return QStringLiteral("PRESS ") + key;
 }
 
-QJsonObject McpToolHandler::handlePressKey(const QJsonObject &args) {
+QJsonObject McpToolHandler::handlePressKey(const QJsonObject &args, const Request &request) {
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
@@ -1078,10 +1056,10 @@ QJsonObject McpToolHandler::handlePressKey(const QJsonObject &args) {
     QJsonObject scriptArgs;
     scriptArgs["script"] = keyToScriptLine(key);
     scriptArgs["session_id"] = args.value("session_id");
-    return handleRunScript(scriptArgs);
+    return handleRunScript(scriptArgs, request);
 }
 
-QJsonObject McpToolHandler::handlePressKeys(const QJsonObject &args) {
+QJsonObject McpToolHandler::handlePressKeys(const QJsonObject &args, const Request &request) {
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
@@ -1109,10 +1087,10 @@ QJsonObject McpToolHandler::handlePressKeys(const QJsonObject &args) {
     QJsonObject scriptArgs;
     scriptArgs["script"] = scriptLines.join('\n');
     scriptArgs["session_id"] = args.value("session_id");
-    return handleRunScript(scriptArgs);
+    return handleRunScript(scriptArgs, request);
 }
 
-QJsonObject McpToolHandler::handleTypeText(const QJsonObject &args) {
+QJsonObject McpToolHandler::handleTypeText(const QJsonObject &args, const Request &request) {
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
@@ -1131,10 +1109,10 @@ QJsonObject McpToolHandler::handleTypeText(const QJsonObject &args) {
     QJsonObject scriptArgs;
     scriptArgs["script"] = QString("TYPE \"%1\"").arg(safeText);
     scriptArgs["session_id"] = args.value("session_id");
-    return handleRunScript(scriptArgs);
+    return handleRunScript(scriptArgs, request);
 }
 
-QJsonObject McpToolHandler::handleSetCursorPosition(const QJsonObject &args) {
+QJsonObject McpToolHandler::handleSetCursorPosition(const QJsonObject &args, const Request &request) {
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
@@ -1153,10 +1131,10 @@ QJsonObject McpToolHandler::handleSetCursorPosition(const QJsonObject &args) {
     QJsonObject scriptArgs;
     scriptArgs["script"] = QString("MOVE CURSOR AT (%1,%2)").arg(row + 1).arg(col + 1);
     scriptArgs["session_id"] = args.value("session_id");
-    return handleRunScript(scriptArgs);
+    return handleRunScript(scriptArgs, request);
 }
 
-QJsonObject McpToolHandler::handleMoveCursor(const QJsonObject &args) {
+QJsonObject McpToolHandler::handleMoveCursor(const QJsonObject &args, const Request &request) {
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
@@ -1196,10 +1174,10 @@ QJsonObject McpToolHandler::handleMoveCursor(const QJsonObject &args) {
     QJsonObject scriptArgs;
     scriptArgs["script"] = scriptLines.join('\n');
     scriptArgs["session_id"] = args.value("session_id");
-    return handleRunScript(scriptArgs);
+    return handleRunScript(scriptArgs, request);
 }
 
-QJsonObject McpToolHandler::handleWaitForText(const QJsonObject &args) {
+QJsonObject McpToolHandler::handleWaitForText(const QJsonObject &args, const Request &request) {
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
@@ -1226,10 +1204,10 @@ QJsonObject McpToolHandler::handleWaitForText(const QJsonObject &args) {
     QJsonObject scriptArgs;
     scriptArgs["script"] = script;
     scriptArgs["session_id"] = args.value("session_id");
-    return handleRunScript(scriptArgs);
+    return handleRunScript(scriptArgs, request);
 }
 
-QJsonObject McpToolHandler::handleClearInputs(const QJsonObject &args) {
+QJsonObject McpToolHandler::handleClearInputs(const QJsonObject &args, const Request &request) {
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
@@ -1241,10 +1219,10 @@ QJsonObject McpToolHandler::handleClearInputs(const QJsonObject &args) {
     QJsonObject scriptArgs;
     scriptArgs["script"] = QStringLiteral("PRESS ERASEINPUT");
     scriptArgs["session_id"] = args.value("session_id");
-    return handleRunScript(scriptArgs);
+    return handleRunScript(scriptArgs, request);
 }
 
-QJsonObject McpToolHandler::handleLogin(const QJsonObject &args) {
+QJsonObject McpToolHandler::handleLogin(const QJsonObject &args, const Request &request) {
     // Validate session_id first
     QJsonObject err;
     auto *widget = resolveSession(args, err);
@@ -1275,13 +1253,21 @@ QJsonObject McpToolHandler::handleLogin(const QJsonObject &args) {
         QPointer<ui::widgets::Q5250ScreenWidget> widgetGuard = widget;
         // The prompt runs a nested event loop: reject other calls to this
         // session until the user answers.
-        m_busySessions.insert(sessionId);
+        McpRequestCancellation promptCancellation;
+        connect(request.cancellation, &McpRequestCancellation::cancelled,
+                &promptCancellation, &McpRequestCancellation::cancel);
+        connect(m_registry, &McpSessionRegistry::sessionRemoved, &promptCancellation,
+                [sessionId, &promptCancellation](const QString &removed) {
+            if (removed == sessionId)
+                promptCancellation.cancel();
+        });
+        m_busySessions.insert(sessionId, BusyOperation::PasswordPrompt);
         bool answered = m_passwordPrompt(sessionId, m_registry->session(sessionId).hostname,
-                                         username, &password);
+                                         username, &password, &promptCancellation);
         m_busySessions.remove(sessionId);
-        if (widgetGuard.isNull())
+        if (widgetGuard.isNull() || !m_registry->hasSession(sessionId))
             return makeResult("Terminal session was closed while waiting for the password.", true);
-        if (!answered)
+        if (!answered || promptCancellation.isCancelled())
             return makeResult("Sign-on cancelled: the user did not enter a password.", true);
     }
 
@@ -1355,7 +1341,7 @@ QJsonObject McpToolHandler::handleLogin(const QJsonObject &args) {
     QJsonObject scriptArgs;
     scriptArgs["script"] = script;
     scriptArgs["session_id"] = args.value("session_id");
-    return handleRunScript(scriptArgs);
+    return handleRunScript(scriptArgs, request);
 }
 
 } // namespace mcp

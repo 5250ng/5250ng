@@ -15,8 +15,10 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "mcp_test_transport.h"
+#include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include <QApplication>
 #include <QEventLoop>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTcpSocket>
@@ -238,7 +240,114 @@ class TestMcpServerReentry : public QObject {
         QCOMPARE(client.state(), QAbstractSocket::ConnectedState);
     }
 
+    void cancellationIsScopedToTypedRequestIdsAndProtocolPeers() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        ui::widgets::Q5250ScreenWidget firstTerminal;
+        ui::widgets::Q5250ScreenWidget secondTerminal;
+        QList<ui::widgets::Q5250ScreenWidget *> terminals{&firstTerminal, &secondTerminal};
+        connect(&server, &mcp::McpServer::createSessionRequested, this,
+                [&server, &terminals](const QString &id) {
+            server.onSessionCreated(id, terminals.takeFirst());
+        });
+        const auto firstPeer = mcp_test::initialize(server);
+        const auto secondPeer = mcp_test::initialize(server);
+        QVERIFY(!firstPeer.isEmpty() && !secondPeer.isEmpty());
+        const QString firstId = createTerminal(server, firstPeer);
+        const QString secondId = createTerminal(server, secondPeer);
+        QVERIFY(!firstId.isEmpty() && !secondId.isEmpty());
+
+        int started = 0;
+        connect(&server, &mcp::McpServer::requestLog, this, [&started](const QString &entry) {
+            if (entry.contains("-> tools/call: run_5250script"))
+                ++started;
+        });
+        QTcpSocket firstSocket;
+        QTcpSocket secondSocket;
+        for (auto *socket : {&firstSocket, &secondSocket}) {
+            socket->connectToHost(QHostAddress::LocalHost, server.port());
+            QVERIFY(socket->waitForConnected(5000));
+        }
+        const auto firstHeaders = mcp_test::requestHeaders(server, firstPeer);
+        firstSocket.write(postRequest("[" + scriptCall(firstId, 17) +
+            R"(,{"jsonrpc":"2.0","id":18,"method":"ping"}])", firstHeaders));
+        secondSocket.write(postRequest(scriptCall(secondId, 17),
+                          mcp_test::requestHeaders(server, secondPeer)));
+        QTRY_COMPARE(started, 2);
+
+        const QByteArray wrongType =
+            R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"17"}})";
+        QVERIFY(mcp_test::post(server, wrongType, firstPeer).startsWith("HTTP/1.1 202"));
+        QCOMPARE(firstSocket.bytesAvailable(), qint64(0));
+        const QByteArray cancel =
+            R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":17}})";
+        QVERIFY(mcp_test::post(server, cancel, secondPeer).startsWith("HTTP/1.1 202"));
+        const auto secondReply = readResponses(secondSocket, 1);
+        QVERIFY(secondReply.startsWith("HTTP/1.1 202"));
+        QVERIFY(!secondReply.contains("jsonrpc"));
+        QCOMPARE(firstSocket.bytesAvailable(), qint64(0));
+
+        QVERIFY(mcp_test::post(server, cancel, firstPeer).startsWith("HTTP/1.1 202"));
+        const auto firstReply = readResponses(firstSocket, 1);
+        QVERIFY(firstReply.startsWith("HTTP/1.1 200"));
+        QVERIFY(firstReply.contains("\"id\":18"));
+        QVERIFY(!firstReply.contains("\"id\":17"));
+
+        // A late duplicate cancellation is harmless. Another tool can use
+        // the terminal as soon as the stopped script releases it.
+        QVERIFY(mcp_test::post(server, cancel, firstPeer).startsWith("HTTP/1.1 202"));
+        const auto read = mcp_test::post(server, toolCall(19, "read_screen", {{"session_id", firstId}}),
+                                         firstPeer);
+        QVERIFY(read.contains("\"isError\":false"));
+    }
+
+    void closingTerminalStopsItsScriptPromptly() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        ui::widgets::Q5250ScreenWidget terminal;
+        connect(&server, &mcp::McpServer::createSessionRequested, this,
+                [&server, &terminal](const QString &id) { server.onSessionCreated(id, &terminal); });
+        const auto peer = mcp_test::initialize(server);
+        QVERIFY(!peer.isEmpty());
+        const auto terminalId = createTerminal(server, peer);
+        QVERIFY(!terminalId.isEmpty());
+        QTcpSocket socket;
+        socket.connectToHost(QHostAddress::LocalHost, server.port());
+        QVERIFY(socket.waitForConnected(5000));
+        bool started = false;
+        connect(&server, &mcp::McpServer::requestLog, this, [&started](const QString &entry) {
+            if (entry.contains("-> tools/call: run_5250script"))
+                started = true;
+        });
+        socket.write(postRequest(scriptCall(terminalId, 7), mcp_test::requestHeaders(server, peer)));
+        QTRY_VERIFY(started);
+        const auto close = mcp_test::post(server, toolCall(8, "close_session", {{"session_id", terminalId}}),
+                                          peer);
+        QVERIFY(close.contains("\"isError\":false"));
+        const auto reply = readResponses(socket, 1);
+        QVERIFY(reply.contains("\"isError\":true"));
+        QVERIFY(reply.contains("Terminal session was closed during script execution."));
+    }
+
   private:
+    static QByteArray toolCall(int id, const QString &name, const QJsonObject &arguments) {
+        return QJsonDocument(QJsonObject{
+            {"jsonrpc", "2.0"}, {"id", id}, {"method", "tools/call"},
+            {"params", QJsonObject{{"name", name}, {"arguments", arguments}}},
+        }).toJson(QJsonDocument::Compact);
+    }
+
+    static QString createTerminal(mcp::McpServer &server, const QByteArray &peer) {
+        const auto reply = mcp_test::post(server, toolCall(3, "create_session", {{"hostname", "127.0.0.1"}}),
+                                          peer);
+        const QRegularExpression id(QStringLiteral("session_id: ([a-z0-9-]+)"));
+        return id.match(QString::fromUtf8(reply)).captured(1);
+    }
+
+    static QByteArray scriptCall(const QString &terminalId, int id) {
+        return toolCall(id, "run_5250script", {{"session_id", terminalId}, {"script", "WAIT 30000"}});
+    }
+
     // Read until `count` complete responses (by Content-Length) arrived
     static QByteArray readResponses(QTcpSocket &client, int count) {
         QByteArray data;
@@ -267,6 +376,10 @@ class TestMcpServerReentry : public QObject {
     static QByteArray request(int id, const QByteArray &headers) {
         const QByteArray body =
             QString("{\"jsonrpc\":\"2.0\",\"id\":%1,\"method\":\"ping\"}").arg(id).toUtf8();
+        return postRequest(body, headers);
+    }
+
+    static QByteArray postRequest(const QByteArray &body, const QByteArray &headers) {
         return "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
                + headers + "Content-Length: " + QByteArray::number(body.size())
                + "\r\n\r\n" + body;
