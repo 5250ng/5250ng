@@ -16,6 +16,7 @@
 
 #include "core/ebcdic.h"
 #include "core/keyboard_mapping.h"
+#include "logger/logger.h"
 #include "network/tn5250_qt/client/decoder_adapter.h"
 #include "ui/rendering/tn5250_command_handler.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
@@ -24,6 +25,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
 
 using ui::rendering::TN5250CommandHandler;
@@ -50,6 +52,7 @@ class TestCommandHandlerSoh : public QObject {
     void testGddmStatusWriteIsIndependentOfPacing();
     void testGddmResetAndErrorUseDocumentedAids();
     void testEBCDICffInTextDoesNotBeginGraphics();
+    void testScreenPayloadIsOmittedFromDiagnostics();
 
     void testGddmGraphicsPlaneRendersBehindText();
     void testGddmCanvasOpacityAffectsOnlyGraphicsPlane();
@@ -141,6 +144,32 @@ void TestCommandHandlerSoh::testSohValidErrorRowKept() {
     QCOMPARE(m_widget->errorLineRow(), 23);
     m_handler->onSohReceived(1, 0, 0, 0);
     QCOMPARE(m_widget->errorLineRow(), 0);
+}
+
+void TestCommandHandlerSoh::testScreenPayloadIsOmittedFromDiagnostics() {
+    auto *log = logger::Logger::instance();
+    const auto previousLevel = log->logLevel();
+    const auto restoreLevel = qScopeGuard([&] { log->setLogLevel(previousLevel); });
+    log->setLogLevel(logger::LogLevel::Debug);
+
+    // An attribute hides the sample and the character from Repeat to Address.
+    const QByteArray sample = core::EBCDIC::stringToEBCDIC("LOCAL");
+    const QByteArray display = QByteArray::fromHex("27") + sample
+        + QByteArray::fromHex("020108") + sample.left(1);
+    m_handler->handleRawScreenData(display);
+    QCOMPARE(m_widget->screenBuffer()->character(0, 1), static_cast<uint8_t>(sample.at(0)));
+    QCOMPARE(m_widget->screenBuffer()->displayedCharacter(0, 1), uint8_t(0x40));
+
+    const QByteArray badGraphicsBlock = QByteArray::fromHex("ffa04040404a92");
+    m_handler->handleRawScreenData(badGraphicsBlock);
+
+    const QString diagnostics = log->recentLogs().join('\n');
+    QVERIFY(diagnostics.contains(QString("Handling raw screen data - %1 bytes").arg(display.size())));
+    QVERIFY(diagnostics.contains("[StreamRenderer] RA: from="));
+    QVERIFY(diagnostics.contains("5292 graphics error:"));
+    QVERIFY(!diagnostics.contains(QString::fromLatin1(sample.toHex(' ')), Qt::CaseInsensitive));
+    QVERIFY(!diagnostics.contains("fillChar="));
+    QVERIFY(!diagnostics.contains(QString::fromLatin1(badGraphicsBlock.toHex()), Qt::CaseInsensitive));
 }
 
 void TestCommandHandlerSoh::testClearUnitDoesNotReuseStaleInsertCursor() {
