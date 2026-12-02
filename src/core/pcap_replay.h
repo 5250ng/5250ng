@@ -23,10 +23,9 @@
 
 namespace core::pcap {
 
-// One host→client TN5250 GDS record extracted from a capture. The telnet
-// layer (IAC negotiation, subnegotiations, IAC IAC escaping, IAC EOR record
-// terminators) has already been removed: `data` is exactly what the live
-// client would emit via TN5250Client::dataReceived for one record.
+// One host→client EOR frame (which may contain several GDS records), or the
+// application data left after the last EOR in the capture. Telnet commands
+// have been stripped and IAC data has been unescaped.
 struct ReplayRecord {
     qint64 timestampUsec = 0; // capture timestamp of the packet that completed the record
     QByteArray data;          // raw GDS record bytes

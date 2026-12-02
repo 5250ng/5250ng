@@ -607,6 +607,78 @@ class TestPcapReplay : public QObject {
         QCOMPARE(session.records[0].data, rec);
     }
 
+    void testUnescapedIacInRecordMatchesLiveClient_data() {
+        QTest::addColumn<bool>("captureNegotiation");
+        QTest::newRow("with negotiation") << true;
+        QTest::newRow("mid-session") << false;
+    }
+
+    void testUnescapedIacInRecordMatchesLiveClient() {
+        QFETCH(bool, captureNegotiation);
+        ConversationBuilder conv;
+        if (captureNegotiation) {
+            conv.handshake();
+            conv.serverSends(telnetNegotiation());
+        }
+        const QByteArray record = gdsRecord(QByteArray::fromHex("FF40FFF1FFFB40"));
+        // HIS 2000 sends these data bytes as-is. The NOP outside the
+        // record is still a command, and EOR spans two captured packets.
+        conv.serverSends(QByteArray::fromHex("FFF1") + record + IAC);
+        const qint64 completedAt = conv.ts;
+        conv.serverSends(QByteArray(1, EOR_CMD));
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records[0].data, record);
+        QCOMPARE(session.records[0].timestampUsec, completedAt);
+    }
+
+    void testGdsLengthRepairedOnlyAtEor() {
+        ConversationBuilder conv;
+        conv.handshake();
+        conv.serverSends(telnetNegotiation());
+        const QByteArray complete = gdsRecord(QByteArray("COMPLETE"));
+        QByteArray wrongLength = complete;
+        wrongLength[1] = static_cast<char>(complete.size() + 2);
+        const QByteArray next = gdsRecord(QByteArray("NEXT"));
+        conv.serverSends(withEor(wrongLength) + withEor(next) + wrongLength);
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 3);
+        QCOMPARE(session.records[0].data, complete);
+        QCOMPARE(session.records[1].data, next);
+        QCOMPARE(session.records[2].data, wrongLength); // no EOR to establish the actual length
+    }
+
+    void testSessionWithoutEorStripsTelnetCommands_data() {
+        QTest::addColumn<bool>("captureSyn");
+        QTest::newRow("with SYN") << true;
+        QTest::newRow("mid-session") << false;
+    }
+
+    void testSessionWithoutEorStripsTelnetCommands() {
+        QFETCH(bool, captureSyn);
+        ConversationBuilder conv;
+        if (captureSyn)
+            conv.handshake();
+        const QByteArray first = gdsRecord(QByteArray::fromHex("40FFEF"));
+        const QByteArray next = gdsRecord(QByteArray("NEXT"));
+        conv.serverSends(iacEscaped(first) + QByteArray::fromHex("FFF1") + next); // IAC NOP
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records[0].data, first + next);
+    }
+
     void testSubnegotiationWithIacIacStripped() {
         ConversationBuilder conv;
         conv.handshake();

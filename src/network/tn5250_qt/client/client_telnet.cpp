@@ -29,10 +29,9 @@ using telnet::TelnetOption;
 using telnet::telnetOptionToString;
 
 void TN5250Client::processTelnetData(const QByteArray &data) {
-    m_receiveBuffer.append(data);
+    m_telnetReader.append(data);
 
     QByteArray processed;
-    int i = 0;
 
     // Once EOR is negotiated, application bytes are collected per record and
     // handed over at IAC EOR (RFC 1205), so a record whose GDS length is
@@ -50,139 +49,57 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
         }
     };
 
-    while (i < m_receiveBuffer.size()) {
-        uint8_t byte = static_cast<uint8_t>(m_receiveBuffer[i]);
-
-        if (byte == static_cast<uint8_t>(TelnetCommand::IAC)) {
-            if (i + 1 >= m_receiveBuffer.size()) {
-                // Need more data
-                break;
-            }
-
-            uint8_t next = static_cast<uint8_t>(m_receiveBuffer[i + 1]);
-
-            // Double IAC means literal 0xFF.  When we are inside a
-            // subnegotiation (between IAC SB and IAC SE), that 0xFF belongs to
-            // the SB payload — routing it to the application stream both
-            // poisons the app data with a spurious 0xFF and silently drops the
-            // byte from the SB buffer (so e.g. a 0xFF byte in an IBMRSEED
-            // server seed would never reach handleSubnegotiation).
-            if (next == static_cast<uint8_t>(TelnetCommand::IAC)) {
-                if (m_inSubnegotiation) {
-                    m_subnegotiationBuffer.append(
-                        static_cast<uint8_t>(TelnetCommand::IAC));
-                } else {
-                    appendData(static_cast<uint8_t>(TelnetCommand::IAC));
+    using Kind = telnet::StreamReader::Kind;
+    while (const auto token = m_telnetReader.next(framing() && !m_recordBuffer.isEmpty())) {
+        switch (token->kind) {
+        case Kind::Data:
+            appendData(token->byte);
+            break;
+        case Kind::UnescapedIac:
+            logger::Logger::instance()->warning(
+                "[TN5250->Client]: Unescaped IAC byte in the stream, treating it as data");
+            appendData(static_cast<uint8_t>(TelnetCommand::IAC));
+            break;
+        case Kind::Negotiation:
+            handleTelnetCommand(token->byte, token->option);
+            break;
+        case Kind::Subnegotiation:
+            handleSubnegotiation(static_cast<TelnetOption>(token->option), token->payload);
+            break;
+        case Kind::Command:
+            const auto command = static_cast<TelnetCommand>(token->byte);
+            logger::Logger::instance()->debug(
+                QString("[TN5250->Client]: Received Telnet standalone command: IAC %1 "
+                        "(0xFF 0x%2)")
+                    .arg(telnetCommandToString(command))
+                    .arg(token->byte, 2, 16, QChar('0')));
+            if (command == TelnetCommand::EOR && framing()) {
+                if (!processed.isEmpty()) {
+                    m_recordBuffer.prepend(processed);
+                    processed.clear();
                 }
-                i += 2;
-                continue;
-            }
-
-            // Unescaped 0xFF in the data stream. Host Integration Server 2000
-            // before the KB Q327297 hotfix forwards X'FF' bytes from the host's
-            // GDS data without doubling them. Telnet commands are 0xEF (EOR)
-            // and up, so any lower byte after IAC means the IAC was data.
-            // Inside a record nothing but IAC IAC and IAC EOR is expected, so
-            // there any other pair is data as well (e.g. 0xFF 0xF1).
-            const bool midRecord = framing() && !m_recordBuffer.isEmpty();
-            if (!m_inSubnegotiation &&
-                (next < static_cast<uint8_t>(TelnetCommand::EOR) ||
-                 (midRecord && next != static_cast<uint8_t>(TelnetCommand::EOR)))) {
+                flushRecord();
+            } else if (command != TelnetCommand::EOR && command != TelnetCommand::SE) {
                 logger::Logger::instance()->warning(
-                    QString("[TN5250->Client]: Unescaped 0xFF followed by 0x%1 in data "
-                            "stream, treating it as data")
-                        .arg(next, 2, 16, QChar('0'))
-                );
-                appendData(static_cast<uint8_t>(TelnetCommand::IAC));
-                i += 1;
-                continue;
+                    QString("[TN5250->Client]: Unknown or unhandled Telnet standalone command 0x%1")
+                        .arg(QString::number(token->byte, 16).toUpper()));
             }
-
-            // Check if it's a standalone command (no option byte)
-            if (telnet::isStandaloneTelnetCommand(next)) {
-                // Debug logging for standalone commands
-                TelnetCommand standaloneCmd = static_cast<TelnetCommand>(next);
-                logger::Logger::instance()->debug(
-                    QString("[TN5250->Client]: Received Telnet standalone command: IAC %1 "
-                            "(0xFF 0x%2)")
-                        .arg(telnetCommandToString(standaloneCmd))
-                        .arg(next, 2, 16, QChar('0'))
-                );
-
-                // Standalone command - handle it
-                if (next == static_cast<uint8_t>(TelnetCommand::SE)) {
-                    // SE can end a subnegotiation
-                    if (m_inSubnegotiation) {
-                        handleSubnegotiation(m_currentSubnegotiation, m_subnegotiationBuffer);
-                        m_subnegotiationBuffer.clear();
-                        m_inSubnegotiation = false;
-                    }
-                } else if (next == static_cast<uint8_t>(TelnetCommand::EOR)) {
-                    // EOR marks end of a TN5250 GDS record - strip it silently.
-                    // The decoder handles record boundaries via the 2-byte length prefix.
-                    logger::Logger::instance()->debug(
-                        "[TN5250->Client]: Received IAC EOR (end of GDS record)"
-                    );
-                    if (framing()) {
-                        if (!processed.isEmpty()) {
-                            m_recordBuffer.prepend(processed);
-                            processed.clear();
-                        }
-                        flushRecord();
-                    }
-                } else {
-                    // Other standalone commands - just skip for now
-                    logger::Logger::instance()->warning(
-                        QString("[TN5250->Client]: Unknown or unhandled Telnet standalone "
-                                "command 0x%1")
-                            .arg(QString::number(next, 16).toUpper())
-                    );
-                }
-                i += 2;
-                continue;
-            }
-
-            // Command with option byte (WILL, WONT, DO, DONT, SB)
-            if (i + 2 >= m_receiveBuffer.size()) {
-                // Need more data
-                break;
-            }
-
-            uint8_t cmd = next;
-            uint8_t opt = static_cast<uint8_t>(m_receiveBuffer[i + 2]);
-
-            handleTelnetCommand(cmd, opt);
-            i += 3;
-        } else if (m_inSubnegotiation) {
-            m_subnegotiationBuffer.append(byte);
-            i++;
-        } else {
-            appendData(byte);
-            i++;
+            break;
         }
-    }
-
-    // Remove processed data from buffer
-    if (i > 0) {
-        m_receiveBuffer.remove(0, i);
     }
 
     // Process application data
     if (!processed.isEmpty()) {
         if (m_handshakeComplete) {
             logger::Logger::instance()->debug(
-                QString("[TN5250->Client]: Received %1 bytes of application data, first "
-                        "bytes hex=%2")
+                QString("[TN5250->Client]: Received %1 bytes of application data")
                     .arg(processed.size())
-                    .arg(QString::fromLatin1(processed.left(32).toHex()))
             );
             emit dataReceived(processed);
         } else {
             logger::Logger::instance()->debug(
-                QString("[TN5250->Client]: Received %1 bytes during handshake, first "
-                        "bytes hex=%2")
+                QString("[TN5250->Client]: Received %1 bytes during handshake")
                     .arg(processed.size())
-                    .arg(QString::fromLatin1(processed.left(32).toHex()))
             );
             m_handshakeBuffer.append(processed);
             processHandshakeData(processed);
@@ -194,53 +111,18 @@ void TN5250Client::flushRecord() {
     if (m_recordBuffer.isEmpty()) {
         return;
     }
-    QByteArray record = repairGdsRecordLength(m_recordBuffer);
+    const QByteArray record = telnet::repairGdsRecordLength(m_recordBuffer);
+    if (record != m_recordBuffer) {
+        logger::Logger::instance()->warning(
+            QStringLiteral("[TN5250->Client]: GDS record length disagrees with IAC EOR, "
+                           "using the record boundary at %1 bytes").arg(record.size()));
+    }
     m_recordBuffer.clear();
     logger::Logger::instance()->debug(
-        QString("[TN5250->Client]: Received %1 bytes of application data, first "
-                "bytes hex=%2")
+        QString("[TN5250->Client]: Received %1 bytes of application data")
             .arg(record.size())
-            .arg(QString::fromLatin1(record.left(32).toHex()))
     );
     emit dataReceived(record);
-}
-
-QByteArray TN5250Client::repairGdsRecordLength(const QByteArray &record) {
-    using namespace tn5250::protocol;
-    auto byteAt = [&](int pos) { return static_cast<uint8_t>(record[pos]); };
-
-    // Walk the chain of GDS length fields; a well-formed record (or several
-    // back-to-back records) ends exactly at the EOR.
-    int pos = 0;
-    while (pos + 2 <= record.size()) {
-        const int len = (byteAt(pos) << 8) | byteAt(pos + 1);
-        if (len < GDS_MIN_RECORD_LEN || pos + len > record.size()) {
-            break;
-        }
-        pos += len;
-    }
-    if (pos == record.size()) {
-        return record;
-    }
-
-    // The length disagrees with the EOR boundary (bytes lost or added in
-    // transit). Trust the EOR so the decoder neither waits for bytes that
-    // will never come nor reads into the next record.
-    const int remaining = record.size() - pos;
-    if (remaining < GDS_HEADER_SIZE || remaining > GDS_MAX_RECORD_LEN ||
-        byteAt(pos + 2) != GDS_RECORD_TYPE_HI || byteAt(pos + 3) != GDS_RECORD_TYPE_LO) {
-        return record;
-    }
-    logger::Logger::instance()->warning(
-        QString("[TN5250->Client]: GDS record length %1 does not match the %2 bytes "
-                "before IAC EOR, using the EOR boundary")
-            .arg((byteAt(pos) << 8) | byteAt(pos + 1))
-            .arg(remaining)
-    );
-    QByteArray repaired = record;
-    repaired[pos] = static_cast<char>((remaining >> 8) & 0xFF);
-    repaired[pos + 1] = static_cast<char>(remaining & 0xFF);
-    return repaired;
 }
 
 void TN5250Client::sendTelnetCommand(TelnetCommand cmd, TelnetOption opt) {
@@ -394,10 +276,7 @@ void TN5250Client::handleTelnetCommand(uint8_t cmd, uint8_t opt) {
         break;
 
     case TelnetCommand::SB:
-        // Start subnegotiation
-        m_inSubnegotiation = true;
-        m_currentSubnegotiation = option;
-        m_subnegotiationBuffer.clear();
+        // The stream reader delivers the completed subnegotiation.
         break;
 
     default:
@@ -428,8 +307,8 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
             sendDeviceName();
         } else {
             logger::Logger::instance()->debug(
-                QString("[TN5250->Client]: Terminal type subnegotiation (data: %1)")
-                    .arg(QString::fromLatin1(data.toHex()))
+                QString("[TN5250->Client]: Terminal type subnegotiation (%1 bytes)")
+                    .arg(data.size())
             );
             // Still respond with terminal type even if format is unexpected
             sendDeviceName();
@@ -449,12 +328,12 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
                 // Parse requested variable names and extract IBMRSEED server seed.
                 // RFC 4777: server embeds the 8-byte seed after the "IBMRSEED" name
                 // in the SEND request.
-                QString reqVars;
+                int requestedVariables = 0;
                 m_serverSeed.clear();
                 for (int si = 1; si < data.size(); ++si) {
                     uint8_t sb = static_cast<uint8_t>(data[si]);
                     if (sb == 0x00 || sb == 0x03) { // VAR or USERVAR
-                        if (!reqVars.isEmpty()) reqVars += ", ";
+                        ++requestedVariables;
                         // Read variable name + any trailing data until next
                         // marker, un-escaping RFC 1572 ESC (0x02) sequences.
                         // The IBMRSEED seed is 8 raw binary bytes embedded in
@@ -485,41 +364,29 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
                         if (rawName.startsWith(ibmrseedTag) &&
                             rawName.size() > ibmrseedTag.size()) {
                             m_serverSeed = rawName.mid(ibmrseedTag.size());
-                            reqVars += "USERVAR IBMRSEED + seed(" +
-                                       QString::number(m_serverSeed.size()) +
-                                       " bytes, hex=" +
-                                       QString::fromLatin1(m_serverSeed.toHex()) + ")";
-                        } else {
-                            QString varName = QString::fromLatin1(rawName);
-                            reqVars += (sb == 0x03 ? "USERVAR " : "VAR ") + varName;
                         }
                         si = nameEnd - 1; // loop will increment
                     }
                 }
                 logger::Logger::instance()->debug(
-                    QString("[TN5250->Client]: NEW_ENVIRON requested by server (SEND): %1"
-                            " (raw hex: %2)")
-                        .arg(reqVars.isEmpty() ? "(all)" : reqVars)
-                        .arg(QString::fromLatin1(data.toHex()))
+                    QString("[TN5250->Client]: NEW_ENVIRON requested by server (SEND, "
+                            "%1 bytes, %2 variable names, %3 seed bytes)")
+                        .arg(data.size()).arg(requestedVariables).arg(m_serverSeed.size())
                 );
             } else if (firstByte == 0x00) { // IS = 0x00 (server sending)
                 logger::Logger::instance()->debug(
-                    QString("[TN5250->Client]: NEW_ENVIRON IS from server (data: %1)")
-                        .arg(QString::fromLatin1(data.mid(1).toHex()))
+                    QString("[TN5250->Client]: NEW_ENVIRON IS from server (%1 bytes)")
+                        .arg(data.size())
                 );
             } else if (firstByte == 0x02) { // INFO = 0x02 (server sending, alt)
                 logger::Logger::instance()->debug(
-                    QString("[TN5250->Client]: NEW_ENVIRON INFO from server (data: %1)")
-                        .arg(QString::fromLatin1(data.mid(1).toHex()))
+                    QString("[TN5250->Client]: NEW_ENVIRON INFO from server (%1 bytes)")
+                        .arg(data.size())
                 );
             } else {
                 logger::Logger::instance()->debug(
-                    QString(
-                        "[TN5250->Client]: NEW_ENVIRON subnegotiation (first byte=0x%1, "
-                        "data: %2)"
-                    )
-                        .arg(firstByte, 2, 16, QChar('0'))
-                        .arg(QString::fromLatin1(data.toHex()))
+                    QString("[TN5250->Client]: Unrecognized NEW_ENVIRON subnegotiation (%1 bytes)")
+                        .arg(data.size())
                 );
             }
         } else if (data.isEmpty()) {

@@ -14,7 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "logger/logger.h"
 #include "network/tn5250_qt/client/client.h"
+#include "session/worker.h"
+#include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QtTest/QtTest>
@@ -196,6 +199,66 @@ class TestTelnetOptionState : public QObject {
         m_peer->write(header + '\x00' + "USER" + end);
         reply = readUntil(end);
         QVERIFY(reply.contains(user + "TESTUSER"));
+    }
+
+    void inboundDiagnosticsOmitPayload() {
+        auto *log = logger::Logger::instance();
+        const auto previousLevel = log->logLevel();
+        const auto restoreLevel = qScopeGuard([&] { log->setLogLevel(previousLevel); });
+        log->setLogLevel(logger::LogLevel::Debug);
+        QSignalSpy packets(m_client.get(), &TN5250Client::dataReceived);
+
+        const QByteArray handshakeSample("handshake-sample");
+        m_peer->write(handshakeSample);
+        QTRY_COMPARE(packets.size(), 1);
+        QCOMPARE(packets.at(0).at(0).toByteArray(), handshakeSample);
+
+        m_peer->write(cmd(WILL, EOR));
+        QCOMPARE(readBytes(3), cmd(DO, EOR));
+        const QByteArray recordSample("record-sample");
+        QByteArray record = QByteArray::fromHex("000012a0000004000003") + recordSample;
+        record[1] = static_cast<char>(record.size());
+        m_peer->write(record + IAC + '\xEF'); // IAC End of Record
+        QTRY_COMPARE(packets.size(), 2);
+        QCOMPARE(packets.at(1).at(0).toByteArray(), record);
+
+        const QByteArray environmentSample("environment-sample");
+        m_peer->write(QByteArray() + IAC + SB + NEW_ENVIRON + '\x00' + environmentSample + IAC + SE);
+        QTRY_VERIFY(log->recentLogs().join('\n').contains("NEW_ENVIRON IS from server"));
+
+        const QString diagnostics = log->recentLogs().join('\n');
+        QVERIFY(diagnostics.contains(QString("Received %1 bytes during handshake").arg(handshakeSample.size())));
+        QVERIFY(diagnostics.contains(QString("Received %1 bytes of application data").arg(record.size())));
+        QVERIFY(!diagnostics.contains(QString::fromLatin1(handshakeSample.toHex())));
+        QVERIFY(!diagnostics.contains(QString::fromLatin1(recordSample.toHex())));
+        QVERIFY(!diagnostics.contains(QString::fromLatin1(environmentSample.toHex())));
+    }
+
+    void workerDiagnosticsOmitDecodedOrderData() {
+        auto *log = logger::Logger::instance();
+        const auto previousLevel = log->logLevel();
+        const auto restoreLevel = qScopeGuard([&] { log->setLogLevel(previousLevel); });
+        log->setLogLevel(logger::LogLevel::Debug);
+
+        tn5250::session::Worker worker;
+        session::SessionConfig config;
+        config.setHostname("127.0.0.1");
+        config.setPort(m_server.serverPort());
+        worker.setConfig(config);
+        QSignalSpy packets(&worker, &tn5250::session::Worker::appData);
+        worker.start();
+        QTRY_VERIFY(m_server.hasPendingConnections());
+        const std::unique_ptr<QTcpSocket> peer(m_server.nextPendingConnection());
+
+        // A Put/Get record with one Write to Display and Repeat to Address.
+        const QByteArray record = QByteArray::fromHex("001212a000000400000304110000020108") + 'M';
+        peer->write(record);
+        QTRY_COMPARE(packets.size(), 1);
+        QCOMPARE(packets.first().first().toByteArray(), record);
+
+        const QString diagnostics = log->recentLogs().join('\n');
+        QVERIFY(!diagnostics.contains("repeatedCharacter : [M]"));
+        QVERIFY(diagnostics.contains("[TN5250->Message]: bytes=18 opcode=Put/Get commands=1"));
     }
 
     // Issue #446: START_TLS (option 46) is refused both ways. The server's

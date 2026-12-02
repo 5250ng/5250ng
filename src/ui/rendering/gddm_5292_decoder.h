@@ -111,7 +111,6 @@ class Gddm5292Decoder {
     // are handled before it and deliberately do not displace it, because "what
     // was it drawing" is the useful question.
     uint8_t lastOrder() const { return m_lastOrder; }
-    const QByteArray &lastBlock() const { return m_lastBlock; }
 
   private:
     enum class ErrorCode {
@@ -240,7 +239,6 @@ class Gddm5292Decoder {
     QImage m_plane;
     quint64 m_blockCount = 0;
     uint8_t m_lastOrder = 0;
-    QByteArray m_lastBlock;
     std::array<uint8_t, 32> m_printerAlphaMix;
     std::array<uint8_t, 8> m_printerGraphicsMix;
     int m_printerTimeoutUnits = 3;   // default hex 03; one unit is 5.5 seconds
