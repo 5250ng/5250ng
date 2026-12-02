@@ -16,6 +16,7 @@
 
 #include "agent/config.h"
 #include "session/config.h"
+#include "session/manager.h"
 #include "ui/main_window.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
@@ -32,6 +33,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest/QtTest>
 
 namespace {
@@ -168,6 +170,82 @@ class TestMenuCheckState : public QObject {
         QVERIFY(!importHistory->isEnabled());
         QAction *hotspots = action(window, "&Hotspots");
         QVERIFY(hotspots && !hotspots->isEnabled());
+    }
+
+    void savedDisplayTogglesSurviveReopeningTheProfile() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        int connections = 0;
+        connect(&host, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = host.nextPendingConnection()) {
+                ++connections;
+                socket->write(QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+            }
+        });
+
+        const QString name = QStringLiteral("view-options-") +
+            QUuid::createUuid().toString(QUuid::WithoutBraces);
+        session::SessionConfig config;
+        config.setName(name);
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        session::SessionManager manager;
+        QVERIFY(manager.saveSession(config));
+        const auto removeProfile = qScopeGuard([&] { manager.deleteSession(name); });
+
+        const QStringList firstTabToggles{
+            "&Hotspots", "Show &cursor rules", "Show &field protection",
+            "Show cell &grid", "&Agent Panel", "&Read-Only Screen",
+        };
+        QHash<QString, bool> expected;
+        {
+            MainWindow window;
+            window.autoConnect(config);
+            QTRY_COMPARE_WITH_TIMEOUT(connections, 1, 15000);
+            window.autoConnect(config);
+            QTRY_COMPARE_WITH_TIMEOUT(connections, 2, 15000);
+            auto *tabs = window.findChild<QTabWidget *>();
+            QVERIFY(tabs);
+            QCOMPARE(tabs->count(), 2);
+
+            // Simulate an edit from another dialog after both tabs opened.
+            auto edited = config;
+            edited.setUsername(QStringLiteral("PROFILEEDIT"));
+            QVERIFY(manager.saveSession(edited));
+
+            tabs->setCurrentIndex(0);
+            for (const QString &label : firstTabToggles) {
+                auto *toggle = action(window, label);
+                QVERIFY(toggle && toggle->isEnabled());
+                expected[label] = !toggle->isChecked();
+                toggle->trigger();
+                QCOMPARE(toggle->isChecked(), expected.value(label));
+            }
+
+            // The second tab's live state is independent. Saving one of
+            // its toggles must also leave the first tab's saved toggles alone.
+            tabs->setCurrentIndex(1);
+            QVERIFY(!action(window, "Show &cursor rules")->isChecked());
+            QVERIFY(!action(window, "&Read-Only Screen")->isChecked());
+            auto *inputFields = action(window, "Show &input fields");
+            QVERIFY(inputFields && !inputFields->isChecked());
+            inputFields->trigger();
+            expected[inputFields->text()] = true;
+            while (tabs->count() > 0)
+                QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0)));
+        }
+
+        session::SessionConfig loaded;
+        QVERIFY(manager.loadSession(name, loaded));
+        QCOMPARE(loaded.username(), QStringLiteral("PROFILEEDIT"));
+        MainWindow reopened;
+        reopened.autoConnect(loaded);
+        QTRY_COMPARE_WITH_TIMEOUT(connections, 3, 15000);
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+            auto *toggle = action(reopened, it.key());
+            QVERIFY2(toggle && toggle->isEnabled(), qPrintable(it.key()));
+            QCOMPARE(toggle->isChecked(), it.value());
+        }
     }
 
     void mcpListenFailureClearsCheckedState() {
