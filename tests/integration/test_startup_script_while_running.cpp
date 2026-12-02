@@ -78,6 +78,11 @@ class TestStartupScriptWhileRunning : public QObject {
         auto *display = window.findChild<ui::widgets::Q5250ScreenWidget *>();
         QVERIFY(display);
 
+        // The loopback peer only negotiates Telnet. Give both scripts a
+        // writable field so their TYPE commands can exercise queuing.
+        display->screenBuffer()->setField(0, 0, 8, false);
+        display->moveCursor(0, 0);
+
         // Record every character the scripts deliver to the screen
         QString typed;
         struct KeyLog : QObject {
