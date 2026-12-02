@@ -543,6 +543,15 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
         }
     }
 
+    resolveDisplayAttributes();
+}
+
+void TN5250StreamRenderer::resolveDisplayAttributes() {
+    auto *screen = m_widget ? m_widget->screenBuffer() : nullptr;
+    if (!screen)
+        return;
+    const int totalCells = screen->rows() * screen->cols();
+
     // Attribute inheritance pass - resolve display attributes from markers.
     // In 5250, attribute indicator bytes and SF attribute bytes are positional
     // markers: every subsequent cell inherits their display attributes until

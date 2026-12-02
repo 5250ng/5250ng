@@ -23,6 +23,7 @@
 #include "ui/dialogs/pc_command_confirm_dialog.h"
 #include "utils/hex/hex.h"
 #include <QApplication>
+#include <algorithm>
 #include <vector>
 
 namespace ui::rendering {
@@ -579,7 +580,14 @@ void TN5250CommandHandler::onRollRequested(uint8_t topRow, uint8_t botRow,
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
         return;
     }
-    m_displayWidget->screenBuffer()->scrollRegion(topRow, botRow, lines, up);
+    auto *screen = m_displayWidget->screenBuffer();
+    const auto &cells = screen->cells();
+    const bool hasExtendedAttributes = std::any_of(cells.cbegin(), cells.cend(), [](const auto &cell) {
+        return cell.extended.primary || cell.extended.foreground;
+    });
+    screen->scrollRegion(topRow, botRow, lines, up);
+    if (m_renderer && hasExtendedAttributes)
+        m_renderer->resolveDisplayAttributes();
     logger::Logger::instance()->debug(
         QString("CommandHandler: Roll %1 rows=%2-%3 lines=%4")
             .arg(up ? "up" : "down").arg(topRow).arg(botRow).arg(lines));

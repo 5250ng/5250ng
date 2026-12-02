@@ -89,6 +89,19 @@ class TestExtendedAttributes : public QObject {
         QVERIFY(!screen->attributes(0, 2).reverse);
     }
 
+    void rollRecomputesAttributesAfterDroppingThePrecedingPosition() {
+        Terminal terminal;
+        terminal.write("110101120388C1110201C2");
+        const auto *screen = terminal.widget.screenBuffer();
+        QCOMPARE(uint8_t(screen->attributes(1, 0).color), uint8_t(12));
+
+        // Rolling up moves B to the first row and discards the red
+        // extended attribute on the previous first row.
+        terminal.handler.onRollRequested(0, 1, 1, true);
+        QCOMPARE(screen->character(0, 0), uint8_t(0xC2));
+        QCOMPARE(uint8_t(screen->attributes(0, 0).color), uint8_t(10));
+    }
+
     void queryAndReadScreenUseTheExtendedPlanes() {
         Terminal terminal;
         QByteArray query;
