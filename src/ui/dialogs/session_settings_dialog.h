@@ -96,6 +96,7 @@ class SessionSettingsDialog : public QDialog {
     void loadThemeToUI(const ui::themes::TerminalTheme &theme,
                        const ui::themes::TerminalTheme &rawTheme);
     ui::themes::TerminalTheme collectThemeFromUI() const;
+    ui::themes::TerminalTheme resolveThemeFromUI() const;
     void updatePreview();
     void updateContrastLabels();
     static double wcagContrastRatio(const QColor &fg, const QColor &bg);

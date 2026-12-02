@@ -96,6 +96,25 @@ class TestThemePageNote : public QObject {
         QCOMPARE(swatch->property("swatchColor").value<QColor>(), parent.footerSystemNameColor);
     }
 
+    void builtInOverrideFallsBackToTheOriginalWhenEdited() {
+        using namespace ui::themes;
+        auto &manager = TerminalThemeManager::instance();
+        TerminalTheme builtIn;
+        builtIn.id = QStringLiteral("derived-color-test-builtin");
+        builtIn.builtin = true;
+        builtIn.hruleColor = QColor("#a00000");
+        manager.registerTheme(builtIn);
+        SessionSettingsDialog editor;
+        editor.setTheme(builtIn);
+        auto *rule = editor.findChild<QPushButton *>(QStringLiteral("hruleColor"));
+        auto *overrideColor = editor.findChild<QCheckBox *>(QStringLiteral("hruleColorOverride"));
+        QVERIFY(rule && overrideColor);
+        QVERIFY(overrideColor->isChecked());
+        overrideColor->setChecked(false);
+        QVERIFY(!editor.currentTheme().hruleColor.isValid());
+        QCOMPARE(rule->property("swatchColor").value<QColor>(), builtIn.hruleColor);
+    }
+
     void standaloneDialogHasNoNote() {
         SessionSettingsDialog dialog;
         dialog.show();

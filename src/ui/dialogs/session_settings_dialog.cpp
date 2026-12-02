@@ -996,17 +996,25 @@ void SessionSettingsDialog::onThemePropertyChanged() {
     updateContrastLabels();
 }
 
+ui::themes::TerminalTheme SessionSettingsDialog::resolveThemeFromUI() const {
+    auto &manager = ui::themes::TerminalThemeManager::instance();
+    auto theme = collectThemeFromUI();
+    // Applying an edited built-in creates a child of the stored built-in.
+    if (manager.theme(theme.id).builtin) {
+        theme.parentThemeId = theme.id;
+    }
+    return theme.resolved([&manager](const QString &id) { return manager.theme(id); });
+}
+
 void SessionSettingsDialog::updatePreview() {
     using ui::themes::TerminalTheme;
-    const TerminalTheme theme = collectThemeFromUI().resolved([](const QString &id) {
-        return ui::themes::TerminalThemeManager::instance().theme(id);
-    });
+    const TerminalTheme theme = resolveThemeFromUI();
     const auto updateAutomatic = [this](QPushButton *swatch, const QColor &color) {
         if (!m_colorOverrides.value(swatch)->isChecked()) {
             setSwatchColor(swatch, color);
         }
     };
-    updateAutomatic(m_hruleColorSwatch, TerminalTheme::resolveFooterColor(theme.hruleColor, theme.colorGreen));
+    updateAutomatic(m_hruleColorSwatch, theme.hruleColor.isValid() ? theme.hruleColor : theme.colorGreen);
     updateAutomatic(m_footerKbdStateSwatch,
                     TerminalTheme::resolveFooterColor(theme.footerKbdStateColor, theme.colorYellow));
     updateAutomatic(m_footerSystemNameSwatch,
@@ -1038,7 +1046,7 @@ void SessionSettingsDialog::onNewTheme() {
     if (!ok || name.trimmed().isEmpty()) return;
 
     auto &mgr = ui::themes::TerminalThemeManager::instance();
-    ui::themes::TerminalTheme t = collectThemeFromUI();
+    ui::themes::TerminalTheme t = resolveThemeFromUI();
     // Generate a new unique id via duplicateTheme, then apply all UI properties
     ui::themes::TerminalTheme dup = mgr.duplicateTheme(m_currentThemeId, name.trimmed());
     t.id = dup.id;
@@ -1141,10 +1149,10 @@ void SessionSettingsDialog::onExportTheme() {
     if (path.isEmpty()) return;
 
     auto &mgr = ui::themes::TerminalThemeManager::instance();
-    // Export what the editor shows, without registering it over the
-    // stored theme (which would turn an edited built-in into a user theme)
-    ui::themes::TerminalTheme t = collectThemeFromUI();
-    t.id = m_currentThemeId;
+    // Export the effective colors as a standalone theme. Genuine defaults
+    // are still unset so they can follow the exported theme's base colors.
+    ui::themes::TerminalTheme t = resolveThemeFromUI();
+    t.parentThemeId.clear();
 
     if (mgr.exportTheme(t, path)) {
         qt_ui_style::StyledMessageBox::information(this, "Export", "Theme exported successfully.");
