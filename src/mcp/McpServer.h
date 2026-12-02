@@ -18,6 +18,7 @@
 
 #include "McpSessionRegistry.h"
 #include "McpToolHandler.h"
+#include <QByteArray>
 #include <QCache>
 #include <QDeadlineTimer>
 #include <QObject>
@@ -41,6 +42,9 @@ class McpServer : public QObject {
     void stop();
     bool isRunning() const;
     quint16 port() const;
+
+    /// Access token for this application launch.
+    const QByteArray &bearerToken() const { return m_bearerToken; }
 
     /// Called by MainWindow when an MCP session tab has been created.
     void onSessionCreated(const QString &sessionId,
@@ -80,6 +84,7 @@ class McpServer : public QObject {
     void onNewConnection();
     void onClientData();
     void handleHttpRequest(QTcpSocket *socket);
+    bool hasValidBearerToken(const QString &authorization) const;
     bool touchProtocolSession(const QString &sessionId);
 
     QJsonObject handleJsonRpc(const QJsonObject &request);
@@ -94,6 +99,7 @@ class McpServer : public QObject {
     QTcpServer *m_server = nullptr;
     McpSessionRegistry *m_registry = nullptr;
     McpToolHandler *m_toolHandler = nullptr;
+    const QByteArray m_bearerToken;
     QCache<QString, QDeadlineTimer> m_protocolSessions{1024};
     int m_protocolSessionIdleTimeoutMs = 60 * 60 * 1000;
     int m_idleTimeoutMs = 0;

@@ -16,7 +16,9 @@
 
 #include "mcp_test_transport.h"
 #include "mcp/mcp_request_guard.h"
+#include "logger/logger.h"
 #include <QApplication>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
 
@@ -84,17 +86,20 @@ class TestMcpRequestGuard : public QObject {
         QByteArray r = post(server, "Origin: http://evil.example\r\nHost: rebind.attacker.example\r\n"
                                     "Content-Type: text/plain\r\n", call);
         QVERIFY2(r.startsWith("HTTP/1.1 403") && !r.contains("\"result\""), r.constData());
-        r = post(server, "Host: rebind.attacker.example\r\nContent-Type: application/json\r\n", call);
+        r = post(server, "Host: rebind.attacker.example\r\nContent-Type: application/json\r\n"
+                     + mcp_test::authorizationHeader(server), call);
         QVERIFY2(r.startsWith("HTTP/1.1 403"), r.constData());
-        r = post(server, local + "Origin: http://evil.example\r\nContent-Type: application/json\r\n", call);
+        r = post(server, local + "Origin: http://evil.example\r\nContent-Type: application/json\r\n"
+                     + mcp_test::authorizationHeader(server), call);
         QVERIFY2(r.startsWith("HTTP/1.1 403"), r.constData());
-        r = post(server, local + "Content-Type: text/plain\r\n", call);
+        r = post(server, local + "Content-Type: text/plain\r\n"
+                     + mcp_test::authorizationHeader(server), call);
         QVERIFY2(r.startsWith("HTTP/1.1 415"), r.constData());
 
         const QByteArray sessionId = mcp_test::initialize(server);
         QVERIFY(!sessionId.isEmpty());
         r = post(server, local + "Content-Type: application/json\r\n"
-                     + mcp_test::sessionHeader(sessionId), call);
+                     + mcp_test::requestHeaders(server, sessionId), call);
         QVERIFY2(r.startsWith("HTTP/1.1 200") && r.contains("\"result\""), r.constData());
     }
 
@@ -106,7 +111,8 @@ class TestMcpRequestGuard : public QObject {
         const QByteArray sessionId = mcp_test::initialize(server);
         QVERIFY(!sessionId.isEmpty());
         const QByteArray streamRequest =
-            "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n";
+            "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n"
+            + mcp_test::authorizationHeader(server);
         QByteArray r = mcp_test::send(server, streamRequest + "\r\n");
         QVERIFY2(r.startsWith("HTTP/1.1 400"), r.constData());
         r = mcp_test::send(server, streamRequest + mcp_test::sessionHeader("unknown-session") + "\r\n");
@@ -118,11 +124,82 @@ class TestMcpRequestGuard : public QObject {
         QVERIFY2(r.contains("Connection: close"), r.constData());
         r = mcp_test::send(server, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
                          "Accept: application/json, Text/Event-Stream\r\n"
-                         + mcp_test::sessionHeader(sessionId) + "\r\n");
+                         + mcp_test::requestHeaders(server, sessionId) + "\r\n");
         QVERIFY2(r.startsWith("HTTP/1.1 405"), r.constData());
         r = mcp_test::send(server, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                                 "Accept: application/json\r\n\r\n");
+                                 "Accept: application/json\r\n"
+                                 + mcp_test::authorizationHeader(server) + "\r\n");
         QVERIFY2(r.startsWith("HTTP/1.1 200") && r.contains("\"status\":\"ok\""), r.constData());
+    }
+
+    void bearerAuthenticationPrecedesSessionDispatch() {
+        auto *log = logger::Logger::instance();
+        const auto oldLevel = log->logLevel();
+        const auto restoreLevel = qScopeGuard([&] { log->setLogLevel(oldLevel); });
+        log->setLogLevel(logger::LogLevel::Debug);
+
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        QVERIFY(server.bearerToken().size() == 64);
+        QSignalSpy dispatch(&server, &mcp::McpServer::requestLog);
+        const QByteArray init = R"({"jsonrpc":"2.0","id":1,"method":"initialize"})";
+        const QByteArray headers = "Host: localhost\r\nContent-Type: application/json\r\n";
+        QByteArray wrongToken = server.bearerToken();
+        wrongToken[0] = wrongToken.at(0) == '0' ? '1' : '0';
+
+        for (const QByteArray &authorization : {QByteArray(), "Authorization: Bearer " + wrongToken + "\r\n",
+                                                  "Authorization: Basic " + server.bearerToken() + "\r\n"}) {
+            const auto response = post(server, headers + authorization, init);
+            QVERIFY(response.startsWith("HTTP/1.1 401"));
+            QVERIFY(response.contains("WWW-Authenticate: Bearer\r\n"));
+            QVERIFY(!response.contains("Mcp-Session-Id:"));
+            QVERIFY(!response.contains(server.bearerToken()) && !response.contains(wrongToken));
+        }
+        QCOMPARE(dispatch.size(), 0);
+
+        const auto validAuth = "Authorization: bearer  " + server.bearerToken() + "\r\n";
+        auto response = post(server, headers + validAuth + validAuth, init);
+        QVERIFY(response.startsWith("HTTP/1.1 400"));
+        QCOMPARE(dispatch.size(), 0);
+
+        response = post(server, headers + validAuth, init);
+        QVERIFY(response.startsWith("HTTP/1.1 200"));
+        const QByteArray sessionId = mcp_test::headerValue(response.left(response.indexOf("\r\n\r\n")),
+                                                           "Mcp-Session-Id");
+        QVERIFY(!sessionId.isEmpty());
+        QVERIFY(!response.contains(server.bearerToken()));
+        QCOMPARE(dispatch.size(), 2);
+
+        const QByteArray get = "GET /mcp HTTP/1.1\r\nHost: localhost\r\n";
+        QVERIFY(mcp_test::send(server, get + "\r\n").startsWith("HTTP/1.1 401"));
+        QVERIFY(mcp_test::send(server, get + validAuth + "\r\n").startsWith("HTTP/1.1 200"));
+        const QByteArray deleteWithoutToken = "DELETE /mcp HTTP/1.1\r\nHost: localhost\r\n"
+            + mcp_test::sessionHeader(sessionId) + "\r\n";
+        QVERIFY(mcp_test::send(server, deleteWithoutToken).startsWith("HTTP/1.1 401"));
+        const QByteArray ping = R"({"jsonrpc":"2.0","id":2,"method":"ping"})";
+        QVERIFY(mcp_test::post(server, ping, sessionId).startsWith("HTTP/1.1 200"));
+        const auto tokenInTarget = "GET /mcp?access_token=" + server.bearerToken()
+            + " HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        const auto invalidTarget = mcp_test::send(server, tokenInTarget);
+        QVERIFY(invalidTarget.startsWith("HTTP/1.1 404"));
+        QVERIFY(!invalidTarget.contains(server.bearerToken()));
+        const QString diagnostics = log->recentLogs().join('\n');
+        QVERIFY(!diagnostics.contains(QString::fromLatin1(server.bearerToken())));
+        QVERIFY(!diagnostics.contains(QString::fromLatin1(wrongToken)));
+    }
+
+    void accessTokenLastsForTheServerLifetime() {
+        mcp::McpServer server;
+        const QByteArray token = server.bearerToken();
+        QVERIFY(token.size() == 64);
+        QVERIFY(server.start(0));
+        server.stop();
+        QVERIFY(server.start(0));
+        QVERIFY(server.bearerToken() == token);
+
+        mcp::McpServer nextLaunch;
+        QVERIFY(nextLaunch.bearerToken().size() == 64);
+        QVERIFY(nextLaunch.bearerToken() != token);
     }
 
   private:

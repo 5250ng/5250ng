@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 from typing import Any
 
 
 DEFAULT_MCP_PORT = 9250
+MCP_TOKEN_ENV = "MCP_5250NG_TOKEN"
 
 
 class McpError(Exception):
@@ -45,9 +47,14 @@ class Client5250:
     and raise :class:`McpError` on failure.
     """
 
-    def __init__(self, host: str = "localhost", port: int = DEFAULT_MCP_PORT):
+    def __init__(
+        self, host: str = "localhost", port: int = DEFAULT_MCP_PORT, *, token: str | None = None
+    ):
         self._host = host
         self._port = port
+        self._token = os.getenv(MCP_TOKEN_ENV) if token is None else token
+        if self._token and any(not 33 <= ord(char) <= 126 for char in self._token):
+            raise McpError("Invalid MCP access token format")
         self._request_id = 0
         self._session_id: str | None = None  # MCP protocol session
         self._endpoint = "/mcp"
@@ -62,6 +69,8 @@ class Client5250:
 
     def _exchange(self, method: str, body: bytes | None = None) -> tuple[bytes, str | None]:
         headers = {"Accept": "application/json, text/event-stream"}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
         if body is not None:
             headers["Content-Type"] = "application/json"
         if self._session_id:
@@ -78,6 +87,8 @@ class Client5250:
             conn.close()
 
         if status >= 400:
+            if status == 401:
+                raise McpError(f"MCP authentication failed. Set {MCP_TOKEN_ENV} to the current access token.", 401)
             if status == 404:
                 self._session_id = None
             try:
@@ -516,9 +527,9 @@ if __name__ == "__main__":
     if args.password is not None and not args.username:
         parser.error("--password requires --username")
 
-    client = Client5250(args.mcp_host, args.mcp_port)
-
+    client = None
     try:
+        client = Client5250(args.mcp_host, args.mcp_port)
         print("[*] Initializing MCP session ...")
         info = client.initialize()
         print(f"    Server: {info['serverInfo']['name']} v{info['serverInfo']['version']}")
@@ -527,17 +538,13 @@ if __name__ == "__main__":
             print(client.list_saved_sessions())
             sys.exit(0)
 
-        try:
-            if args.profile:
-                print(f"[*] Opening saved profile {args.profile!r} ...")
-                session_id = client.create_session(profile=args.profile)
-            else:
-                port = 23 if args.port is None else args.port
-                print(f"[*] Creating session to {args.hostname}:{port} (TLS={args.tls}) ...")
-                session_id = client.create_session(args.hostname, port, args.tls)
-        except McpError as e:
-            print(f"    ERROR: {e}", file=sys.stderr)
-            sys.exit(1)
+        if args.profile:
+            print(f"[*] Opening saved profile {args.profile!r} ...")
+            session_id = client.create_session(profile=args.profile)
+        else:
+            port = 23 if args.port is None else args.port
+            print(f"[*] Creating session to {args.hostname}:{port} (TLS={args.tls}) ...")
+            session_id = client.create_session(args.hostname, port, args.tls)
         print(f"    Session ID: {session_id}")
 
         if args.login or args.username:
@@ -558,9 +565,13 @@ if __name__ == "__main__":
         client.close_session(session_id)
         print("[*] Done.")
 
+    except McpError as error:
+        print(f"    ERROR: {error}", file=sys.stderr)
+        sys.exit(1)
     finally:
-        try:
-            client.close()
-        except (McpError, OSError, http.client.HTTPException):
-            # Preserve the command's original result if the connection is gone.
-            pass
+        if client is not None:
+            try:
+                client.close()
+            except (McpError, OSError, http.client.HTTPException):
+                # Preserve the command's original result if the connection is gone.
+                pass
