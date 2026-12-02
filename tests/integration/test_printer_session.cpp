@@ -105,14 +105,29 @@ class TestPrinterSession : public QObject {
         QTcpServer host;
         QVERIFY(host.listen(QHostAddress::LocalHost, 0));
         tn5250::client::TN5250Client display;
+        display.setDeviceName(QStringLiteral("SCREEN"));
         display.setAssociatedPrinter(reloaded.associatedPrinter());
         display.connectToHost(reloaded.hostname(), host.serverPort());
         QTRY_VERIFY(host.hasPendingConnections());
         auto *peer = host.nextPendingConnection();
         peer->write(QByteArray::fromHex("fffd27fffa27010003fff0fffb19fffb00fffa1801fff0"));
         QByteArray received;
-        QTRY_VERIFY(received.append(peer->readAll()).contains("IBMASSOCPRT\x01P5250"));
+        QTRY_VERIFY(received.append(peer->readAll()).contains("IBMSENDCONFREC\x01YES"));
+        QVERIFY(received.contains("IBMASSOCPRT\x01P5250"));
         QVERIFY(!received.contains("IBMTRANSFORM"));
+
+        received.clear();
+        const auto end = QByteArray::fromHex("fff0");
+        const auto request = QByteArray::fromHex("fffa2701");
+        peer->write(request + '\x03' + "DEVNAME" + end);
+        const auto retry = QByteArray::fromHex("fffa270003") + "DEVNAME\x01SCREEN1" + end;
+        QTRY_VERIFY(received.append(peer->readAll()).contains(retry));
+
+        received.clear();
+        peer->write(request + end);
+        QTRY_VERIFY(received.append(peer->readAll()).contains("IBMSENDCONFREC\x01YES"));
+        QVERIFY(received.contains("DEVNAME\x01SCREEN1"));
+        QVERIFY(received.contains("IBMASSOCPRT\x01P5250"));
         reloaded.setAssociatedPrinter(QStringLiteral("LONG-INVALID!"));
         QVERIFY(reloaded.associatedPrinter().isEmpty());
     }
