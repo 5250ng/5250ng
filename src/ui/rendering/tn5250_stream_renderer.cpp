@@ -15,12 +15,38 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "tn5250_stream_renderer.h"
+#include "tn5250/erase_to_address.h"
+#include "tn5250/start_field.h"
 #include "display_attributes.h"
 #include "logger/logger.h"
 #include "tn5250/protocol_constants.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 
 namespace ui::rendering {
+
+namespace {
+
+ui::widgets::CellAttributes displayAttributes(uint8_t byte) {
+    const auto &entry = kAttributeTable[byte & 0x1F];
+    ui::widgets::CellAttributes attributes;
+    attributes.color = entry.color;
+    attributes.reverse = entry.reverse;
+    attributes.blink = entry.blink;
+    attributes.underline = entry.underline;
+    attributes.nonDisplay = entry.nonDisplay;
+    attributes.colSep = entry.colSep;
+    return attributes;
+}
+
+ui::widgets::CellAttributes markerAttributes(uint8_t byte) {
+    auto attributes = displayAttributes(byte);
+    attributes.protected_field = true;
+    attributes.nonDisplay = true;
+    attributes.markerByte = byte;
+    return attributes;
+}
+
+} // namespace
 
 TN5250StreamRenderer::TN5250StreamRenderer(ui::widgets::Q5250ScreenWidget *widget)
     : m_widget(widget) {}
@@ -78,69 +104,32 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
         }
 
         case 0x1D: { // SF - Start Field
-            if (i + 4 >= data.size()) {
+            const auto field = tn5250::protocol::readStartFieldHeader(
+                reinterpret_cast<const uint8_t *>(data.constData() + i), data.size() - i);
+            if (!field) {
                 i = data.size();
                 break;
             }
-            uint8_t ffw1 = static_cast<uint8_t>(data[i + 1]);
-            uint8_t ffw2 = static_cast<uint8_t>(data[i + 2]);
-            int idx = i + 3;
-
-            // Skip optional FCW pairs until attribute byte (bits 7-5 = 001)
-            while (idx + 1 < data.size()) {
-                uint8_t b = static_cast<uint8_t>(data[idx]);
-                if ((b & 0xE0) == 0x20) {
-                    break;
-                }
-                idx += 2;
-            }
-
-            if (idx >= data.size()) { i = data.size(); break; }
-            uint8_t attrByte = static_cast<uint8_t>(data[idx]);
-            idx++;
-
-            if (idx + 1 >= data.size()) { i = data.size(); break; }
-            int fieldLen = (static_cast<uint8_t>(data[idx]) << 8) | static_cast<uint8_t>(data[idx + 1]);
-            idx += 2;
+            const uint8_t ffw1 = field->hasFormatWord ? static_cast<uint8_t>(data[i + 1]) : 0;
+            const uint8_t ffw2 = field->hasFormatWord ? static_cast<uint8_t>(data[i + 2]) : 0;
+            const uint8_t attrByte = field->attribute;
+            const int fieldLen = field->fieldLength;
 
             // Find the display attributes that were in effect before this SF
             // by scanning backwards from the current position for the last
             // attribute marker.  currentAttr is unreliable here because it
             // may carry stale attributes from a completely different field.
-            ui::widgets::CellAttributes prevAttr;
-            {
-                int sfAddr = currentRow * screen->cols() + currentCol;
-                for (int a = sfAddr - 1; a >= 0; --a) {
-                    int pr = a / screen->cols();
-                    int pc = a % screen->cols();
-                    const auto &pc_cell = screen->cell(pr, pc);
-                    if (pc_cell.attributes.nonDisplay && pc_cell.attributes.protected_field) {
-                        prevAttr.color = pc_cell.attributes.color;
-                        prevAttr.reverse = pc_cell.attributes.reverse;
-                        prevAttr.blink = pc_cell.attributes.blink;
-                        prevAttr.underline = pc_cell.attributes.underline;
-                        prevAttr.colSep = pc_cell.attributes.colSep;
-                        break;
-                    }
+            uint8_t previousMarker = 0x20;
+            const int sfAddress = currentRow * screen->cols() + currentCol;
+            for (int addr = sfAddress - 1; addr >= 0; --addr) {
+                const auto &cell = screen->cell(addr / screen->cols(), addr % screen->cols());
+                if (cell.attributes.markerByte) {
+                    previousMarker = cell.attributes.markerByte;
+                    break;
                 }
             }
 
-            // Resolve display attributes from the SF's attribute byte
-            uint8_t tableIdx = attrByte & 0x1F;
-            const auto &ae = kAttributeTable[tableIdx];
-
-            // Write the attribute marker at the attribute byte position.
-            // Store the display attributes it defines so the final
-            // inheritance pass can propagate them to subsequent cells.
-            ui::widgets::CellAttributes attrPosAttr;
-            attrPosAttr.protected_field = true;
-            attrPosAttr.nonDisplay = true;
-            attrPosAttr.color = ae.color;
-            attrPosAttr.reverse = ae.reverse;
-            attrPosAttr.blink = ae.blink;
-            attrPosAttr.underline = ae.underline;
-            attrPosAttr.colSep = ae.colSep;
-            screen->writeChar(currentRow, currentCol, 0x40, attrPosAttr);
+            screen->writeChar(currentRow, currentCol, 0x40, markerAttributes(attrByte));
 
             // Advance past attribute byte position
             int nextAddr = currentRow * screen->cols() + currentCol + 1;
@@ -148,63 +137,45 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             int fieldStartCol = nextAddr % screen->cols();
 
             // Register the field
-            bool isProtected = (ffw1 & 0x20) != 0;
+            const bool isProtected = !field->hasFormatWord || (ffw1 & 0x20) != 0;
             LOG_DEBUG(QString("[StreamRenderer] SF: attrPos=(%1,%2) fieldStart=(%3,%4) len=%5"
                 " ffw1=0x%6 ffw2=0x%7 prot=%8 bypass=%9 attr=0x%10")
                 .arg(currentRow).arg(currentCol).arg(fieldStartRow).arg(fieldStartCol)
                 .arg(fieldLen).arg(ffw1, 2, 16, QChar('0')).arg(ffw2, 2, 16, QChar('0'))
                 .arg(isProtected).arg((ffw1 & 0x20) != 0)
                 .arg(attrByte, 2, 16, QChar('0')));
-            screen->setField(fieldStartRow, fieldStartCol, fieldLen, isProtected);
-            screen->setFieldFFW(fieldStartRow, fieldStartCol, ffw1, ffw2);
+            screen->setField(fieldStartRow, fieldStartCol, fieldLen, isProtected, field->hasFormatWord);
+            if (field->hasFormatWord)
+                screen->setFieldFFW(fieldStartRow, fieldStartCol, ffw1, ffw2);
 
-            // The field's non-display attribute covers all of its cells, not
-            // only the ones the host writes data into after the SF; otherwise
-            // characters typed into an empty password field are painted.
-            // setField() has just marked the cells protected or not, and a
-            // protected non-display cell reads as an attribute marker in the
-            // inheritance pass below, so a protected field's cells are cleared
-            // instead: they cannot be typed into, and a non-display flag left
-            // by an earlier field there would turn them into markers.
-            for (int a = nextAddr; a < nextAddr + fieldLen && a < totalCells; ++a)
-                screen->cell(a / screen->cols(), a % screen->cols()).attributes.nonDisplay =
-                    !isProtected && ae.nonDisplay;
-
-            // Write an implicit field-end marker just past the last field
-            // position.  This restores the pre-SF display attributes so the
-            // inheritance pass does not bleed the field's attributes (e.g.
-            // underline) into the gap before the next explicit marker.
-            int endAddr = nextAddr + fieldLen;
-            if (endAddr < totalCells) {
-                int endRow = endAddr / screen->cols();
-                int endCol = endAddr % screen->cols();
-                auto &endCell = screen->cell(endRow, endCol);
-                // Only write if the position is not already a marker
-                if (!(endCell.attributes.nonDisplay && endCell.attributes.protected_field)) {
-                    ui::widgets::CellAttributes endAttr;
-                    endAttr.protected_field = true;
-                    endAttr.nonDisplay = true;
-                    endAttr.color = prevAttr.color;
-                    endAttr.reverse = prevAttr.reverse;
-                    endAttr.blink = prevAttr.blink;
-                    endAttr.underline = prevAttr.underline;
-                    endAttr.colSep = prevAttr.colSep;
-                    screen->writeChar(endRow, endCol, 0x40, endAttr);
-                }
+            currentAttr = displayAttributes(attrByte);
+            currentAttr.protected_field = isProtected;
+            // A new field replaces any old attribute positions within its data.
+            for (int addr = nextAddr; addr < nextAddr + fieldLen && addr < totalCells; ++addr) {
+                auto &attributes = screen->cell(addr / screen->cols(), addr % screen->cols()).attributes;
+                attributes.markerByte = 0;
+                attributes.nonDisplay = !isProtected && currentAttr.nonDisplay;
             }
 
-            currentAttr = ui::widgets::CellAttributes();
-            currentAttr.protected_field = isProtected;
-            currentAttr.color = ae.color;
-            currentAttr.reverse = ae.reverse;
-            currentAttr.blink = ae.blink;
-            currentAttr.underline = ae.underline;
-            currentAttr.nonDisplay = ae.nonDisplay;
-            currentAttr.colSep = ae.colSep;
+            // Restore the pre-SF attributes after the field.
+            const int endAddr = nextAddr + fieldLen;
+            if (endAddr < totalCells) {
+                const int endRow = endAddr / screen->cols();
+                const int endCol = endAddr % screen->cols();
+                if (!screen->cell(endRow, endCol).attributes.markerByte)
+                    screen->writeChar(endRow, endCol, 0x40, markerAttributes(previousMarker));
+            }
+
+            // The final pass applies output-field protection and visibility
+            // to its bounded range, including data written by a later WTD.
+            if (!field->hasFormatWord) {
+                currentAttr.protected_field = false;
+                currentAttr.nonDisplay = false;
+            }
 
             currentRow = fieldStartRow;
             currentCol = fieldStartCol;
-            i = idx;
+            i += static_cast<int>(field->size());
             break;
         }
 
@@ -218,9 +189,8 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             uint8_t fillChar = static_cast<uint8_t>(data[i + 3]);
             if (targetRow < 0) targetRow = 0;
             if (targetCol < 0) targetCol = 0;
-            LOG_DEBUG(QString("[StreamRenderer] RA: from=(%1,%2) to=(%3,%4) fillChar=0x%5")
-                .arg(currentRow).arg(currentCol).arg(targetRow).arg(targetCol)
-                .arg(fillChar, 2, 16, QChar('0')));
+            LOG_DEBUG(QString("[StreamRenderer] RA: from=(%1,%2) to=(%3,%4)")
+                .arg(currentRow).arg(currentCol).arg(targetRow).arg(targetCol));
             i += 4;
 
             int currentAddr = currentRow * screen->cols() + currentCol;
@@ -244,7 +214,9 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
         }
 
         case 0x03: { // EA - Erase to Address
-            if (i + 2 >= data.size()) {
+            const auto size = tn5250::protocol::eraseToAddressOrderSize(
+                reinterpret_cast<const uint8_t *>(data.constData() + i), data.size() - i);
+            if (size == 0) {
                 i = data.size();
                 break;
             }
@@ -254,7 +226,7 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             if (targetCol < 0) targetCol = 0;
             LOG_DEBUG(QString("[StreamRenderer] EA: from=(%1,%2) to=(%3,%4)")
                 .arg(currentRow).arg(currentCol).arg(targetRow).arg(targetCol));
-            i += 3;
+            i += static_cast<int>(size);
 
             int currentAddr = currentRow * screen->cols() + currentCol;
             int targetAddr = targetRow * screen->cols() + targetCol;
@@ -531,27 +503,12 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
                 // Attribute indicator byte - occupies a display position (shown as blank).
                 // Store the display attributes it defines in the marker cell so the
                 // final inheritance pass can propagate them to subsequent cells.
-                uint8_t tableIdx = byte & 0x1F;
-                const auto &ae = kAttributeTable[tableIdx];
-                ui::widgets::CellAttributes attrPosAttr;
-                attrPosAttr.protected_field = true;
-                attrPosAttr.nonDisplay = true;
-                attrPosAttr.color = ae.color;
-                attrPosAttr.reverse = ae.reverse;
-                attrPosAttr.blink = ae.blink;
-                attrPosAttr.underline = ae.underline;
-                attrPosAttr.colSep = ae.colSep;
-                screen->writeChar(currentRow, currentCol, 0x40, attrPosAttr);
-                currentAttr = ui::widgets::CellAttributes();
-                currentAttr.color = ae.color;
-                currentAttr.reverse = ae.reverse;
-                currentAttr.blink = ae.blink;
-                currentAttr.underline = ae.underline;
-                currentAttr.nonDisplay = ae.nonDisplay;
-                currentAttr.colSep = ae.colSep;
+                screen->writeChar(currentRow, currentCol, 0x40, markerAttributes(byte));
+                currentAttr = displayAttributes(byte);
                 LOG_DEBUG(QString("[StreamRenderer] AttrByte: 0x%1 at (%2,%3) color=%4 rev=%5 ul=%6 nonDisp=%7")
                     .arg(byte, 2, 16, QChar('0')).arg(currentRow).arg(currentCol)
-                    .arg(ae.color).arg(ae.reverse).arg(ae.underline).arg(ae.nonDisplay));
+                    .arg(currentAttr.color).arg(currentAttr.reverse).arg(currentAttr.underline)
+                    .arg(currentAttr.nonDisplay));
                 currentCol++;
                 if (currentCol >= screen->cols()) {
                     currentCol = 0;
@@ -584,7 +541,7 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             int r = addr / screen->cols();
             int c = addr % screen->cols();
             const auto &sc = screen->cell(r, c);
-            if (sc.attributes.nonDisplay && sc.attributes.protected_field) {
+            if (sc.attributes.markerByte) {
                 inherited.color = sc.attributes.color;
                 inherited.reverse = sc.attributes.reverse;
                 inherited.blink = sc.attributes.blink;
@@ -597,7 +554,7 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             int r = addr / screen->cols();
             int c = addr % screen->cols();
             auto &sc = screen->cell(r, c);
-            if (sc.attributes.nonDisplay && sc.attributes.protected_field) {
+            if (sc.attributes.markerByte) {
                 // Attribute marker - extract its display info for inheritance
                 inherited.color = sc.attributes.color;
                 inherited.reverse = sc.attributes.reverse;
@@ -612,6 +569,22 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
                 sc.attributes.underline = inherited.underline;
                 sc.attributes.colSep = inherited.colSep;
             }
+        }
+    }
+
+    const int cols = screen->cols();
+    for (const auto &field : screen->fields()) {
+        if (field.hasFormatWord)
+            continue;
+        const int start = field.startRow * cols + field.startCol;
+        const int markerAddress = (start + totalCells - 1) % totalCells;
+        const auto &marker = screen->cell(markerAddress / cols, markerAddress % cols);
+        const bool nonDisplay = displayAttributes(marker.attributes.markerByte).nonDisplay;
+        for (int addr = start; addr < start + field.length && addr < totalCells; ++addr) {
+            auto &attributes = screen->cell(addr / cols, addr % cols).attributes;
+            attributes.protected_field = true;
+            if (!attributes.markerByte)
+                attributes.nonDisplay = nonDisplay;
         }
     }
 

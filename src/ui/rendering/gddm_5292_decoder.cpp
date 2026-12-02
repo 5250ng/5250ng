@@ -56,7 +56,6 @@ void Gddm5292Decoder::reset(bool clearPlane) {
     m_lastError = ErrorCode::None;
     m_lastErrorOffset = -1;
     m_lastOrder = 0;
-    m_lastBlock.clear();
     applyPalette();
     if (clearPlane)
         m_plane.fill(0);
@@ -576,10 +575,6 @@ Gddm5292Decoder::Result Gddm5292Decoder::process(const QByteArray &data) {
     result.handled = true;
     ++m_blockCount;
     m_suppressPacing = false;
-
-    // Keep the raw block for diagnostics, capped so a hostile stream cannot
-    // grow this without bound.
-    m_lastBlock = data.left(kHostMaxBlockBytes);
 
     if (data.size() < kMinBlockBytes) {
         warn(result, QString("block is %1 bytes, below the documented %2-byte minimum")

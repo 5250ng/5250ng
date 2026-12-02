@@ -43,6 +43,11 @@ class TestPasteInputRules : public QObject {
     void testStopsAfterAutoEnter();
     void testNoFieldMoveAfterAutoEnter();
     void testStartsInNextFieldFromProtectedPosition();
+    void shiftInsertDuplicatesThroughEndOfField();
+    void duplicatingInDisallowedFieldRaisesError();
+    void dupHonorsFieldExitRequiredAndAutoEnter();
+    void dupKeepsSignedFieldSign();
+    void dupZeroFillsLeadingBlanks();
 
   private:
     // Input fields at row 3 col 10 and row 5 col 10, 5 characters each,
@@ -118,7 +123,9 @@ void TestPasteInputRules::testMonocaseFieldUppercases() {
 void TestPasteInputRules::testNumericOnlyFieldRejectsLetters() {
     setUpFields(0x43, 0x00);
     paste("1a2");
-    QCOMPARE(fieldText(3), QStringLiteral("12..."));
+    QCOMPARE(fieldText(3), QStringLiteral("1...."));
+    QCOMPARE(m_widget->keyboardState(), KeyboardState::ErrorLocked);
+    QCOMPARE(m_widget->operatorErrorCode(), 9);
 }
 
 void TestPasteInputRules::testTabMovesToNextField() {
@@ -157,6 +164,74 @@ void TestPasteInputRules::testStartsInNextFieldFromProtectedPosition() {
     m_widget->moveCursor(1, 10);
     paste("abc");
     QCOMPARE(fieldText(3), QStringLiteral("abc.."));
+}
+
+void TestPasteInputRules::shiftInsertDuplicatesThroughEndOfField() {
+    setUpFields(0x50, 0x00);
+    auto *buf = m_widget->screenBuffer();
+    m_widget->dispatchCharacter('A');
+    QApplication::clipboard()->setText(QStringLiteral("paste text"));
+    QTest::keyClick(m_widget, Qt::Key_Insert, Qt::ShiftModifier);
+    QCOMPARE(buf->getFieldData(buf->getField(3, 10)).toHex(), QByteArray("c11c1c1c1c"));
+    QCOMPARE(buf->displayedCharacter(3, 11), uint8_t(0x5C));
+    QVERIFY(buf->getField(3, 10).modified);
+    QCOMPARE(buf->cursorPosition(), QPoint(10, 5));
+    QTest::keyClick(m_widget, Qt::Key_V, Qt::ControlModifier);
+    QCOMPARE(buf->character(5, 10), uint8_t(0x97)); // 'p'
+}
+
+void TestPasteInputRules::duplicatingInDisallowedFieldRaisesError() {
+    setUpFields(0x40, 0x00);
+    auto *buf = m_widget->screenBuffer();
+    QTest::keyClick(m_widget, Qt::Key_Insert, Qt::ShiftModifier);
+    QCOMPARE(m_widget->operatorErrorCode(), 19);
+    QCOMPARE(m_widget->keyboardState(), KeyboardState::ErrorLocked);
+    QCOMPARE(buf->cursorPosition(), QPoint(10, 3));
+    QVERIFY(!buf->getField(3, 10).modified);
+    QCOMPARE(fieldText(3), QStringLiteral("....."));
+}
+
+void TestPasteInputRules::dupHonorsFieldExitRequiredAndAutoEnter() {
+    setUpFields(0x50, 0x40);
+    auto *buf = m_widget->screenBuffer();
+    buf->setFieldFFW(5, 10, 0x50, 0x80);
+    QSignalSpy sent(m_widget, &Q5250ScreenWidget::inputReady);
+    m_widget->dispatchMappedAction(core::MappedAction::Dup);
+    QCOMPARE(sent.count(), 0);
+    QCOMPARE(buf->cursorPosition(), QPoint(14, 3));
+    m_widget->dispatchMappedAction(core::MappedAction::FieldExit);
+    QCOMPARE(buf->getFieldData(buf->getField(3, 10)).toHex(), QByteArray("1c1c1c1c1c"));
+    QCOMPARE(buf->cursorPosition(), QPoint(10, 5));
+    m_widget->dispatchMappedAction(core::MappedAction::Dup);
+    QCOMPARE(sent.count(), 1);
+    const QByteArray response = sent.at(0).at(0).toByteArray();
+    QCOMPARE(quint8(response.at(2)), quint8(0xF1));
+    QCOMPARE(response.right(5).toHex(), QByteArray("1c1c1c1c1c"));
+}
+
+void TestPasteInputRules::dupKeepsSignedFieldSign() {
+    setUpFields(0x57, 0x00);
+    auto *buf = m_widget->screenBuffer();
+    buf->writeChar(3, 14, 0x60);
+    m_widget->moveCursor(3, 14);
+    m_widget->dispatchMappedAction(core::MappedAction::Dup);
+    QCOMPARE(m_widget->operatorErrorCode(), 11);
+    QCOMPARE(buf->character(3, 14), uint8_t(0x60));
+
+    m_widget->dispatchMappedAction(core::MappedAction::Reset);
+    m_widget->moveCursor(3, 11);
+    m_widget->dispatchMappedAction(core::MappedAction::Dup);
+    QCOMPARE(buf->getFieldData(buf->getField(3, 10)).toHex(), QByteArray("401c1c1c60"));
+    QCOMPARE(buf->cursorPosition(), QPoint(10, 5));
+}
+
+void TestPasteInputRules::dupZeroFillsLeadingBlanks() {
+    setUpFields(0x55, 0x05);
+    auto *buf = m_widget->screenBuffer();
+    m_widget->moveCursor(3, 12);
+    m_widget->dispatchMappedAction(core::MappedAction::Dup);
+    QCOMPARE(buf->getFieldData(buf->getField(3, 10)).toHex(), QByteArray("f0f01c1c1c"));
+    QCOMPARE(buf->cursorPosition(), QPoint(10, 5));
 }
 
 QTEST_MAIN(TestPasteInputRules)

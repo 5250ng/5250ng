@@ -17,6 +17,8 @@
 #include "core/pcap_replay.h"
 
 #include <QtTest/QtTest>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <limits>
 
 using core::pcap::PcapReplayLoader;
@@ -239,7 +241,7 @@ const char OPT_TERMINAL_TYPE = char(0x18);
 const char OPT_EOR = char(0x19);
 
 // A minimal GDS record: length prefix, type 0x12A0, header, payload
-QByteArray gdsRecord(const QByteArray &payload) {
+QByteArray gdsRecord(const QByteArray &payload, quint8 opcode = 0x03) {
     QByteArray rec;
     appendBE16(rec, quint16(10 + payload.size()));
     rec.append(char(0x12));
@@ -248,7 +250,7 @@ QByteArray gdsRecord(const QByteArray &payload) {
     rec.append(char(0x04)); // variable header length
     rec.append(char(0x00)); // flags
     rec.append(char(0x00));
-    rec.append(char(0x03)); // opcode
+    rec.append(static_cast<char>(opcode));
     rec.append(payload);
     return rec;
 }
@@ -294,11 +296,12 @@ struct ConversationBuilder {
     quint32 serverSeq = 1000;
     quint32 clientSeq = 5000;
     qint64 ts = 1700000000000000LL; // µs
+    quint16 serverPort = SERVER_PORT;
 
     void handshake() {
         TcpParams syn;
         syn.srcIp = CLIENT_IP; syn.dstIp = SERVER_IP;
-        syn.srcPort = CLIENT_PORT; syn.dstPort = SERVER_PORT;
+        syn.srcPort = CLIENT_PORT; syn.dstPort = serverPort;
         syn.seq = clientSeq; syn.flags = TCP_SYN;
         syn.ipv6 = ipv6;
         packets.append({ts, buildFrame(syn)});
@@ -306,7 +309,7 @@ struct ConversationBuilder {
 
         TcpParams synAck;
         synAck.srcIp = SERVER_IP; synAck.dstIp = CLIENT_IP;
-        synAck.srcPort = SERVER_PORT; synAck.dstPort = CLIENT_PORT;
+        synAck.srcPort = serverPort; synAck.dstPort = CLIENT_PORT;
         synAck.seq = serverSeq; synAck.ack = clientSeq + 1;
         synAck.flags = TCP_SYN | TCP_ACK;
         synAck.ipv6 = ipv6;
@@ -325,7 +328,7 @@ struct ConversationBuilder {
         p.tsoZeroLength = tso;
         p.ipv6 = ipv6;
         p.srcIp = SERVER_IP; p.dstIp = CLIENT_IP;
-        p.srcPort = SERVER_PORT; p.dstPort = CLIENT_PORT;
+        p.srcPort = serverPort; p.dstPort = CLIENT_PORT;
         p.seq = serverSeq; p.payload = data;
         p.etherPadding = etherPadding;
         packets.append({ts, buildFrame(p)});
@@ -336,7 +339,7 @@ struct ConversationBuilder {
     void clientSends(const QByteArray &data) {
         TcpParams p;
         p.srcIp = CLIENT_IP; p.dstIp = SERVER_IP;
-        p.srcPort = CLIENT_PORT; p.dstPort = SERVER_PORT;
+        p.srcPort = CLIENT_PORT; p.dstPort = serverPort;
         p.seq = clientSeq; p.payload = data;
         p.ipv6 = ipv6;
         packets.append({ts, buildFrame(p)});
@@ -607,6 +610,78 @@ class TestPcapReplay : public QObject {
         QCOMPARE(session.records[0].data, rec);
     }
 
+    void testUnescapedIacInRecordMatchesLiveClient_data() {
+        QTest::addColumn<bool>("captureNegotiation");
+        QTest::newRow("with negotiation") << true;
+        QTest::newRow("mid-session") << false;
+    }
+
+    void testUnescapedIacInRecordMatchesLiveClient() {
+        QFETCH(bool, captureNegotiation);
+        ConversationBuilder conv;
+        if (captureNegotiation) {
+            conv.handshake();
+            conv.serverSends(telnetNegotiation());
+        }
+        const QByteArray record = gdsRecord(QByteArray::fromHex("FF40FFF1FFFB40"));
+        // HIS 2000 sends these data bytes as-is. The NOP outside the
+        // record is still a command, and EOR spans two captured packets.
+        conv.serverSends(QByteArray::fromHex("FFF1") + record + IAC);
+        const qint64 completedAt = conv.ts;
+        conv.serverSends(QByteArray(1, EOR_CMD));
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records[0].data, record);
+        QCOMPARE(session.records[0].timestampUsec, completedAt);
+    }
+
+    void testGdsLengthRepairedOnlyAtEor() {
+        ConversationBuilder conv;
+        conv.handshake();
+        conv.serverSends(telnetNegotiation());
+        const QByteArray complete = gdsRecord(QByteArray("COMPLETE"));
+        QByteArray wrongLength = complete;
+        wrongLength[1] = static_cast<char>(complete.size() + 2);
+        const QByteArray next = gdsRecord(QByteArray("NEXT"));
+        conv.serverSends(withEor(wrongLength) + withEor(next) + wrongLength);
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 3);
+        QCOMPARE(session.records[0].data, complete);
+        QCOMPARE(session.records[1].data, next);
+        QCOMPARE(session.records[2].data, wrongLength); // no EOR to establish the actual length
+    }
+
+    void testSessionWithoutEorStripsTelnetCommands_data() {
+        QTest::addColumn<bool>("captureSyn");
+        QTest::newRow("with SYN") << true;
+        QTest::newRow("mid-session") << false;
+    }
+
+    void testSessionWithoutEorStripsTelnetCommands() {
+        QFETCH(bool, captureSyn);
+        ConversationBuilder conv;
+        if (captureSyn)
+            conv.handshake();
+        const QByteArray first = gdsRecord(QByteArray::fromHex("40FFEF"));
+        const QByteArray next = gdsRecord(QByteArray("NEXT"));
+        conv.serverSends(iacEscaped(first) + QByteArray::fromHex("FFF1") + next); // IAC NOP
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records[0].data, first + next);
+    }
+
     void testSubnegotiationWithIacIacStripped() {
         ConversationBuilder conv;
         conv.handshake();
@@ -785,6 +860,41 @@ class TestPcapReplay : public QObject {
         QCOMPARE(session.records[0].data, rec);
     }
 
+    void testServerInferredFromTn5250DataWithoutHandshake_data() {
+        QTest::addColumn<QByteArray>("hostRecord");
+        QTest::addColumn<QByteArray>("terminalCursor");
+        QTest::newRow("Output Only") << gdsRecord(QByteArray::fromHex("0420"), 0x02)
+                                      << QByteArray::fromHex("0101");
+        QTest::newRow("Put/Get") << gdsRecord(QByteArray::fromHex("0411000840"))
+                                  << QByteArray::fromHex("0411");
+        QTest::newRow("terminal input evidence") << gdsRecord(QByteArray(), 0x00)
+                                                  << QByteArray::fromHex("0101");
+    }
+
+    void testServerInferredFromTn5250DataWithoutHandshake() {
+        QFETCH(QByteArray, hostRecord);
+        QFETCH(QByteArray, terminalCursor);
+        ConversationBuilder conv;
+        conv.serverPort = 2023;
+        // A terminal Enter reply with a modified field is larger than the
+        // entire host record. Row 4, column 17 also resembles ESC + WTD.
+        const QByteArray input = gdsRecord(terminalCursor + QByteArray::fromHex("F1110201")
+                                           + QByteArray(40, char(0xC1)));
+        const QByteArray wire = withEor(hostRecord);
+        conv.serverSends(wire.left(3));
+        conv.serverSends(wire.mid(3));
+        conv.clientSends(withEor(input));
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.serverEndpoint, QStringLiteral("10.0.0.1:2023"));
+        QCOMPARE(session.clientEndpoint, QStringLiteral("10.0.0.2:51000"));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records[0].data, hostRecord);
+    }
+
     void testMidSessionWithSplitRecordHeader() {
         ConversationBuilder conv;
         const QByteArray record = gdsRecord(QByteArray("MID-SESSION"));
@@ -805,6 +915,54 @@ class TestPcapReplay : public QObject {
         ++conv.serverSeq;
         conv.serverSends(framed.mid(2));
         QVERIFY(!PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error));
+    }
+
+    void testListsSeparateStreamsAndCapturedTerminalSettings() {
+        ConversationBuilder first;
+        first.handshake();
+        const QByteArray primary = gdsRecord(QByteArray(512, 'x'));
+        first.serverSends(withEor(primary));
+
+        // A later connection on the same TCP endpoints has its own sequence
+        // numbers, terminal settings, and display records.
+        ConversationBuilder second;
+        second.serverSeq = 100000;
+        second.clientSeq = 200000;
+        second.ts = first.ts;
+        second.handshake();
+        second.clientSends(QByteArray::fromHex("FFFA1800") + "IBM-3477-FC" + QByteArray::fromHex("FFF0"));
+        second.clientSends(QByteArray::fromHex("FFFA270003") + "CODEPAGE" + char(1)
+                           + "1147" + QByteArray::fromHex("FFF0"));
+        const QByteArray secondary = gdsRecord(QByteArray("SECONDARY"));
+        second.serverSends(withEor(secondary));
+
+        TcpParams noise;
+        noise.srcIp = 0x0A000003;
+        noise.dstIp = 0x0A000004;
+        noise.srcPort = 23;
+        noise.dstPort = 51001;
+        noise.seq = 1;
+        noise.payload = QByteArray::fromHex("FFFB01") + "Non-5250 Telnet data";
+
+        auto packets = first.packets + second.packets;
+        packets.append({second.ts, buildFrame(noise)});
+        const QByteArray capture = buildClassicPcap(packets);
+        QString error;
+        QVector<ReplaySession> sessions;
+        QVERIFY2(PcapReplayLoader::loadAllData(capture, &sessions, &error), qPrintable(error));
+        QCOMPARE(sessions.size(), 2);
+        QCOMPARE(sessions[0].records.size(), 1);
+        QCOMPARE(sessions[0].records.first().data, primary);
+        QVERIFY(sessions[0].deviceType.isEmpty());
+        QCOMPARE(sessions[0].codePage, 0);
+        QCOMPARE(sessions[1].records.size(), 1);
+        QCOMPARE(sessions[1].records.first().data, secondary);
+        QCOMPARE(sessions[1].deviceType, QStringLiteral("IBM-3477-FC"));
+        QCOMPARE(sessions[1].codePage, 1147);
+
+        ReplaySession automatic;
+        QVERIFY2(PcapReplayLoader::loadData(capture, &automatic, &error), qPrintable(error));
+        QCOMPARE(automatic.records.first().data, primary);
     }
 
     void testFinalRecordWithoutEorKept() {
@@ -854,25 +1012,52 @@ class TestPcapReplay : public QObject {
         QVERIFY(!error.isEmpty());
     }
 
+    void testTruncatedCaptureTailTolerated_data() {
+        QTest::addColumn<bool>("pcapng");
+        QTest::newRow("pcap") << false;
+        QTest::newRow("pcapng") << true;
+    }
+
     void testTruncatedCaptureTailTolerated() {
+        QFETCH(bool, pcapng);
         ConversationBuilder conv;
         conv.handshake();
         conv.serverSends(telnetNegotiation());
         QByteArray rec = gdsRecord(QByteArray("BEFORE-TRUNCATION"));
         conv.serverSends(withEor(rec));
-        QByteArray capture = buildClassicPcap(conv.packets);
-        // A record header announcing more bytes than remain in the file
+        conv.serverSends(withEor(gdsRecord(QByteArray("PARTIAL"))));
+        QByteArray capture = pcapng ? buildPcapNg(conv.packets) : buildClassicPcap(conv.packets);
         capture.chop(10);
-        // The cut hits the last packet's frame, so only the negotiation
-        // and the cut packet's prefix survive; the loader must not crash
-        // and must still report a coherent result or a clean error.
         ReplaySession session;
         QString error;
-        bool ok = PcapReplayLoader::loadData(capture, &session, &error);
-        if (ok) {
-            QVERIFY(!session.records.isEmpty());
-        } else {
-            QVERIFY(!error.isEmpty());
+        QVERIFY2(PcapReplayLoader::loadData(capture, &session, &error), qPrintable(error));
+        QVERIFY(session.incompleteCapture);
+        QVERIFY(session.gaps.isEmpty());
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records.first().data, rec);
+
+        QVector<ReplaySession> sessions;
+        QVERIFY2(PcapReplayLoader::loadAllData(capture, &sessions, &error), qPrintable(error));
+        QCOMPARE(sessions.size(), 1);
+        QVERIFY(sessions.first().incompleteCapture);
+    }
+
+    void testCaptureFileMustBeRegularAndBounded() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QTemporaryFile large(directory.filePath("large-XXXXXX.pcap"));
+        QVERIFY(large.open());
+        QVERIFY(large.resize(256 * 1024 * 1024 + 1));
+        large.close();
+        for (const QString &path : {directory.path(), large.fileName()}) {
+            const QString expected = path == directory.path() ? "regular file" : "size limit";
+            ReplaySession session;
+            QVector<ReplaySession> sessions;
+            QString error;
+            QVERIFY(!PcapReplayLoader::loadFile(path, &session, &error));
+            QVERIFY(error.contains(expected));
+            QVERIFY(!PcapReplayLoader::loadAllFile(path, &sessions, &error));
+            QVERIFY(error.contains(expected));
         }
     }
 };

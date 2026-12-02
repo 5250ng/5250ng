@@ -17,6 +17,7 @@
 #include "../main_window.h"
 #include "logger/logger.h"
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -73,7 +74,13 @@ void MainWindow::setupMenuBar() {
     mcpMenu->addSeparator();
     mcpMenu->addAction("Show &Logs...", this, &MainWindow::onMcpShowLogs);
     fileMenu->addSeparator();
-    m_exitAction = fileMenu->addAction("E&xit", this, &QWidget::close);
+    m_exitAction = fileMenu->addAction("E&xit", this, [this] {
+        // Prompt for connected sessions and unsaved scripts before Qt closes
+        // remaining windows. A declined close keeps the whole app open.
+        if (close()) {
+            QCoreApplication::quit();
+        }
+    });
     m_exitAction->setMenuRole(QAction::QuitRole);
     m_exitAction->setShortcut(QKeySequence::Quit);
 
@@ -126,6 +133,21 @@ void MainWindow::setupMenuBar() {
     m_fullscreenAction->setShortcut(QKeySequence::FullScreen);
     m_hotspotsAction = viewMenu->addAction("&Hotspots", this, &MainWindow::onToggleHotspots);
     m_hotspotsAction->setCheckable(true);
+    viewMenu->addSeparator();
+    auto addZoomAction = [this, viewMenu](const QString &label, const char *name,
+                                          int steps) {
+        QAction *action = viewMenu->addAction(label, this, [this, steps]() {
+            if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
+                return;
+            adjustTerminalZoom(m_sessions[m_activeIndex], steps);
+        });
+        action->setObjectName(QString::fromLatin1(name));
+        action->setEnabled(false);
+        return action;
+    };
+    m_terminalZoomInAction = addZoomAction(tr("Zoom &In"), "terminalZoomIn", 1);
+    m_terminalZoomOutAction = addZoomAction(tr("Zoom &Out"), "terminalZoomOut", -1);
+    m_terminalZoomResetAction = addZoomAction(tr("&Reset Zoom"), "terminalZoomReset", 0);
     viewMenu->addSeparator();
     m_agentPanelAction = viewMenu->addAction("&Agent Panel", this, &MainWindow::onToggleAgentPanel);
     m_agentPanelAction->setCheckable(true);

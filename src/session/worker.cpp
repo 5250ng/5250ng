@@ -21,20 +21,9 @@
 #include <QTimeZone>
 #include <QThread>
 #include <QTimer>
-#include <QtNumeric>
-#include <limits>
-#include <sstream>
 #include <vector>
 
 namespace tn5250::session {
-
-namespace {
-// Replay pacing: original capture timing, clamped so the replay neither
-// flashes past multi-record bursts nor stalls on operator think time.
-constexpr int kReplayInitialDelayMs = 250;
-constexpr qint64 kReplayMinStepMs = 40;
-constexpr qint64 kReplayMaxStepMs = 1000;
-} // namespace
 
 Worker::Worker(QObject *parent)
     : QObject(parent), m_client(nullptr) {}
@@ -171,12 +160,8 @@ void Worker::stop() {
     // Disconnect logger before destroying client to prevent use-after-free
     // from DirectConnection signals arriving from other threads
     disconnect(logger::Logger::instance(), nullptr, this, nullptr);
-    if (m_replayTimer) {
-        m_replayTimer->stop();
-        m_replayTimer->deleteLater();
-        m_replayTimer = nullptr;
-        m_replayRecords.clear();
-        m_replayIndex = 0;
+    if (m_replayLoaded) {
+        m_replayLoaded = false;
         emit stateChanged(tn5250::client::TN5250Client::ConnectionState::Disconnected);
         emit disconnected();
     }
@@ -223,28 +208,36 @@ void Worker::sendGDS(uint8_t flagsHi, uint8_t opcode, const QByteArray &payload)
 }
 
 void Worker::onClientData(const QByteArray &data) {
-    // Unmarshal and describe in debug mode; forward app data regardless
-    std::vector<uint8_t> buf(reinterpret_cast<const uint8_t *>(data.constData()), reinterpret_cast<const uint8_t *>(data.constData()) + data.size());
-    tn5250::message::Message msg;
-    std::string err;
-    if (msg.unmarshal(buf, &err)) {
-        std::ostringstream os;
-        msg.describe(os, 0);
-        logger::Logger::instance()->debug_with_prefix("[TN5250->Message]", QString::fromStdString(os.str()));
-    } else {
-        logger::Logger::instance()->debug_with_prefix("[TN5250->Message]", QString("message unmarshal failed: %1").arg(QString::fromStdString(err)));
+    auto *log = logger::Logger::instance();
+    if (log->logLevel() == logger::LogLevel::Debug) {
+        // Describing the decoded orders can include their display characters.
+        const auto *bytes = reinterpret_cast<const uint8_t *>(data.constData());
+        const std::vector<uint8_t> buffer(bytes, bytes + data.size());
+        tn5250::message::Message message;
+        if (message.unmarshal(buffer)) {
+            log->debug_with_prefix("[TN5250->Message]",
+                QString("bytes=%1 opcode=%2 commands=%3")
+                    .arg(data.size())
+                    .arg(QString::fromStdString(message.opcode.description()))
+                    .arg(message.commands.size()));
+        } else {
+            log->debug_with_prefix("[TN5250->Message]",
+                QString("Could not parse a %1-byte record").arg(data.size()));
+        }
     }
 
     emit appData(data);
 }
 
 void Worker::startReplay() {
-    if (m_replayTimer) {
+    if (m_replayLoaded)
         return;
-    }
+
     core::pcap::ReplaySession replay;
     QString err;
-    if (!core::pcap::PcapReplayLoader::loadFile(m_config.replayPcapFile(), &replay, &err)) {
+    if (m_config.selectedReplay()) {
+        replay = *m_config.selectedReplay();
+    } else if (!core::pcap::PcapReplayLoader::loadFile(m_config.replayPcapFile(), &replay, &err)) {
         logger::Logger::instance()->error(
             QString("[Worker] PCAP replay failed: %1").arg(err));
         emit errorOccurred(err);
@@ -268,42 +261,10 @@ void Worker::startReplay() {
             .arg(replay.serverEndpoint)
             .arg(replay.clientEndpoint));
 
-    m_replayRecords = replay.records;
-    m_replayIndex = 0;
+    m_replayLoaded = true;
     emit stateChanged(tn5250::client::TN5250Client::ConnectionState::Connected);
     emit connected();
-
-    m_replayTimer = new QTimer(this);
-    m_replayTimer->setSingleShot(true);
-    connect(m_replayTimer, &QTimer::timeout, this, &Worker::onReplayTick);
-    m_replayTimer->start(kReplayInitialDelayMs);
-}
-
-void Worker::onReplayTick() {
-    if (m_replayIndex >= m_replayRecords.size()) {
-        return;
-    }
-    const QByteArray data = m_replayRecords[m_replayIndex].data;
-    const qint64 tsUsec = m_replayRecords[m_replayIndex].timestampUsec;
-    m_replayIndex++;
-
-    if (m_replayIndex < m_replayRecords.size()) {
-        // Capture timestamps are not trusted: the step is bounded by qBound
-        // below, so an overflowing difference only needs to stay defined
-        qint64 deltaUsec = 0;
-        if (qSubOverflow(m_replayRecords[m_replayIndex].timestampUsec, tsUsec, &deltaUsec))
-            deltaUsec = std::numeric_limits<qint64>::max();
-        const qint64 deltaMs = deltaUsec / 1000;
-        m_replayTimer->start(
-            static_cast<int>(qBound(kReplayMinStepMs, deltaMs, kReplayMaxStepMs)));
-    }
-
-    onClientData(data);
-
-    if (m_replayIndex >= m_replayRecords.size()) {
-        logger::Logger::instance()->debug("[Worker] Replay finished");
-        emit replayFinished();
-    }
+    emit replayLoaded(replay);
 }
 
 } // namespace tn5250::session
