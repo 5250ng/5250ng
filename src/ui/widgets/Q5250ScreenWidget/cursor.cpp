@@ -30,7 +30,7 @@ namespace ui::widgets {
 
 QRect Q5250ScreenWidget::cursorCellRect() const {
     const QPoint cursor = m_screenBuffer->cursorPosition();
-    return cellRect(cursor.y(), cursor.x());
+    return cellRect(cursor.y(), cursor.x()).translated(screenOffset());
 }
 
 void Q5250ScreenWidget::setCursorBlinkRate(int msec) {

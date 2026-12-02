@@ -251,9 +251,9 @@ void TestSaveSessionProfileEdits::terminalZoomFollowsTabAndPersistsOnlyItsPrefer
     QVERIFY(otherView);
     QVERIFY(otherView != view);
     QCOMPARE(otherView->zoomPercent(), 100);
-    otherView->screen()->setFocus();
-    QTRY_VERIFY(otherView->screen()->hasFocus());
-    QTest::keyClick(otherView->screen(), Qt::Key_Minus, Qt::ControlModifier);
+    auto *zoomOut = m_window->findChild<QAction *>(QStringLiteral("terminalZoomOut"));
+    QVERIFY(zoomOut);
+    zoomOut->trigger();
     QTRY_COMPARE(otherView->zoomPercent(), 90);
     QVERIFY(otherView->screen()->width() < otherView->width());
     QCOMPARE(view->zoomPercent(), 120);

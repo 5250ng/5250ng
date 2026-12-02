@@ -16,6 +16,7 @@
 
 #include "Q5250TerminalView.h"
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -48,9 +49,12 @@ Q5250TerminalView::Q5250TerminalView(QWidget *parent)
     layout->addWidget(m_scroll);
     connect(m_screen->screenBuffer(), &ScreenBuffer::cursorMoved,
             this, &Q5250TerminalView::revealCursor);
-    connect(m_screen, &Q5250ScreenWidget::cellSizeChanged, this, [this]() {
+    auto revealAfterLayout = [this]() {
         QMetaObject::invokeMethod(this, &Q5250TerminalView::revealCursor, Qt::QueuedConnection);
-    });
+    };
+    connect(m_screen, &Q5250ScreenWidget::cellSizeChanged, this, revealAfterLayout);
+    connect(m_scroll->horizontalScrollBar(), &QScrollBar::rangeChanged, this, revealAfterLayout);
+    connect(m_scroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, revealAfterLayout);
 }
 
 void Q5250TerminalView::setZoomPercent(int percent) {
@@ -70,7 +74,7 @@ void Q5250TerminalView::updateZoomSize() {
 }
 
 void Q5250TerminalView::revealCursor() {
-    if (m_zoomPercent <= 100)
+    if (m_zoomPercent <= 100 || m_screen->isViewingHistory())
         return;
     const QRect cell = m_screen->cursorCellRect();
     const QPoint center = m_screen->mapTo(m_content, cell.center());
