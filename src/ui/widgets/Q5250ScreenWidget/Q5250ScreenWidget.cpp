@@ -896,8 +896,10 @@ void Q5250ScreenWidget::captureHostScreen() {
     m_hostComparisonGrid = grid;
     m_hostComparisonCells = cells;
     m_hostComparisonGraphics = graphics;
-    if (changed)
+    if (changed) {
         pushScreenToHistory();
+        emit hostPresentationChanged();
+    }
 }
 
 void Q5250ScreenWidget::endHostScreenUpdate() {

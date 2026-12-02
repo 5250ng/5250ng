@@ -200,7 +200,10 @@ class MainWindow : public MainWindowBase {
         QLabel *deviceNameLabel;
         QLabel *codePageLabel;
         QToolButton *tlsDetailsButton;
+        bool hostAvailable = false;
         bool confirmedSystemName = false;
+        quint64 connectionGeneration = 0;
+        quint64 presentationGeneration = 0;
         QLabel *historyLabel;      // Screen history position
         QLabel *macroLabel;        // Macro recording/playback indicator
         QWidget *statusBar;

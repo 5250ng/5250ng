@@ -675,16 +675,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     m_skipStartupScriptOnce = false;
     connect(session->worker, &tn5250::session::Worker::stateChanged, this,
         [this, session, startupScriptRan](tn5250::client::TN5250Client::ConnectionState state) {
+            using State = tn5250::client::TN5250Client::ConnectionState;
             if (session->agentPanel) {
                 session->agentPanel->setTerminalConnected(
                     !session->config.isReplay() &&
                     state == tn5250::client::TN5250Client::ConnectionState::Connected);
             }
             if (session->connectionStatus) {
+                const auto previousState = session->connectionStatus->state();
                 session->connectionStatus->setState(state);
-                if (state == tn5250::client::TN5250Client::ConnectionState::Connecting ||
-                    state == tn5250::client::TN5250Client::ConnectionState::Disconnected ||
-                    state == tn5250::client::TN5250Client::ConnectionState::Error) {
+                if (state == State::Connecting || state == State::Disconnected || state == State::Error) {
+                    ++session->connectionGeneration;
+                    session->hostAvailable = false;
                     session->confirmedSystemName = false;
                     session->systemNameLabel->clear();
                     session->systemNameLabel->hide();
@@ -692,6 +694,17 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     session->deviceNameLabel->hide();
                     session->tlsDetailsButton->setProperty("tlsDetails", QString());
                     session->tlsDetailsButton->hide();
+                }
+                // Error preserves the previous screen for inspection. Replace
+                // it before processing the first presentation of a retry.
+                if (state == State::Disconnected || (state == State::Connecting && previousState == State::Error)) {
+                    if (session->displayWidget && session->displayWidget->screenBuffer()) {
+                        session->displayWidget->screenBuffer()->clear();
+                        session->displayWidget->screenBuffer()->clearFields();
+                        session->displayWidget->invalidateLiveHistorySnapshot();
+                        session->displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+                        session->displayWidget->updateScreen();
+                    }
                 }
                 updateOperatorStatus(session);
                 switch (state) {
@@ -716,14 +729,6 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     break;
                 case tn5250::client::TN5250Client::ConnectionState::Disconnected:
                     session->connectionStatus->setStatusText("Not connected");
-                    // Clear the screen when the remote host closes the connection
-                    if (session->displayWidget && session->displayWidget->screenBuffer()) {
-                        session->displayWidget->screenBuffer()->clear();
-                        session->displayWidget->screenBuffer()->clearFields();
-                        session->displayWidget->invalidateLiveHistorySnapshot();
-                        session->displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
-                        session->displayWidget->updateScreen();
-                    }
                     break;
                 default:
                     break;
@@ -762,7 +767,10 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             });
     connect(session->worker, &tn5250::session::Worker::deviceConfirmed, this,
             [session](const QString &name, const QString &system) {
-                if (!session->connectionStatus) return;
+                using State = tn5250::client::TN5250Client::ConnectionState;
+                if (!session->connectionStatus || session->connectionStatus->state() != State::Connected)
+                    return;
+                session->hostAvailable = true;
                 if (!name.isEmpty()) {
                     session->deviceNameLabel->setText(QObject::tr("Device %1").arg(name));
                     session->deviceNameLabel->show();
@@ -772,6 +780,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     session->systemNameLabel->setText(system);
                     session->systemNameLabel->show();
                 }
+                updateOperatorStatus(session);
             });
     // Automatic reconnect after a dropped connection: show progress in the
     // status bar and let the startup script run again if the session wants it.
@@ -805,8 +814,9 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             qt_ui_style::StyledMessageBox::warning(this, "Connection Error", error);
         });
     // App data: feed this session's parser directly
-    connect(session->worker, &tn5250::session::Worker::appData, this, [this, session](const QByteArray &bytes) {
-        if (session->parser) {
+    connect(session->worker, &tn5250::session::Worker::appData, this, [session](const QByteArray &bytes) {
+        using State = tn5250::client::TN5250Client::ConnectionState;
+        if (session->parser && (session->config.isReplay() || session->connectionStatus->state() == State::Connected)) {
             session->parser->parseData(bytes);
         } }, Qt::QueuedConnection);
     // Replay end-of-capture: keep the final screen, update the status text
@@ -961,38 +971,39 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             updateCursorCoordinatesFont();
         });
 
-    // Show the system named on the sign-on screen in the footer. The screen
-    // changes once per order while a record is drawn, so look once it has
-    // settled; the pointers guard against the tab closing meanwhile.
-    {
-        QPointer<ui::widgets::Q5250ScreenWidget> display = session->displayWidget;
-        QPointer<QLabel> label = session->systemNameLabel;
-        auto pending = std::make_shared<bool>(false);
-        connect(session->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::screenChanged,
-                this, [this, session, display, label, pending]() {
-            if (*pending) return;
-            *pending = true;
-            QTimer::singleShot(100, display.data(), [this, session, display, label, pending]() {
-                *pending = false;
-                if (!display || !label || !m_sessions.contains(session) ||
-                    session->confirmedSystemName || !display->screenBuffer())
-                    return;
-                auto *buf = display->screenBuffer();
-                QStringList rows;
-                for (int r = 0; r < qMin(buf->rows(), 8); ++r) {
-                    QByteArray row;
-                    for (int c = 0; c < buf->cols(); ++c)
-                        row.append(static_cast<char>(buf->displayedCharacter(r, c)));
-                    rows << display->codePage().toUnicode(row);
-                }
-                const QString systemName = core::signOnSystemName(rows);
-                if (!systemName.isEmpty()) {
-                    label->setText(systemName);
-                    label->show();
-                }
-            });
-        });
-    }
+    connect(session->parser, &tn5250::client::DecoderAdapter::parsingStarted, this, [session] {
+        session->presentationGeneration = session->connectionGeneration;
+    });
+    // Detect a sign-on label after the host's presentation is drawn, before
+    // any asynchronous events can substitute a screen from another connection.
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::hostPresentationChanged,
+            this, [session] {
+        using State = tn5250::client::TN5250Client::ConnectionState;
+        if (session->config.isReplay() || session->connectionStatus->state() != State::Connected ||
+            session->presentationGeneration != session->connectionGeneration)
+            return;
+        if (!session->hostAvailable) {
+            session->hostAvailable = true;
+            updateOperatorStatus(session);
+        }
+        if (session->confirmedSystemName || !session->systemNameLabel->text().isEmpty())
+            return;
+        const auto *display = session->displayWidget;
+        const auto *buf = display->screenBuffer();
+        QStringList rows;
+        for (int r = 0; r < qMin(buf->rows(), 8); ++r) {
+            QByteArray row;
+            row.reserve(buf->cols());
+            for (int c = 0; c < buf->cols(); ++c)
+                row.append(static_cast<char>(buf->displayedCharacter(r, c)));
+            rows << display->codePage().toUnicode(row);
+        }
+        const QString systemName = core::signOnSystemName(rows);
+        if (!systemName.isEmpty()) {
+            session->systemNameLabel->setText(systemName);
+            session->systemNameLabel->show();
+        }
+    });
 
     // Wire terminal state to status bar indicators
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::terminalStateChanged, this,

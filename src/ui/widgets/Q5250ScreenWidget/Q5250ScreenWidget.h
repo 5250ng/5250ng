@@ -244,6 +244,7 @@ class Q5250ScreenWidget : public QWidget {
     void attentionRequested();
     void systemRequestRequested();
     void terminalStateChanged();
+    void hostPresentationChanged();
     void hotspotActivated(const core::Hotspot &hotspot);
     void historyViewChanged(int index, int total);
     void cellSizeChanged();

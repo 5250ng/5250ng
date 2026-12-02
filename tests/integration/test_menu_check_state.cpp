@@ -193,9 +193,10 @@ class TestMenuCheckState : public QObject {
         auto *tls = window.findChild<QToolButton *>("oiaTls");
         auto *screen = window.findChild<ui::widgets::Q5250ScreenWidget *>();
         QVERIFY(state && codePage && device && system && cursor && tls && screen);
-        QTRY_COMPARE(state->text(), QStringLiteral("SA"));
         QCOMPARE(codePage->text(), QStringLiteral("CP 273"));
         QTRY_COMPARE(device->text(), QStringLiteral("Device REQUESTED (requested)"));
+        QCOMPARE(state->text(), QStringLiteral("X CLOCK"));
+        QVERIFY(system->isHidden());
         QVERIFY(tls->isHidden());
 
         const QByteArray confirmation = QByteArray::fromHex(
@@ -203,6 +204,7 @@ class TestMenuCheckState : public QObject {
             "d8d7c1c4c5e5f0f0f0f1") + QByteArray(35, '\0');
         peer->write(confirmation + QByteArray::fromHex("ffef"));
         QTRY_COMPARE(device->text(), QStringLiteral("Device QPADEV0001"));
+        QCOMPARE(state->text(), QStringLiteral("SA"));
         QCOMPARE(system->text(), QStringLiteral("TARGET"));
 
         screen->moveCursor(4, 19);
@@ -219,8 +221,63 @@ class TestMenuCheckState : public QObject {
         screen->dispatchCharacter('a'); // A display with no editable fields is protected.
         QVERIFY(state->text().contains("X ERR 0005"));
         QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
-        QTRY_VERIFY(!state->text().contains("SA"));
+        QTRY_VERIFY(!state->text().contains("SA") && !state->text().contains("X"));
         QVERIFY(device->isHidden() && system->isHidden() && tls->isHidden());
+    }
+
+    void operatorInformationUsesOnlyTheCurrentHostPresentation() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+
+        MainWindow window;
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        config.setAutoReconnect(true);
+        config.setAutoReconnectDelaySeconds(1);
+        window.autoConnect(config);
+        QTRY_VERIFY(host.hasPendingConnections());
+        auto *firstPeer = host.nextPendingConnection();
+        const auto negotiation = QByteArray::fromHex("fffb19fffb00fffa1801fff0");
+        firstPeer->write(negotiation);
+
+        auto *state = window.findChild<QLabel *>("oiaState");
+        auto *system = window.findChild<QLabel *>("oiaSystemName");
+        auto *screen = window.findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(state && system && screen);
+        QTRY_COMPARE(state->text(), QStringLiteral("X CLOCK"));
+        QVERIFY(system->isHidden());
+
+        auto writeScreen = [screen](QTcpSocket *peer, int row, const QString &text) {
+            // Output Only, followed by WTD with ordinary display data.
+            QByteArray record = QByteArray::fromHex("000012a000000400000204110000110101");
+            record[15] = static_cast<char>(row);
+            record.append(screen->codePage().fromUnicode(text));
+            record[1] = static_cast<char>(record.size());
+            peer->write(record + QByteArray::fromHex("ffef"));
+        };
+        writeScreen(firstPeer, 2, QStringLiteral("System . . . . : FIRST"));
+        QTRY_COMPARE(system->text(), QStringLiteral("FIRST"));
+        QCOMPARE(state->text(), QStringLiteral("SA"));
+
+        screen->setKeyboardState(ui::widgets::KeyboardState::Locked);
+        QVERIFY(state->text().contains("X SYSTEM"));
+        firstPeer->disconnectFromHost();
+        QTRY_COMPARE(state->text(), QString());
+        QVERIFY(system->isHidden());
+
+        QTRY_VERIFY(host.hasPendingConnections());
+        auto *nextPeer = host.nextPendingConnection();
+        nextPeer->write(negotiation);
+        QTRY_COMPARE(state->text(), QStringLiteral("X CLOCK"));
+        QVERIFY(system->isHidden());
+
+        writeScreen(nextPeer, 1, QStringLiteral("Welcome"));
+        QTRY_COMPARE(state->text(), QStringLiteral("SA"));
+        QVERIFY(system->isHidden());
+        writeScreen(nextPeer, 2, QStringLiteral("System . . . . : SECOND"));
+        QTRY_COMPARE(system->text(), QStringLiteral("SECOND"));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
     }
 
     void mcpListenFailureClearsCheckedState() {
