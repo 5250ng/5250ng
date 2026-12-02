@@ -1037,10 +1037,9 @@ QByteArray TN5250CommandHandler::buildQueryResponse() {
     // The layout and length follow lib5250's non-enhanced reply
     // (tn5250_session_query_reply); the device type 5251-011, serial
     // number, field count and capability bytes 49-50 are tn5250j's
-    // (sendQueryResponse). Bytes 53-54 announce no enhanced user interface
-    // level (lib5250's non-enhanced value; tn5250j sends 0x08, level 3, at
-    // 54): 5250ng does not support the windows and selection-field WDSFs
-    // those levels imply (#250).
+    // (sendQueryResponse). Keep the enhanced UI level bits off: IBM's
+    // levels also require partial screen save/restore, programmable mouse
+    // buttons, and FCWs beyond the supported WDSF display operations.
     QByteArray resp(kQueryReplySize, '\0');
 
     resp[0] = 0x00;                           // Cursor row

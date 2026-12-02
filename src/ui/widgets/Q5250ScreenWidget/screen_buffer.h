@@ -19,6 +19,7 @@
 #include <QByteArray>
 #include <QObject>
 #include <QPoint>
+#include <QRect>
 #include <QVector>
 #include <cstdint>
 
@@ -141,6 +142,10 @@ class ScreenBuffer : public QObject {
     void scrollDown(int lines = 1);
     void scrollRegion(int topRow, int botRow, int lines, bool up);
     void clearFields();
+    enum class GuiConstructKind { Window, SelectionField, ScrollBar };
+    bool saveGuiConstruct(GuiConstructKind kind, QPoint origin, const QRect &area, bool pullDown = false);
+    bool removeGuiConstruct(GuiConstructKind kind, QPoint origin, bool pullDown = false);
+    bool removeAllGuiConstructs();
 
     // Save/restore entire screen state
     struct SavedState {
@@ -182,6 +187,15 @@ class ScreenBuffer : public QObject {
     QPoint m_cursorPos;
     bool m_cursorVisible;
     QVector<Field> m_fields;
+    struct GuiConstruct {
+        GuiConstructKind kind;
+        QPoint origin;
+        QRect area;
+        bool pullDown;
+        QVector<ScreenCell> underneath;
+    };
+    QVector<GuiConstruct> m_guiConstructs;
+    void removeGuiConstructAt(qsizetype position);
 
     int index(int row, int col) const;
     bool isValidPosition(int row, int col) const;

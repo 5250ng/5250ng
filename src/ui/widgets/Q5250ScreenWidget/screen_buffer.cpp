@@ -17,6 +17,7 @@
 #include "screen_buffer.h"
 #include "logger/logger.h"
 #include <QDebug>
+#include <algorithm>
 
 namespace ui::widgets {
 
@@ -228,6 +229,7 @@ void ScreenBuffer::clear() {
     for (ScreenCell &cell : m_buffer)
         cell = ScreenCell();
     m_fields.clear();
+    m_guiConstructs.clear();
     // Reset cursor to top-left (row 0, col 0)
     setCursorPosition(0, 0);
     emit screenChanged();
@@ -555,6 +557,91 @@ void ScreenBuffer::clearFields() {
     m_fields.clear();
 }
 
+bool ScreenBuffer::saveGuiConstruct(GuiConstructKind kind, QPoint origin, const QRect &area, bool pullDown) {
+    if (area.isEmpty() || !QRect(0, 0, m_cols, m_rows).contains(area))
+        return false;
+    // IBM permits 128 windows and at most 256 formatted fields per screen.
+    // Bound the saved screen cells even when a host repeatedly defines GUI.
+    const bool window = kind == GuiConstructKind::Window;
+    for (qsizetype i = m_guiConstructs.size(); i-- > 0;) {
+        const auto &current = m_guiConstructs[i];
+        if (current.kind == kind && current.pullDown == pullDown &&
+            current.origin == origin && (!window || current.area == area)) {
+            removeGuiConstructAt(i);
+            break;
+        }
+    }
+    const auto count = std::count_if(m_guiConstructs.cbegin(), m_guiConstructs.cend(), [window](const auto &item) {
+        return (item.kind == GuiConstructKind::Window) == window;
+    });
+    if (count >= (window ? 128 : 256))
+        return false;
+
+    GuiConstruct construct{kind, origin, area, pullDown, {}};
+    construct.underneath.reserve(area.width() * area.height());
+    for (int row = area.top(); row <= area.bottom(); ++row)
+        for (int col = area.left(); col <= area.right(); ++col)
+            construct.underneath.append(cell(row, col));
+    m_guiConstructs.append(std::move(construct));
+    return true;
+}
+
+bool ScreenBuffer::removeGuiConstruct(GuiConstructKind kind, QPoint origin, bool pullDown) {
+    for (qsizetype i = m_guiConstructs.size(); i-- > 0;) {
+        const auto &construct = m_guiConstructs[i];
+        if (construct.kind != kind || construct.origin != origin || construct.pullDown != pullDown)
+            continue;
+        if (kind == GuiConstructKind::Window) {
+            // Removing a window also removes its selection and scroll fields.
+            const QRect window = construct.area;
+            for (qsizetype child = m_guiConstructs.size(); --child > i;) {
+                const auto &candidate = m_guiConstructs[child];
+                if (candidate.kind == GuiConstructKind::Window || !window.contains(candidate.area))
+                    continue;
+                // The newest earlier window that contains the field owns it.
+                qsizetype owner = child - 1;
+                while (owner > i && (m_guiConstructs[owner].kind != GuiConstructKind::Window ||
+                                     !m_guiConstructs[owner].area.contains(candidate.area)))
+                    --owner;
+                if (owner == i)
+                    removeGuiConstructAt(child);
+            }
+        }
+        removeGuiConstructAt(i);
+        return true;
+    }
+    return false;
+}
+
+bool ScreenBuffer::removeAllGuiConstructs() {
+    const bool removed = !m_guiConstructs.isEmpty();
+    while (!m_guiConstructs.isEmpty())
+        removeGuiConstructAt(m_guiConstructs.size() - 1);
+    return removed;
+}
+
+void ScreenBuffer::removeGuiConstructAt(qsizetype position) {
+    const GuiConstruct removed = m_guiConstructs.takeAt(position);
+    for (int row = removed.area.top(); row <= removed.area.bottom(); ++row) {
+        for (int col = removed.area.left(); col <= removed.area.right(); ++col) {
+            const int offset = (row - removed.area.top()) * removed.area.width() + col - removed.area.left();
+            const auto &saved = removed.underneath[offset];
+            bool covered = false;
+            for (qsizetype above = position; above < m_guiConstructs.size(); ++above) {
+                auto &construct = m_guiConstructs[above];
+                if (!construct.area.contains(col, row))
+                    continue;
+                const int nextOffset = (row - construct.area.top()) * construct.area.width() + col - construct.area.left();
+                construct.underneath[nextOffset] = saved;
+                covered = true;
+                break;
+            }
+            if (!covered)
+                cell(row, col) = saved;
+        }
+    }
+}
+
 ScreenBuffer::SavedState ScreenBuffer::saveState() const {
     SavedState state;
     state.buffer = m_buffer;
@@ -574,6 +661,7 @@ void ScreenBuffer::restoreState(const SavedState &state) {
     }
     m_buffer = state.buffer;
     m_fields = state.fields;
+    m_guiConstructs.clear();
     m_cursorPos = state.cursorPos;
     emit screenChanged();
     emit cursorMoved(m_cursorPos);
