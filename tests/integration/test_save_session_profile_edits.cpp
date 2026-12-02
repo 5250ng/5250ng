@@ -20,6 +20,7 @@
 #include "ui/dialogs/settings_dialog.h"
 #include "ui/main_window.h"
 #include "ui/themes/terminal_theme_manager.h"
+#include "ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.h"
 
 #include <QAction>
 #include <QApplication>
@@ -239,9 +240,14 @@ void TestSaveSessionProfileEdits::replayThemeDoesNotChangeSameNamedProfile() {
     const QString name = QStringLiteral("profile-edits-replay.pcap");
     QFile capture(directory.filePath(name));
     QVERIFY(capture.open(QIODevice::WriteOnly));
-    // Little-endian PCAP header with no packets.
-    const QByteArray header = QByteArray::fromHex("d4c3b2a1020004000000000000000000ffff000001000000");
-    QCOMPARE(capture.write(header), header.size());
+    const QByteArray pcap = QByteArray::fromHex(
+        "d4c3b2a1020004000000000000000000ffff000001000000" // PCAP header
+        "01000000000000004200000042000000"                 // packet header
+        "0000000000000000000000000800"                     // Ethernet
+        "4500003400000000400600000a0000010a000002"         // IPv4
+        "0017c73800000001000000005018200000000000"         // TCP from port 23
+        "000a12a0000004000003ffef");                       // 5250 GDS + EOR
+    QCOMPARE(capture.write(pcap), pcap.size());
     capture.close();
 
     session::SessionManager manager;
@@ -258,6 +264,9 @@ void TestSaveSessionProfileEdits::replayThemeDoesNotChangeSameNamedProfile() {
     m_window->startPcapReplay(capture.fileName());
     QCOMPARE(tabs->count(), initialTabCount + 1);
     QCOMPARE(tabs->currentIndex(), tabs->count() - 1);
+    auto *status = tabs->currentWidget()->findChild<ui::widgets::QConnectionStatusWidget *>();
+    QVERIFY(status);
+    QTRY_VERIFY_WITH_TIMEOUT(status->statusText().startsWith(QStringLiteral("Replay finished")), 5000);
     QAction theme;
     theme.setData(QStringLiteral("ibm_infowindow_ii"));
     QVERIFY(QMetaObject::invokeMethod(m_window, "onQuickThemeChosen", Q_ARG(QAction *, &theme)));
