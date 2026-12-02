@@ -131,6 +131,20 @@ class TestSignedNumericField : public QObject {
         QCOMPARE(sentField(10, 19).toHex(), QByteArray("f1f2f3f4f5f6") + expectedLastDigit);
     }
 
+    void autoEnterWaitsForSignedFieldExit() {
+        auto *screen = m_widget->screenBuffer();
+        screen->setFieldFFW(10, 19, 0x47, 0x80);
+        QSignalSpy input(m_widget, &Q5250ScreenWidget::inputReady);
+        type(10, 19, "1234567");
+        QCOMPARE(screen->cursorPosition(), QPoint(26, 10));
+        QCOMPARE(input.count(), 0);
+        m_widget->dispatchMappedAction(core::MappedAction::FieldMinus);
+        QCOMPARE(input.count(), 1);
+        const QByteArray response = input.at(0).at(0).toByteArray();
+        QCOMPARE(static_cast<quint8>(response.at(2)), quint8(0xf1));
+        QCOMPARE(response.mid(3).toHex(), QByteArray("110b14f1f2f3f4f5f6d7"));
+    }
+
     void signsAreNotTypedIntoDigits() {
         type(10, 19, "1-2+");
         QCOMPARE(fieldBytes(10, 19).left(2).toHex(), QByteArray("f1f2"));
