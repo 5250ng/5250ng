@@ -47,6 +47,7 @@ class TestPasteInputRules : public QObject {
     void duplicatingInDisallowedFieldRaisesError();
     void dupHonorsFieldExitRequiredAndAutoEnter();
     void dupKeepsSignedFieldSign();
+    void dupZeroFillsLeadingBlanks();
 
   private:
     // Input fields at row 3 col 10 and row 5 col 10, 5 characters each,
@@ -172,6 +173,7 @@ void TestPasteInputRules::shiftInsertDuplicatesThroughEndOfField() {
     QApplication::clipboard()->setText(QStringLiteral("paste text"));
     QTest::keyClick(m_widget, Qt::Key_Insert, Qt::ShiftModifier);
     QCOMPARE(buf->getFieldData(buf->getField(3, 10)).toHex(), QByteArray("c11c1c1c1c"));
+    QCOMPARE(buf->displayedCharacter(3, 11), uint8_t(0x5C));
     QVERIFY(buf->getField(3, 10).modified);
     QCOMPARE(buf->cursorPosition(), QPoint(10, 5));
     QTest::keyClick(m_widget, Qt::Key_V, Qt::ControlModifier);
@@ -220,6 +222,15 @@ void TestPasteInputRules::dupKeepsSignedFieldSign() {
     m_widget->moveCursor(3, 11);
     m_widget->dispatchMappedAction(core::MappedAction::Dup);
     QCOMPARE(buf->getFieldData(buf->getField(3, 10)).toHex(), QByteArray("401c1c1c60"));
+    QCOMPARE(buf->cursorPosition(), QPoint(10, 5));
+}
+
+void TestPasteInputRules::dupZeroFillsLeadingBlanks() {
+    setUpFields(0x55, 0x05);
+    auto *buf = m_widget->screenBuffer();
+    m_widget->moveCursor(3, 12);
+    m_widget->dispatchMappedAction(core::MappedAction::Dup);
+    QCOMPARE(buf->getFieldData(buf->getField(3, 10)).toHex(), QByteArray("f0f01c1c1c"));
     QCOMPARE(buf->cursorPosition(), QPoint(10, 5));
 }
 

@@ -1294,7 +1294,23 @@ void Q5250ScreenWidget::rightAdjustField(int row, int col) {
     }
 
     int dataLen = lastData - fieldStart + 1;
-    if (dataLen <= 0 || dataLen >= fieldEnd - fieldStart) return; // Nothing to adjust or already full
+    if (dataLen <= 0) return;
+
+    // Right-zero fields also zero-fill existing leading blanks when the
+    // last position already contains data (for example after Dup).
+    if (field.rightAdjust == 5) {
+        const int cols = m_screenBuffer->cols();
+        for (int addr = fieldStart; addr < lastData; ++addr) {
+            const int r = addr / cols;
+            const int c = addr % cols;
+            const uint8_t byte = m_screenBuffer->character(r, c);
+            if (byte != 0x40 && byte != 0x00)
+                break;
+            m_screenBuffer->writeChar(r, c, 0xF0);
+            m_screenBuffer->markFieldModified(r, c);
+        }
+    }
+    if (dataLen >= fieldEnd - fieldStart) return;
 
     // Fill character: EBCDIC '0' (0xF0) for zero-fill, EBCDIC space (0x40) for blank-fill
     uint8_t fillChar = (field.rightAdjust == 5) ? 0xF0 : 0x40;

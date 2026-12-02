@@ -89,7 +89,9 @@ uint8_t ScreenBuffer::displayedCharacter(int row, int col) const {
         return 0x40; // EBCDIC space
     }
     const ScreenCell &cell = m_buffer[index(row, col)];
-    return cell.attributes.nonDisplay ? 0x40 : cell.character;
+    if (cell.attributes.nonDisplay)
+        return 0x40;
+    return cell.character == 0x1C ? 0x5C : cell.character; // Display Dup as '*'.
 }
 
 CellAttributes ScreenBuffer::attributes(int row, int col) const {
