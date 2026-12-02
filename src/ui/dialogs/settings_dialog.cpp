@@ -33,14 +33,18 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QListWidget>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QtUiStyle/StyledMessageBox.h>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 
 SettingsDialog::SettingsDialog(QWidget *parent) : qt_ui_style::BaseFramelessDialog(parent) {
@@ -204,7 +208,22 @@ QWidget *SettingsDialog::buildProviderPage() {
     m_agentModelCombo = new QComboBox(page);
     m_agentModelCombo->setObjectName("agentModel");
     m_agentModelCombo->setInsertPolicy(QComboBox::NoInsert);
-    providerForm->addRow("Model:", m_agentModelCombo);
+    m_agentModelCombo->setEditable(true);
+    m_discoverModelsBtn = new QPushButton("Refresh Models", page);
+    m_discoverModelsBtn->setObjectName("refreshAgentModels");
+    auto *modelRow = new QHBoxLayout();
+    modelRow->addWidget(m_agentModelCombo, 1);
+    modelRow->addWidget(m_discoverModelsBtn);
+    auto *modelLabel = new QLabel("&Model", page);
+    modelLabel->setBuddy(m_agentModelCombo);
+    providerForm->addRow(modelLabel, modelRow);
+    m_discoveredModelsStatus = new QLabel(page);
+    m_discoveredModelsStatus->setObjectName("discoveredAgentModelStatus");
+    m_discoveredModelsStatus->setTextFormat(Qt::PlainText);
+    m_discoveredModelsStatus->setWordWrap(true);
+    m_discoveredModelsStatus->hide();
+    providerForm->addRow(m_discoveredModelsStatus);
+    m_modelNetwork = new QNetworkAccessManager(page);
     m_agentAuthTypeCombo = new QComboBox(page);
     m_agentAuthTypeCombo->addItem("API Key", static_cast<int>(agent::AuthType::ApiKey));
     m_agentAuthTypeCombo->addItem("OAuth (Browser Sign-in)", static_cast<int>(agent::AuthType::OAuth));
@@ -277,6 +296,9 @@ QWidget *SettingsDialog::buildProviderPage() {
     connect(m_agentAuthTypeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &SettingsDialog::onAgentAuthTypeChanged);
     connect(m_agentTestBtn, &QPushButton::clicked, this, &SettingsDialog::onAgentTestClicked);
+    connect(m_discoverModelsBtn, &QPushButton::clicked, this, &SettingsDialog::onDiscoverModelsClicked);
+    for (auto *input : {m_localServerUrlEdit, m_agentApiKeyEdit, m_oauthClientIdEdit, m_oauthTokenEndpointEdit})
+        connect(input, &QLineEdit::textChanged, this, &SettingsDialog::cancelModelDiscovery);
     connect(m_localServerUrlEdit, &QLineEdit::textChanged, m_localProviderError, &QLabel::hide);
     connect(m_agentModelCombo, &QComboBox::editTextChanged, m_localProviderError, &QLabel::hide);
     connect(m_oauthSignInBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignInClicked);
@@ -821,6 +843,7 @@ void SettingsDialog::onAgentProviderChanged(int index) {
     rememberProviderDraft();
     finishAgentTest();
     finishOAuthSignIn();
+    cancelModelDiscovery();
     m_currentProviderId = m_agentProviderCombo->itemData(index).toString();
     const bool openAi = m_currentProviderId == "openai";
     const bool local = m_currentProviderId == agent::kLocalProviderId;
@@ -833,7 +856,6 @@ void SettingsDialog::onAgentProviderChanged(int index) {
     m_agentApiKeyLabel->setText(local ? "API key (optional):" : "API key:");
 
     m_agentModelCombo->clear();
-    m_agentModelCombo->setEditable(local);
     if (openAi) {
         agent::OpenAiProvider provider;
         m_agentModelCombo->addItems(provider.availableModels());
@@ -849,16 +871,10 @@ void SettingsDialog::onAgentProviderChanged(int index) {
     }
     if (local) {
         m_localServerUrlEdit->setText(draft->serverUrl);
-        m_agentModelCombo->setEditText(draft->model);
-    } else {
-        const int modelIndex = m_agentModelCombo->findText(draft->model);
-        if (modelIndex >= 0) {
-            m_agentModelCombo->setCurrentIndex(modelIndex);
-        } else if (!draft->model.isEmpty()) {
-            m_agentModelCombo->addItem(draft->model);
-            m_agentModelCombo->setCurrentIndex(m_agentModelCombo->count() - 1);
-        }
     }
+    if (!draft->model.isEmpty() && m_agentModelCombo->findText(draft->model) < 0)
+        m_agentModelCombo->addItem(draft->model);
+    m_agentModelCombo->setCurrentText(draft->model);
 
     m_agentApiKeyEdit->setText(draft->apiKey);
     const int authIndex = m_agentAuthTypeCombo->findData(int(draft->authType));
@@ -877,6 +893,7 @@ void SettingsDialog::onAgentProviderChanged(int index) {
 }
 
 void SettingsDialog::onAgentAuthTypeChanged(int index) {
+    cancelModelDiscovery();
     const bool usesOAuth = m_currentProviderId != agent::kLocalProviderId &&
         m_agentAuthTypeCombo->itemData(index).toInt() == int(agent::AuthType::OAuth);
     m_apiKeyPage->setVisible(!usesOAuth);
@@ -899,6 +916,113 @@ bool SettingsDialog::validateLocalProvider() {
     QWidget *field = validUrl ? m_agentModelCombo->lineEdit() : m_localServerUrlEdit;
     field->setFocus();
     return false;
+}
+
+void SettingsDialog::onDiscoverModelsClicked() {
+    cancelModelDiscovery();
+    const auto showStatus = [this](const QString &status) {
+        m_discoveredModelsStatus->setText(status);
+        m_discoveredModelsStatus->show();
+    };
+
+    const QString providerId = m_currentProviderId;
+    const bool local = providerId == agent::kLocalProviderId;
+    const bool anthropic = providerId == QLatin1String("anthropic");
+    QUrl endpoint;
+    if (local) {
+        endpoint = agent::OpenAiProvider::localChatEndpoint(m_localServerUrlEdit->text());
+        if (endpoint.isEmpty()) {
+            showStatus(QStringLiteral("Enter a valid server URL to refresh models."));
+            return;
+        }
+        QString path = endpoint.path(QUrl::FullyEncoded);
+        path.chop(QStringView(u"/chat/completions").size());
+        endpoint.setPath(path + "/models", QUrl::StrictMode);
+    } else if (anthropic) {
+        endpoint = QUrl(QStringLiteral("https://api.anthropic.com/v1/models"));
+        QUrlQuery query;
+        query.addQueryItem("limit", "1000");
+        endpoint.setQuery(query);
+    } else {
+        endpoint = QUrl(QStringLiteral("https://api.openai.com/v1/models"));
+    }
+
+    QNetworkRequest request(endpoint);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    request.setTransferTimeout(15000);
+    if (anthropic)
+        request.setRawHeader("anthropic-version", "2023-06-01");
+    const auto authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
+    const QString apiKey = m_agentApiKeyEdit->text().trimmed();
+    if (!local && authType == agent::AuthType::OAuth) {
+        QDateTime expiresAt;
+        if (!savedTokenMatchesOAuthFields(providerId, expiresAt) ||
+            expiresAt <= QDateTime::currentDateTimeUtc()) {
+            showStatus(QStringLiteral("Sign in to refresh models."));
+            return;
+        }
+        agent::OAuthAuth auth(oauthFields(), providerId);
+        auth.loadFromStorage(/*enableRefresh*/ false);
+        auth.applyAuth(request);
+    } else if (!apiKey.isEmpty()) {
+        if (anthropic)
+            request.setRawHeader("x-api-key", apiKey.toUtf8());
+        else
+            request.setRawHeader("Authorization", ("Bearer " + apiKey).toUtf8());
+    } else if (!local) {
+        showStatus(QStringLiteral("Enter an API key to refresh models."));
+        return;
+    }
+
+    m_discoverModelsBtn->setEnabled(false);
+    showStatus(QStringLiteral("Refreshing models…"));
+    auto *reply = m_modelNetwork->get(request);
+    m_modelReply = reply;
+    constexpr qint64 maxResponseBytes = 4 * 1024 * 1024;
+    connect(reply, &QNetworkReply::readyRead, this, [reply] {
+        if (reply->bytesAvailable() > maxResponseBytes)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, showStatus] {
+        m_modelReply = nullptr;
+        m_discoverModelsBtn->setEnabled(true);
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            showStatus(QStringLiteral("Could not refresh models. %1").arg(reply->errorString()));
+            return;
+        }
+        const auto data = QJsonDocument::fromJson(reply->readAll()).object().value("data").toArray();
+        QStringList models;
+        for (const auto &entry : data) {
+            const auto id = entry.toObject().value("id").toString().trimmed();
+            if (!id.isEmpty())
+                models.append(id);
+        }
+        models.removeDuplicates();
+        if (models.isEmpty()) {
+            showStatus(QStringLiteral("The provider returned no model names."));
+            return;
+        }
+        const QString selected = m_agentModelCombo->currentText();
+        m_agentModelCombo->clear();
+        m_agentModelCombo->addItems(models);
+        if (!selected.isEmpty() && !models.contains(selected))
+            m_agentModelCombo->addItem(selected);
+        m_agentModelCombo->setCurrentText(selected.isEmpty() ? models.first() : selected);
+        showStatus(QStringLiteral("Loaded %1 models.").arg(models.size()));
+    });
+}
+
+void SettingsDialog::cancelModelDiscovery() {
+    m_discoveredModelsStatus->hide();
+    if (!m_modelReply)
+        return;
+    auto *reply = m_modelReply;
+    m_modelReply = nullptr;
+    reply->disconnect(this);
+    reply->abort();
+    reply->deleteLater();
+    m_discoverModelsBtn->setEnabled(true);
 }
 
 void SettingsDialog::onAgentTestClicked() {
@@ -1071,6 +1195,7 @@ bool SettingsDialog::savedTokenMatchesOAuthFields(const QString &providerId, QDa
 }
 
 void SettingsDialog::onOAuthSignInClicked() {
+    cancelModelDiscovery();
     if (m_activeOAuth) {
         finishOAuthSignIn();
         updateOAuthStatus();
@@ -1109,6 +1234,7 @@ void SettingsDialog::onOAuthSignInClicked() {
 }
 
 void SettingsDialog::onOAuthSignOutClicked() {
+    cancelModelDiscovery();
     QString providerId = m_agentProviderCombo->currentData().toString();
     finishOAuthSignIn();
     agent::TokenStorage::instance().clearTokens(providerId);
