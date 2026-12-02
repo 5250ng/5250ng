@@ -73,6 +73,7 @@ class TestAgentToolEscaping : public QObject {
     void sendKeysQuotedTextAndArrowKeys();
     void writeFileIsByteExact();
     void fileApprovalShowsAbsoluteTargetAndFullContent();
+    void creationApprovalCannotOverwriteAnExistingFile();
     void danglingFileDestinationIsRefused();
     void scriptPreviewPreservesWhitespace();
     void scriptPreviewUsesEditorTokenColors();
@@ -191,6 +192,32 @@ void TestAgentToolEscaping::writeFileIsByteExact() {
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
     QVERIFY(transcript->toPlainText().contains(content.chopped(1)));
+}
+
+void TestAgentToolEscaping::creationApprovalCannotOverwriteAnExistingFile() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath("new.txt");
+    const QJsonObject arguments{{"path", path}, {"content", "approved text"}};
+    emit m_provider->toolCallReceived({"pending-create", agent::kToolWriteFile,
+        QString::fromUtf8(QJsonDocument(arguments).toJson()), {}});
+    QVERIFY(m_provider->results.isEmpty());
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains("Create new file."));
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("other writer"), qint64(12));
+    file.close();
+    for (auto *button : m_panel->findChildren<QPushButton *>()) {
+        if (button->text() == "Write File")
+            button->click();
+    }
+    QCOMPARE(m_provider->results.size(), 1);
+    QVERIFY(!m_provider->results.first().success);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("other writer"));
 }
 
 void TestAgentToolEscaping::fileApprovalShowsAbsoluteTargetAndFullContent() {

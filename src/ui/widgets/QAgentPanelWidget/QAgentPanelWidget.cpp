@@ -1087,8 +1087,9 @@ void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
     }
 
     const QString requestedPath = QFileInfo(call.filePath()).absoluteFilePath();
+    const bool fileExisted = actualTarget.exists();
     QStringList details;
-    details << (actualTarget.exists()
+    details << (fileExisted
         ? QStringLiteral("Overwrite existing file (%1 bytes).").arg(actualTarget.size())
         : QStringLiteral("Create new file."));
     if (destination != requestedPath)
@@ -1110,16 +1111,16 @@ void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
         QStringLiteral("<span style='white-space:pre-wrap;'><b>Write file:</b> %1<br/>%2</span>")
             .arg(filePathForTranscript(requestedPath), details.join(QStringLiteral("<br/>"))));
     appendCollapsibleBlock("File content", call.fileContent());
-    queueFileApproval(call, destination, QStringLiteral("Write File"));
+    queueFileApproval(call, destination, QStringLiteral("Write File"), fileExisted);
 }
 
 void QAgentPanelWidget::queueFileApproval(const agent::ToolCall &call, const QString &path,
-                                          const QString &buttonText) {
+                                          const QString &buttonText, bool fileExisted) {
     QJsonObject arguments = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
     arguments["path"] = path;
     agent::ToolCall approvedCall = call;
     approvedCall.arguments = QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
-    m_pendingToolCall = PendingToolCall{approvedCall};
+    m_pendingToolCall = PendingToolCall{approvedCall, fileExisted};
 
     QObject::disconnect(m_acceptButton, &QAbstractButton::clicked, nullptr, nullptr);
     QObject::disconnect(m_cancelButton, &QAbstractButton::clicked, nullptr, nullptr);
@@ -1138,6 +1139,7 @@ void QAgentPanelWidget::onAcceptFileToolClicked() {
         return;
 
     const auto call = m_pendingToolCall->call;
+    const bool fileExisted = m_pendingToolCall->fileExisted;
     m_pendingToolCall.reset();
     m_toolCallBar->hide();
 
@@ -1147,6 +1149,8 @@ void QAgentPanelWidget::onAcceptFileToolClicked() {
     const QString currentPath = resolvedFileToolPath(path, write, error);
     if (!error.isEmpty() || currentPath != path || !agent::AgentConfig::instance().allowsFilePath(path)) {
         sendFileToolResult({call.id, false, QStringLiteral("The approved path changed or is no longer allowed.")});
+    } else if (write && QFileInfo::exists(path) != fileExisted) {
+        sendFileToolResult({call.id, false, QStringLiteral("The file changed after the write was proposed. Request a new approval.")});
     } else if (write) {
         sendFileToolResult(writeApprovedFile(call));
     } else if (call.name == agent::kToolListFiles) {

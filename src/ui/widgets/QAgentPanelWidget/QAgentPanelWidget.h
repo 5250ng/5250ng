@@ -86,7 +86,8 @@ class QAgentPanelWidget : public QWidget {
     void onReadFileToolCall(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
     void requestFileReadOrList(const agent::ToolCall &call, bool directory);
-    void queueFileApproval(const agent::ToolCall &call, const QString &path, const QString &buttonText);
+    void queueFileApproval(const agent::ToolCall &call, const QString &path, const QString &buttonText,
+                           bool fileExisted = false);
     void onAcceptFileToolClicked();
     void onCancelFileToolClicked();
     void sendFileToolResult(const agent::ToolResult &result);
@@ -139,6 +140,7 @@ class QAgentPanelWidget : public QWidget {
     // Pending tool call state
     struct PendingToolCall {
         agent::ToolCall call;
+        bool fileExisted = false;
     };
     std::optional<PendingToolCall> m_pendingToolCall;
 
