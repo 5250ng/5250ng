@@ -282,40 +282,10 @@ inline QJsonObject toolGetFieldAtSchema() {
 }
 
 // ---------------------------------------------------------------------------
-// connect — connect to an AS/400 host
+// Legacy MCP tool name retained for migration feedback
 // ---------------------------------------------------------------------------
 
 inline const QString kToolConnect = QStringLiteral("connect");
-
-inline const QString kToolConnectDescription = QStringLiteral(
-    "Connect to an AS/400 (IBM i) host via TN5250. "
-    "Creates a new terminal session and establishes the connection. "
-    "Returns when the connection is established and the terminal is ready.");
-
-inline QJsonObject toolConnectSchema() {
-    QJsonObject hostProp;
-    hostProp["type"] = "string";
-    hostProp["description"] = "Hostname or IP address of the AS/400 system";
-
-    QJsonObject portProp;
-    portProp["type"] = "integer";
-    portProp["description"] = "TCP port number (default 23)";
-
-    QJsonObject tlsProp;
-    tlsProp["type"] = "boolean";
-    tlsProp["description"] = "Use TLS/SSL encryption (default false)";
-
-    QJsonObject properties;
-    properties["hostname"] = hostProp;
-    properties["port"] = portProp;
-    properties["useTLS"] = tlsProp;
-
-    QJsonObject schema;
-    schema["type"] = "object";
-    schema["properties"] = properties;
-    schema["required"] = QJsonArray{"hostname"};
-    return schema;
-}
 
 // ---------------------------------------------------------------------------
 // login — auto-login to the AS/400 using username and password

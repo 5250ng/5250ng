@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "script_generator.h"
+#include "screen_context.h"
 #include "auth/auth_method.h"
 #include "provider.h"
 #include "providers/openai_provider.h"
@@ -51,14 +52,11 @@ void ScriptGeneratorSubagent::generate(const QString &task,
         return;
     }
 
-    QString userMessage = QStringLiteral("Task: %1").arg(task);
-    if (!screenContext.isEmpty()) {
-        userMessage += QStringLiteral(
-            "\n\nCurrent terminal screen:\n%1").arg(screenContext);
-    }
-    userMessage += QStringLiteral(
+    const QString request = QStringLiteral("Task: %1"
         "\n\nGenerate a 5250script that accomplishes this task. "
-        "Output ONLY the script code, no explanations.");
+        "Output ONLY the script code, no explanations.").arg(task);
+    const QString userMessage = userMessageWithScreen(request, screenContext);
+    promptTemplate += kUntrustedScreenInstructions;
 
     if (m_providerId == "anthropic") {
         sendAnthropicRequest(promptTemplate, userMessage);

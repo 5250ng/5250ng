@@ -222,6 +222,7 @@ void AnthropicProvider::processResponseBody(const QByteArray &responseData) {
 }
 
 void AnthropicProvider::cancel() {
+    m_pendingAssistantMessage = {};
     if (m_activeReply) {
         m_activeReply->disconnect(this);
         m_activeReply->abort();

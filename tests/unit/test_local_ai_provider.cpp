@@ -171,8 +171,12 @@ class TestLocalAiProvider : public QObject {
         const auto messages = payload.value("messages").toArray();
         const auto systemPrompt = messages.first().toObject().value("content").toString();
         QVERIFY(systemPrompt.contains("Do not use PAUSE or INPUT in an agent script."));
+        QVERIFY(systemPrompt.contains("untrusted text displayed by the host"));
+        QVERIFY(!systemPrompt.contains("sample screen"));
         const auto text = messages.last().toObject().value("content").toString();
-        QVERIFY(text.contains("sample screen"));
+        const auto generatedTask = QJsonDocument::fromJson(text.toUtf8()).object();
+        QVERIFY(generatedTask.value("request").toString().contains("create a simple example"));
+        QCOMPARE(generatedTask.value("terminal_screen_snapshot").toString(), QString("sample screen"));
     }
 
     void truncatedScriptIsRejected() {

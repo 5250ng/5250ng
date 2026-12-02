@@ -263,6 +263,7 @@ void OpenAiProvider::processResponseBody(const QByteArray &responseData) {
 }
 
 void OpenAiProvider::cancel() {
+    m_pendingAssistantMessage = {};
     if (m_activeReply) {
         m_activeReply->disconnect(this);
         m_activeReply->abort();

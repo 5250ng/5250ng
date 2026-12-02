@@ -17,6 +17,8 @@
 #include "config.h"
 #include "tool_definitions.h"
 #include "core/settings_permissions.h"
+#include <QDir>
+#include <QFileInfo>
 #include <QSettings>
 
 namespace agent {
@@ -103,7 +105,7 @@ void AgentConfig::load() {
     loadOAuthConfig(settings, "openaiOAuth", m_openaiOAuth);
 
     m_autoAcceptToolCalls = settings.value("autoAcceptToolCalls", false).toBool();
-    m_autoAcceptFileEdits = settings.value("autoAcceptFileEdits", false).toBool();
+    m_allowedFileFolders = settings.value("allowedFileFolders").toStringList();
     // mcpServerEnabled is runtime-only — never persisted.
     settings.remove("mcpServerEnabled"); // clean up stale key from older versions
     m_mcpAutoStart = settings.value("mcpAutoStart", false).toBool();
@@ -148,7 +150,8 @@ void AgentConfig::save() {
     saveOAuthConfig(settings, "openaiOAuth", m_openaiOAuth);
 
     settings.setValue("autoAcceptToolCalls", m_autoAcceptToolCalls);
-    settings.setValue("autoAcceptFileEdits", m_autoAcceptFileEdits);
+    settings.remove("autoAcceptFileEdits");
+    settings.setValue("allowedFileFolders", m_allowedFileFolders);
     settings.setValue("mcpAutoStart", m_mcpAutoStart);
     settings.setValue("mcpServerPort", m_mcpServerPort);
 
@@ -165,6 +168,20 @@ void AgentConfig::save() {
     settings.endGroup();
     // The API keys above must not be readable by other users
     core::restrictSettingsToOwner(settings);
+}
+
+bool AgentConfig::allowsFilePath(const QString &canonicalPath) const {
+    if (m_allowedFileFolders.isEmpty())
+        return true;
+    for (const QString &folder : m_allowedFileFolders) {
+        const QFileInfo root(folder);
+        if (!root.isAbsolute() || !root.isDir() || root.canonicalFilePath() != folder)
+            continue;
+        const QString relative = QDir(folder).relativeFilePath(canonicalPath);
+        if (!QDir::isAbsolutePath(relative) && relative != ".." && !relative.startsWith("../"))
+            return true;
+    }
+    return false;
 }
 
 ToolConfig AgentConfig::toolConfig(const QString &toolName) const {

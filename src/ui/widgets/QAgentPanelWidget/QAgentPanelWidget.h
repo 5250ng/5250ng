@@ -64,12 +64,14 @@ class QAgentPanelWidget : public QWidget {
 
   private:
     void setInputEnabled(bool enabled);
+    void cancelActiveWork();
     void applyProviderSettings();
     void submitMessage();
     void adjustFontSize(int delta);
     void showThinkingIndicator();
     void removeThinkingIndicator();
     void onToolCallReceived(const agent::ToolCall &call);
+    void onRunScriptToolCall(const agent::ToolCall &call);
     void onRunScriptClicked();
     void onCancelScriptClicked();
     void onScriptFinished(bool success, const QString &log);
@@ -84,8 +86,15 @@ class QAgentPanelWidget : public QWidget {
     void rebuildTranscript();
     void onReadFileToolCall(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
-    void onAcceptFileWriteClicked();
-    void onCancelFileWriteClicked();
+    void requestFileReadOrList(const agent::ToolCall &call, bool directory);
+    void queueFileApproval(const agent::ToolCall &call, const QString &path, const QString &buttonText,
+                           bool fileExisted = false);
+    void onAcceptFileToolClicked();
+    void onCancelFileToolClicked();
+    void sendToolResult(const agent::ToolResult &result);
+    agent::ToolResult readApprovedFile(const agent::ToolCall &call);
+    agent::ToolResult listApprovedFolder(const agent::ToolCall &call);
+    agent::ToolResult writeApprovedFile(const agent::ToolCall &call);
     void onReadScreenToolCall(const agent::ToolCall &call);
     void onListFilesToolCall(const agent::ToolCall &call);
     void onSendKeysToolCall(const agent::ToolCall &call);
@@ -101,6 +110,7 @@ class QAgentPanelWidget : public QWidget {
     void onReadRegionToolCall(const agent::ToolCall &call);
 
     QLabel *m_headerLabel;
+    QPushButton *m_stopButton;
     QPushButton *m_clearButton;
     QTextBrowser *m_chatHistory;
     QList<std::function<QString()>> m_transcriptEntries;
@@ -131,6 +141,7 @@ class QAgentPanelWidget : public QWidget {
     // Pending tool call state
     struct PendingToolCall {
         agent::ToolCall call;
+        bool fileExisted = false;
     };
     std::optional<PendingToolCall> m_pendingToolCall;
 
