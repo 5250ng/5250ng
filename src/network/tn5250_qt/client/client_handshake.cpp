@@ -125,6 +125,27 @@ void TN5250Client::sendNewEnviron(bool includeUser) {
     }
     m_deviceNameSent = true;
 
+    const auto appendUserVar = [&](const QByteArray &name, const QByteArray &value) {
+        negotiation.append(char(0x03));
+        negotiation.append(name);
+        negotiation.append(char(0x01));
+        negotiation.append(IBMRSeed::escapeNewEnviron(value));
+    };
+    if (isPrinterTerminal()) {
+        appendUserVar("IBMSENDCONFREC", "YES");
+        appendUserVar("IBMTRANSFORM", "0"); // Receive SCS, not device-specific data.
+        if (!m_printerIgcFeature.isEmpty())
+            appendUserVar("IBMIGCFEAT", m_printerIgcFeature);
+        negotiation.append(static_cast<uint8_t>(TelnetCommand::IAC));
+        negotiation.append(static_cast<uint8_t>(TelnetCommand::SE));
+        if (m_socket)
+            m_socket->write(negotiation);
+        return;
+    }
+    if (!m_associatedPrinter.isEmpty()) {
+        appendUserVar("IBMASSOCPRT", m_associatedPrinter.toLatin1());
+    }
+
     // IBMRSEED + IBMSUBSPW: password encryption (RFC 4777)
     bool encrypted = false;
     QByteArray clientSeed;

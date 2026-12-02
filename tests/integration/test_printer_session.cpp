@@ -1,0 +1,203 @@
+// 5250ng - A modern IBM TN5250 terminal emulator
+// Copyright (C) 2025-2026 Remi GASCOU (Podalirius)
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// with any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+#include "core/printing/scs_printer.h"
+#include "session/config.h"
+#include "ui/dialogs/printer_session_dialog.h"
+
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QtEndian>
+#include <QtTest/QtTest>
+
+using core::printing::ScsPrinter;
+
+namespace {
+
+QByteArray printRecord(const QByteArray &payload, uint8_t opcode = 1) {
+    auto record = QByteArray::fromHex("000012a001010a180001000000000000");
+    record[9] = static_cast<char>(opcode);
+    record.append(payload);
+    qToBigEndian<quint16>(static_cast<quint16>(record.size()), record.data());
+    return record;
+}
+
+void sendRecord(QTcpSocket *peer, QByteArray record) {
+    record.replace(QByteArray(1, char(0xff)), QByteArray(2, char(0xff)));
+    peer->write(record + QByteArray::fromHex("ffef"));
+}
+
+} // namespace
+
+class TestPrinterSession : public QObject {
+    Q_OBJECT
+  private slots:
+    void scsOrdersCanSpanRecordBoundaries() {
+        ScsPrinter printer(core::CodePage::ID::CP037);
+        const auto first = printer.receive(printRecord(QByteArray::fromHex("c1c205c30634")));
+        QVERIFY(first.error.isEmpty() && !first.complete);
+        const auto second = printer.receive(printRecord(QByteArray::fromHex("c004c40cc5")));
+        QVERIFY(second.error.isEmpty() && !second.complete);
+        const auto done = printer.receive(printRecord(QByteArray(1, '\0')));
+        QVERIFY(done.complete);
+        QCOMPARE(done.text, QStringLiteral("AB      C\n   D\fE"));
+        QCOMPARE(ScsPrinter::response(done.opcode, true), QByteArray::fromHex("000a12a0010204000001"));
+
+        const auto again = printer.receive(printRecord({}));
+        QVERIFY(again.error.isEmpty() && !again.complete);
+    }
+
+    void unsupportedOrClearedJobDoesNotBecomeOutput() {
+        ScsPrinter printer(core::CodePage::ID::CP037);
+        printer.receive(printRecord(QByteArray::fromHex("c103021b45")));
+        const auto unsupported = printer.receive(printRecord({}));
+        QVERIFY(!unsupported.complete && !unsupported.error.isEmpty());
+        QVERIFY(!ScsPrinter::response(unsupported.opcode, false).isEmpty());
+
+        printer.receive(printRecord(QByteArray::fromHex("c1")));
+        QCOMPARE(printer.receive(printRecord({}, 2)).opcode, 2);
+        QVERIFY(!printer.receive(printRecord({})).complete);
+        printer.receive(printRecord(QByteArray::fromHex("c2")));
+        QCOMPARE(printer.receive(printRecord({})).text, QStringLiteral("B"));
+    }
+
+    void doubleByteJobCanSplitACharacterAcrossRecords() {
+        if (!ScsPrinter::supportsDbcs("ibm-930"))
+            QSKIP("This build has no ICU IBM-930 converter");
+        ScsPrinter printer(core::CodePage::ID::CP037, "ibm-930");
+        printer.receive(printRecord(QByteArray::fromHex("c10e456245")));
+        printer.receive(printRecord(QByteArray::fromHex("660fc2")));
+        const auto done = printer.receive(printRecord({}));
+        QVERIFY(done.complete);
+        QCOMPARE(done.text, QStringLiteral("A日本B"));
+    }
+
+    void displayAssociatesAnExistingPrinterInNewEnviron() {
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setAssociatedPrinter(QStringLiteral(" p5250 "));
+        const session::SessionConfig copied(config);
+        session::SessionConfig reloaded;
+        QVERIFY(reloaded.fromJson(copied.toJson()));
+        QCOMPARE(reloaded.associatedPrinter(), QStringLiteral("P5250"));
+
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        tn5250::client::TN5250Client display;
+        display.setAssociatedPrinter(reloaded.associatedPrinter());
+        display.connectToHost(reloaded.hostname(), host.serverPort());
+        QTRY_VERIFY(host.hasPendingConnections());
+        auto *peer = host.nextPendingConnection();
+        peer->write(QByteArray::fromHex("fffd27fffa27010003fff0fffb19fffb00fffa1801fff0"));
+        QByteArray received;
+        QTRY_VERIFY(received.append(peer->readAll()).contains("IBMASSOCPRT\x01P5250"));
+        QVERIFY(!received.contains("IBMTRANSFORM"));
+        reloaded.setAssociatedPrinter(QStringLiteral("LONG-INVALID!"));
+        QVERIFY(reloaded.associatedPrinter().isEmpty());
+    }
+
+    void printerSessionWritesOnlyAfterHostCompletesTheJob_data() {
+        QTest::addColumn<int>("format");
+        QTest::addColumn<QString>("extension");
+        QTest::addColumn<bool>("doubleByte");
+        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false;
+        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false;
+        if (ScsPrinter::supportsDbcs("ibm-930"))
+            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true;
+    }
+
+    void printerSessionWritesOnlyAfterHostCompletesTheJob() {
+        QFETCH(int, format);
+        QFETCH(QString, extension);
+        QFETCH(bool, doubleByte);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        ui::dialogs::PrinterSessionDialog dialog(config);
+        dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+        auto *start = dialog.findChild<QPushButton *>("printerConnect");
+        auto *output = dialog.findChild<QComboBox *>("printerOutput");
+        auto *model = dialog.findChild<QComboBox *>("printerModel");
+        auto *folder = dialog.findChild<QLineEdit *>("printerDirectory");
+        auto *status = dialog.findChild<QLabel *>("printerStatus");
+        QVERIFY(start && output && model && folder && status);
+        start->click();
+        QCOMPARE(status->text(), QStringLiteral("Choose a writable output folder."));
+        output->setCurrentIndex(format);
+        if (doubleByte) {
+            const int japanese = model->findData(QByteArray("ibm-930"));
+            QVERIFY(japanese >= 0);
+            model->setCurrentIndex(japanese);
+        }
+        folder->setText(directory.path());
+        start->click();
+        QTRY_VERIFY(host.hasPendingConnections());
+        auto *peer = host.nextPendingConnection();
+        peer->write(QByteArray::fromHex("fffd27fffa27010003fff0fffb19fffb00fffa1801fff0"));
+        QByteArray received;
+        const auto readPeer = [&] {
+            received.append(peer->readAll());
+            return received;
+        };
+        QTRY_VERIFY(readPeer().contains(doubleByte ? "IBM-5553-B01" : "IBM-3812-1"));
+        QVERIFY(received.contains("IBMTRANSFORM\x01" "0"));
+        QVERIFY(received.contains("IBMSENDCONFREC\x01YES"));
+        QVERIFY(!received.contains("KBDTYPE"));
+        if (doubleByte)
+            QVERIFY(received.contains("IBMIGCFEAT\x01" "2424J0"));
+
+        const QByteArray confirmation = QByteArray::fromHex(
+            "004912a090000560060020c0003d0000c9f9f0f2e3c1d9c7c5e34040"
+            "d7c3d7d9c9d5e3c5d940") + QByteArray(35, '\0');
+        sendRecord(peer, confirmation);
+        QTRY_VERIFY(status->text().endsWith(QStringLiteral("PCPRINTER")));
+
+        sendRecord(peer, printRecord(QByteArray::fromHex(doubleByte ? "0e456245660f15" : "c8c5d3d3d615")));
+        const auto ack = QByteArray::fromHex("000a12a0010204000001ffef");
+        QTRY_COMPARE(readPeer().count(ack), 1);
+        const QDir outputDirectory(directory.path());
+        QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
+
+        sendRecord(peer, printRecord(QByteArray(1, '\0')));
+        QTRY_COMPARE(readPeer().count(ack), 2);
+        const auto files = outputDirectory.entryList({extension}, QDir::Files);
+        QCOMPARE(files.size(), 1);
+        QFile handle(outputDirectory.filePath(files.first()));
+        QVERIFY(handle.open(QIODevice::ReadOnly));
+        const auto content = handle.readAll();
+        if (format == 0)
+            QCOMPARE(content, doubleByte ? QStringLiteral("日本\n").toUtf8() : QByteArray("HELLO\n"));
+        else
+            QVERIFY(content.startsWith("%PDF-"));
+        start->click();
+        QCOMPARE(status->text(), QStringLiteral("Disconnected"));
+    }
+};
+
+QTEST_MAIN(TestPrinterSession)
+#include "test_printer_session.moc"

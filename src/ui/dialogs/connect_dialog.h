@@ -113,6 +113,7 @@ class ConnectDialog : public qt_ui_style::BaseFramelessDialog {
     QLineEdit *m_customDeviceEdit;   // Device type (only for "Custom device")
     QLabel *m_customDeviceLabel;     // Label for custom device type row
     QLineEdit *m_deviceNameEdit;     // Workstation name (DEVNAME)
+    QLineEdit *m_associatedPrinterEdit;
     QSpinBox *m_rowsSpin;
     QSpinBox *m_colsSpin;
     QComboBox *m_sessionCombo;

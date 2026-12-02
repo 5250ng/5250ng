@@ -85,6 +85,12 @@ class TN5250Client : public QObject {
     // Terminal type sent in TERMINAL_TYPE negotiation (e.g. "IBM-3179-2")
     void setTerminalType(const QString &type) { m_terminalType = type; }
     QString terminalType() const { return m_terminalType; }
+    bool isPrinterTerminal() const {
+        return m_terminalType == QStringLiteral("IBM-3812-1") ||
+               m_terminalType == QStringLiteral("IBM-5553-B01");
+    }
+    void setPrinterIgcFeature(const QByteArray &feature) { m_printerIgcFeature = feature; }
+    void setAssociatedPrinter(const QString &name) { m_associatedPrinter = name; }
 
     // Credentials for IBMRSEED password encryption (RFC 4777)
     void setCredentials(const QString &username, const QString &password);
@@ -200,6 +206,8 @@ class TN5250Client : public QObject {
     QSet<uint8_t> m_optionsHim;
     QSet<uint8_t> m_optionsUs;
     QString m_terminalType = QStringLiteral("IBM-3179-2");
+    QByteArray m_printerIgcFeature;
+    QString m_associatedPrinter;
     QString m_username;
     QString m_password;
     core::CodePage::ID m_codePage = core::CodePage::ID::CP037;

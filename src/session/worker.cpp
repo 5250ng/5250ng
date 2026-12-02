@@ -53,6 +53,7 @@ void Worker::start() {
 void Worker::createClientAndConnect() {
     m_client = new tn5250::client::TN5250Client(this);
     m_client->setDeviceName(m_config.deviceName());
+    m_client->setAssociatedPrinter(m_config.associatedPrinter());
     // Terminal type is the 5250 model identifier from the device type config
     QString termType = m_config.deviceType();
     if (termType.isEmpty()) {

@@ -1,0 +1,331 @@
+// 5250ng - A modern IBM TN5250 terminal emulator
+// Copyright (C) 2025-2026 Remi GASCOU (Podalirius)
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// with any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+#include "printer_session_dialog.h"
+#include "session/config.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPdfWriter>
+#include <QPrintDialog>
+#include <QPrinter>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSpinBox>
+#include <QUuid>
+#include <QVBoxLayout>
+#include <QtMath>
+
+namespace ui::dialogs {
+
+namespace {
+
+using State = tn5250::client::TN5250Client::ConnectionState;
+
+bool paintText(QPagedPaintDevice &device, int resolution, const QString &text) {
+    QPainter painter(&device);
+    if (!painter.isActive())
+        return false;
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setPointSize(10);
+    painter.setFont(font);
+    const QFontMetricsF metrics(painter.font(), &device);
+    const QSize area = device.pageLayout().paintRectPixels(resolution).size();
+    const int linesPerPage = qMax(1, qFloor(area.height() / metrics.lineSpacing()));
+    bool firstPage = true;
+    QStringList pages = text.split(QLatin1Char('\f'));
+    if (pages.size() > 1 && pages.last().isEmpty())
+        pages.removeLast();
+    for (const QString &page : pages) {
+        const auto lines = page.split(QLatin1Char('\n'));
+        for (qsizetype i = 0; i < lines.size(); ++i) {
+            const auto pageLine = i % linesPerPage;
+            if (pageLine == 0) {
+                if (!firstPage && !device.newPage())
+                    return false;
+                firstPage = false;
+            }
+            const qreal width = metrics.horizontalAdvance(lines[i]);
+            painter.save();
+            if (width > area.width())
+                painter.scale(area.width() / width, 1);
+            painter.drawText(QPointF(0, metrics.ascent() + pageLine * metrics.lineSpacing()), lines[i]);
+            painter.restore();
+        }
+    }
+    return painter.end();
+}
+
+} // namespace
+
+PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &defaults, QWidget *parent)
+    : QDialog(parent), m_client(this), m_startupTimer(this) {
+    setWindowTitle(tr("TN5250 Printer Session"));
+    setAttribute(Qt::WA_DeleteOnClose);
+
+    auto *layout = new QVBoxLayout(this);
+    m_fields = new QWidget(this);
+    layout->addWidget(m_fields);
+    auto *form = new QFormLayout(m_fields);
+    form->setContentsMargins(0, 0, 0, 0);
+
+    m_host = new QLineEdit(defaults.hostname(), m_fields);
+    m_host->setObjectName(QStringLiteral("printerHost"));
+    form->addRow(tr("&Host"), m_host);
+    m_port = new QSpinBox(m_fields);
+    m_port->setObjectName(QStringLiteral("printerPort"));
+    m_port->setRange(1, 65535);
+    m_port->setValue(defaults.port());
+    form->addRow(tr("&Port"), m_port);
+    m_tls = new QCheckBox(tr("Use TLS"), m_fields);
+    m_tls->setChecked(defaults.useTLS());
+    form->addRow(m_tls);
+
+    m_device = new QLineEdit(m_fields);
+    m_device->setMaxLength(10);
+    m_device->setPlaceholderText(tr("Assigned by the host"));
+    form->addRow(tr("De&vice name"), m_device);
+    m_model = new QComboBox(m_fields);
+    m_model->setObjectName(QStringLiteral("printerModel"));
+    m_model->addItem(tr("IBM 3812-1 (single-byte)"));
+    const auto addDoubleByte = [this](const QString &language, const QByteArray &encoding, const QByteArray &feature) {
+        if (!core::printing::ScsPrinter::supportsDbcs(encoding))
+            return;
+        m_model->addItem(tr("IBM 5553-B01 (%1)").arg(language), encoding);
+        m_model->setItemData(m_model->count() - 1, feature, Qt::UserRole + 1);
+    };
+    addDoubleByte(tr("Japanese"), "ibm-930", "2424J0");
+    addDoubleByte(tr("Korean"), "ibm-933", "2424K0");
+    addDoubleByte(tr("Traditional Chinese"), "ibm-937", "2424C0");
+    addDoubleByte(tr("Simplified Chinese"), "ibm-935", "2424S0");
+    form->addRow(tr("Printer &model"), m_model);
+
+    m_codePage = new QComboBox(m_fields);
+    for (const auto id : core::CodePage::supportedCodePages())
+        m_codePage->addItem(core::CodePage::codepageName(id), static_cast<int>(id));
+    m_codePage->setCurrentIndex(qMax(0, m_codePage->findData(static_cast<int>(defaults.codePage()))));
+    form->addRow(tr("&Code page"), m_codePage);
+    connect(m_model, &QComboBox::currentIndexChanged, this, [this](int index) {
+        m_codePage->setEnabled(index == 0);
+    });
+
+    m_destination = new QComboBox(m_fields);
+    m_destination->setObjectName(QStringLiteral("printerOutput"));
+    m_destination->addItem(tr("Text files"), int(Output::Text));
+    m_destination->addItem(tr("PDF files"), int(Output::Pdf));
+    m_destination->addItem(tr("System printer"), int(Output::Printer));
+    form->addRow(tr("&Output"), m_destination);
+    auto *folder = new QWidget(m_fields);
+    auto *folderLayout = new QHBoxLayout(folder);
+    folderLayout->setContentsMargins(0, 0, 0, 0);
+    m_directory = new QLineEdit(folder);
+    m_directory->setObjectName(QStringLiteral("printerDirectory"));
+    auto *browse = new QPushButton(tr("Browse…"), folder);
+    m_directory->setReadOnly(true);
+    folderLayout->addWidget(m_directory, 1);
+    folderLayout->addWidget(browse);
+    form->addRow(tr("&Folder"), folder);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getExistingDirectory(this, tr("Choose Print Output Folder"), m_directory->text());
+        if (!path.isEmpty())
+            m_directory->setText(QDir::toNativeSeparators(path));
+    });
+    connect(m_destination, &QComboBox::currentIndexChanged, this, [this, folder] {
+        folder->setEnabled(m_destination->currentData().toInt() != int(Output::Printer));
+    });
+
+    m_status = new QLabel(tr("Choose an output destination to start."), this);
+    m_status->setObjectName(QStringLiteral("printerStatus"));
+    m_status->setTextFormat(Qt::PlainText);
+    m_status->setWordWrap(true);
+    layout->addWidget(m_status);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    m_start = buttons->addButton(tr("Connect"), QDialogButtonBox::ActionRole);
+    m_start->setObjectName(QStringLiteral("printerConnect"));
+    connect(m_start, &QPushButton::clicked, this, [this] {
+        if (m_job) stop(); else start();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    m_startupTimer.setSingleShot(true);
+    m_startupTimer.setInterval(30000);
+    connect(&m_startupTimer, &QTimer::timeout, this, [this] {
+        stop();
+        m_status->setText(tr("The host did not confirm a printer session."));
+    });
+    connect(&m_client, &tn5250::client::TN5250Client::stateChanged, this, [this](State state) {
+        if (state == State::Connected)
+            m_startupTimer.start();
+        else if (state == State::Error || state == State::Disconnected)
+            stop();
+    });
+    connect(&m_client, &tn5250::client::TN5250Client::errorOccurred, m_status, &QLabel::setText);
+    connect(&m_client, &tn5250::client::TN5250Client::dataReceived, this,
+            &PrinterSessionDialog::receive, Qt::QueuedConnection);
+    connect(this, &QDialog::finished, this, &PrinterSessionDialog::stop);
+    resize(490, sizeHint().height());
+}
+
+PrinterSessionDialog::~PrinterSessionDialog() {
+    disconnect(&m_client, nullptr, this, nullptr);
+    stop();
+}
+
+void PrinterSessionDialog::start() {
+    const QString host = m_host->text().trimmed();
+    const QString device = m_device->text().trimmed().toUpper();
+    static const QRegularExpression name(QStringLiteral("^[A-Z$#@][A-Z0-9_$#@]{0,9}$"));
+    if (host.isEmpty() || (!device.isEmpty() && !name.match(device).hasMatch())) {
+        m_status->setText(tr("Enter a host and a valid printer device name, or leave the name blank."));
+        return;
+    }
+
+    m_output = static_cast<Output>(m_destination->currentData().toInt());
+    if (m_output == Output::Printer) {
+        m_printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
+        QPrintDialog selection(m_printer.get(), this);
+        selection.setOption(QAbstractPrintDialog::PrintToFile, false);
+        if (selection.exec() != QDialog::Accepted) {
+            m_printer.reset();
+            return;
+        }
+    } else {
+        const QFileInfo location(m_directory->text());
+        if (!location.isDir() || !location.isWritable() || m_directory->text().isEmpty()) {
+            m_status->setText(tr("Choose a writable output folder."));
+            return;
+        }
+        m_outputDirectory = location.canonicalFilePath();
+    }
+
+    const auto encoding = m_model->currentData().toByteArray();
+    const auto codePage = static_cast<core::CodePage::ID>(m_codePage->currentData().toInt());
+    m_job = std::make_unique<core::printing::ScsPrinter>(codePage, encoding);
+    m_jobsPrinted = 0;
+    m_start->setText(tr("Disconnect"));
+    m_fields->setEnabled(false);
+    m_status->setText(tr("Connecting to print device…"));
+    m_client.setKeepaliveInterval(0);
+    m_client.setDeviceName(device);
+    m_client.setCodePage(codePage);
+    m_client.setPrinterIgcFeature(m_model->currentData(Qt::UserRole + 1).toByteArray());
+    m_client.setTerminalType(encoding.isEmpty() ? QStringLiteral("IBM-3812-1") : QStringLiteral("IBM-5553-B01"));
+    m_client.connectToHost(host, static_cast<quint16>(m_port->value()), m_tls->isChecked());
+}
+
+void PrinterSessionDialog::stop() {
+    if (!m_job)
+        return;
+    m_job.reset();
+    m_printer.reset();
+    m_confirmed = false;
+    m_startupTimer.stop();
+    m_status->setText(tr("Disconnected"));
+    m_fields->setEnabled(true);
+    m_start->setText(tr("Connect"));
+    m_client.disconnectFromHost();
+}
+
+void PrinterSessionDialog::receive(const QByteArray &record) {
+    if (!m_job)
+        return;
+    if (!m_confirmed) {
+        // RFC 4777 §10. Printer sessions wait for a successful startup response.
+        static const auto header = QByteArray::fromHex("004912a0900005600600");
+        if (record.size() != 73 || !record.startsWith(header) ||
+            record.mid(12, 4) != QByteArray::fromHex("003d0000"))
+            return;
+        if (record.mid(16, 4) != QByteArray::fromHex("c9f9f0f2")) {
+            const core::CodePage codePage(core::CodePage::ID::CP037);
+            const auto reason = codePage.toUnicode(record.mid(16, 4));
+            stop();
+            m_status->setText(tr("The host declined the printer session (%1).").arg(reason));
+            return;
+        }
+        m_confirmed = true;
+        m_startupTimer.stop();
+        const core::CodePage codePage(core::CodePage::ID::CP037);
+        QString device = codePage.toUnicode(record.mid(28, 10)).trimmed();
+        device.remove(QChar(0));
+        m_status->setText(device.isEmpty() ? tr("Ready") : tr("Ready — %1").arg(device));
+        return;
+    }
+
+    const auto result = m_job->receive(record);
+    if (result.terminated) {
+        stop();
+        return;
+    }
+    QString error = result.error;
+    if (result.complete) {
+        error = writeJob(result.text);
+        if (error.isEmpty())
+            m_status->setText(tr("Completed print jobs: %1").arg(++m_jobsPrinted));
+    }
+    if (!error.isEmpty())
+        m_status->setText(error);
+    if (result.opcode)
+        m_client.sendRawData(core::printing::ScsPrinter::response(result.opcode, error.isEmpty()));
+}
+
+QString PrinterSessionDialog::writeJob(const QString &text) {
+    if (m_output == Output::Printer) {
+        m_printer->setDocName(tr("TN5250 Host Print Job"));
+        return paintText(*m_printer, m_printer->resolution(), text)
+            ? QString() : tr("The system printer could not complete the job.");
+    }
+
+    const auto filename = QStringLiteral("print-%1-%2.%3")
+        .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss")),
+             QUuid::createUuid().toString(QUuid::WithoutBraces),
+             m_output == Output::Text ? QStringLiteral("txt") : QStringLiteral("pdf"));
+    QSaveFile file(QDir(m_outputDirectory).filePath(filename));
+    if (!file.open(QIODevice::WriteOnly))
+        return tr("Could not open the print output file.");
+#ifndef Q_OS_WIN
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+        return tr("Could not protect the print output file.");
+#endif
+    bool written = false;
+    if (m_output == Output::Pdf) {
+        QPdfWriter pdf(&file);
+        pdf.setTitle(tr("TN5250 Host Print Job"));
+        pdf.setResolution(96);
+        pdf.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout::Millimeter);
+        written = paintText(pdf, pdf.resolution(), text);
+    } else {
+        const auto utf8 = text.toUtf8();
+        written = file.write(utf8) == utf8.size();
+    }
+    if (!written || !file.commit())
+        return tr("Could not save the print output file.");
+    return {};
+}
+
+} // namespace ui::dialogs

@@ -37,6 +37,7 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QKeyEvent>
 #include <QFrame>
 #include <QStandardPaths>
 #include <QShortcut>
@@ -633,6 +634,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
 
     // Keep overlay sized to terminalContainer
     session->terminalContainer->installEventFilter(this);
+    session->displayWidget->installEventFilter(this);
 
     const auto &viewOptions = config.viewOptions();
     // MCP-controlled sessions: read-only for user input, but MCP-injected
@@ -1407,6 +1409,7 @@ void MainWindow::syncSessionActions(Session *s) {
     updateKeypadActions();
     auto *display = s ? s->displayWidget : nullptr;
     syncHistoryActions(display);
+    m_printScreenAction->setEnabled(display != nullptr);
     auto set = [](QAction *action, bool enabled, bool checked) {
         if (!action) return;
         action->setEnabled(enabled);
@@ -1679,6 +1682,22 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
     // before setupUI() has created the tab widget.
     if (!m_tabWidget) {
         return MainWindowBase::eventFilter(obj, event);
+    }
+
+    if (event->type() == QEvent::KeyPress && event->spontaneous() && obj == m_displayWidget &&
+        m_activeIndex >= 0 && m_activeIndex < m_sessions.size()) {
+        const auto *session = m_sessions[m_activeIndex];
+        using State = tn5250::client::TN5250Client::ConnectionState;
+        const auto state = session->connectionStatus->state();
+        const auto *key = static_cast<QKeyEvent *>(event);
+        const auto mods = key->modifiers() &
+            (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+        if ((session->config.isReplay() || state == State::Disconnected || state == State::Error) &&
+            core::KeyboardMapping::instance().lookup(key->key(), mods) == core::MappedAction::Print) {
+            if (!key->isAutoRepeat())
+                onPrintScreen();
+            return true;
+        }
     }
 
     // Resize CRT overlay to match tab container; repaint bg image
