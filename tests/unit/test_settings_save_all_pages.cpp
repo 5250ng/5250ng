@@ -153,9 +153,12 @@ class TestSettingsSaveAllPages : public QObject {
             hints->unsetColorScheme();
             manager.setCurrentTheme(savedAppTheme());
         });
+        hints->setColorScheme(Qt::ColorScheme::Dark);
+        if (!QTest::qWaitFor([&] { return hints->colorScheme() == Qt::ColorScheme::Dark; }, 1000))
+            QSKIP("This platform plugin does not support a dark appearance override");
         hints->setColorScheme(Qt::ColorScheme::Light);
-        if (hints->colorScheme() != Qt::ColorScheme::Light)
-            QSKIP("This platform plugin does not accept a test color-scheme override");
+        if (!QTest::qWaitFor([&] { return hints->colorScheme() == Qt::ColorScheme::Light; }, 1000))
+            QSKIP("This platform plugin does not support a light appearance override");
         QVERIFY(manager.setCurrentTheme(automaticAppTheme()));
         QCOMPARE(manager.currentThemeName(), QStringLiteral("light"));
         hints->setColorScheme(Qt::ColorScheme::Dark);
