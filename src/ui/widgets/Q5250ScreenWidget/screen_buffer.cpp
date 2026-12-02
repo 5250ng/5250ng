@@ -122,7 +122,7 @@ void ScreenBuffer::setCursorVisible(bool visible) {
     }
 }
 
-void ScreenBuffer::setField(int row, int col, int length, bool protected_field) {
+void ScreenBuffer::setField(int row, int col, int length, bool protected_field, bool hasFormatWord) {
     if (!isValidPosition(row, col)) {
         return;
     }
@@ -146,6 +146,7 @@ void ScreenBuffer::setField(int row, int col, int length, bool protected_field) 
     field.length = length;
     field.protected_field = protected_field;
     field.modified = false;
+    field.hasFormatWord = hasFormatWord;
     m_fields.append(field);
     LOG_DEBUG(QString("[ScreenBuffer] setField: row=%1 col=%2 len=%3 protected=%4 (total fields=%5)")
         .arg(row).arg(col).arg(length).arg(protected_field).arg(m_fields.size()));
