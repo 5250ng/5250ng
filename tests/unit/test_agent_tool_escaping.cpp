@@ -120,7 +120,7 @@ agent::ToolResult TestAgentToolEscaping::runTool(const QString &name, const QJso
     const int before = m_provider->results.size();
     emit m_provider->toolCallReceived(call);
     for (QPushButton *b : m_panel->findChildren<QPushButton *>()) {
-        static const QStringList approve = {"Run Script", "Type Text", "Send Keys", "Write File", "Wait for Text"};
+        static const QStringList approve = {"Run Script", "Type Text", "Send Keys", "Write File"};
         if (approve.contains(b->text()) && b->isEnabled()) {
             b->click();
             break;
@@ -383,6 +383,9 @@ void TestAgentToolEscaping::waitForTextMatchesLiterally() {
         buf->writeChar(10, 2 + i, core::EBCDIC::charToEBCDIC(shown[i]));
     const agent::ToolResult r = runTool(agent::kToolWaitForText, {{"text", shown}, {"timeout", 2000}});
     QVERIFY2(r.success, qPrintable(r.output));
+    const auto invalid = runTool(agent::kToolWaitForText, {{"text", shown}, {"timeout", -1}});
+    QVERIFY(!invalid.success);
+    QVERIFY(invalid.output.contains("Timeout must be an integer"));
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
     QVERIFY(transcript->toPlainText().contains(

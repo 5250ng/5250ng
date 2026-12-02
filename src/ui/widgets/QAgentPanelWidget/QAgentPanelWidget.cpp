@@ -21,10 +21,12 @@
 #include "agent/auth/oauth_auth.h"
 #include "agent/config.h"
 #include "agent/markdown_converter.h"
+#include "agent/screen_context.h"
 #include "agent/script_generator.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
 #include "core/read_text_file.h"
+#include "core/script_config.h"
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
@@ -272,16 +274,13 @@ void QAgentPanelWidget::submitMessage() {
 
     setInputEnabled(false);
     showThinkingIndicator();
-    QString systemContext = agent::AgentConfig::instance().systemPrompt();
-    if (!m_screenContext.isEmpty()) {
-        systemContext += "\n\n--- 5250 screen when the user sent their message ---\n";
-        systemContext += "This is a snapshot. Use read_screen for the current screen if available.\n";
-        systemContext += m_screenContext;
-    }
+    const QString systemContext = agent::AgentConfig::instance().systemPrompt()
+        + agent::kUntrustedScreenInstructions;
+    const QString userMessage = agent::userMessageWithScreen(text, m_screenContext);
     if (ready) {
-        m_provider->sendMessage(text, systemContext);
+        m_provider->sendMessage(userMessage, systemContext);
     } else {
-        m_pendingAuthMessage = AuthenticatedMessage{text, systemContext};
+        m_pendingAuthMessage = AuthenticatedMessage{userMessage, systemContext};
         oauth->refreshAccessToken();
     }
 }
@@ -830,7 +829,8 @@ void QAgentPanelWidget::onRunScriptClicked() {
         onScriptFinished(false, "The terminal session is not connected.");
         return;
     }
-    if (m_displayWidget->keyboardState() == KeyboardState::ErrorLocked) {
+    if (m_pendingToolCall->call.name != agent::kToolWaitForText &&
+        m_displayWidget->keyboardState() == KeyboardState::ErrorLocked) {
         onScriptFinished(false, "The terminal keyboard is in an error state. Reset it and try again.");
         return;
     }
@@ -1640,11 +1640,10 @@ void QAgentPanelWidget::onMoveCursorToolCall(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
-    QString text = call.typeText(); // reuse "text" field accessor
-    QJsonObject obj = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
-    if (text.isEmpty())
-        text = obj.value("text").toString();
-    int timeout = obj.value("timeout").toInt(30000);
+    const QJsonObject args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    const QString text = args.value("text").toString();
+    const QJsonValue timeoutValue = args.value("timeout");
+    const int timeout = timeoutValue.isUndefined() ? 30000 : timeoutValue.toInt();
 
     if (text.isEmpty()) {
         if (m_provider) {
@@ -1660,12 +1659,14 @@ void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
         return;
     }
 
-    if (!m_displayWidget) {
+    if (!m_displayWidget || timeout < 1 || timeout > core::ScriptConfig::kMaxExpectTimeoutMs) {
         if (m_provider) {
             agent::ToolResult result;
             result.toolCallId = call.id;
             result.success = false;
-            result.output = "No terminal session available.";
+            result.output = !m_displayWidget ? QStringLiteral("No terminal session available.")
+                : QStringLiteral("Timeout must be an integer from 1 to %1 milliseconds.")
+                      .arg(core::ScriptConfig::kMaxExpectTimeoutMs);
             showThinkingIndicator();
             m_provider->sendToolResult(result);
         } else {
@@ -1688,27 +1689,11 @@ void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
 
     agent::ToolCall scriptCall;
     scriptCall.id = call.id;
-    scriptCall.name = agent::kToolRunScript;
-    QJsonObject args;
-    args["script"] = script;
-    scriptCall.arguments = QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact));
-
-    appendScriptBlock(script);
+    scriptCall.name = call.name;
+    scriptCall.arguments = QString::fromUtf8(
+        QJsonDocument(QJsonObject{{"script", script}}).toJson(QJsonDocument::Compact));
     m_pendingToolCall = PendingToolCall{scriptCall};
-
-    if (agent::AgentConfig::instance().autoAcceptToolCalls()) {
-        onRunScriptClicked();
-        return;
-    }
-
-    QObject::disconnect(m_acceptButton, &QAbstractButton::clicked, nullptr, nullptr);
-    QObject::disconnect(m_cancelButton, &QAbstractButton::clicked, nullptr, nullptr);
-    connect(m_acceptButton, &QPushButton::clicked, this, &QAgentPanelWidget::onRunScriptClicked, Qt::SingleShotConnection);
-    connect(m_cancelButton, &QPushButton::clicked, this, &QAgentPanelWidget::onCancelScriptClicked, Qt::SingleShotConnection);
-    m_acceptButton->setEnabled(true);
-    m_acceptButton->setText("Wait for Text");
-    m_cancelButton->setEnabled(true);
-    m_toolCallBar->setVisible(true);
+    onRunScriptClicked();
 }
 
 void QAgentPanelWidget::onGetScreenSizeToolCall(const agent::ToolCall &call) {
