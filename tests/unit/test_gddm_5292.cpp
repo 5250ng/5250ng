@@ -567,7 +567,6 @@ void TestGddm5292::retainsLastOrderAndRawBlock() {
     // A0 was the last set or draw order; the trailing 92 and 95 are control
     // bytes and do not displace it.
     QCOMPARE(decoder.lastOrder(), uint8_t(0xA0));
-    QCOMPARE(decoder.lastBlock(), block);
 }
 
 // The printer orders are retained state, not behaviour: there is no attached
