@@ -93,8 +93,10 @@ class SessionSettingsDialog : public QDialog {
     QWidget *buildBrightnessSection();
 
     void populateThemeDropdown();
-    void loadThemeToUI(const ui::themes::TerminalTheme &theme);
+    void loadThemeToUI(const ui::themes::TerminalTheme &theme,
+                       const ui::themes::TerminalTheme &rawTheme);
     ui::themes::TerminalTheme collectThemeFromUI() const;
+    ui::themes::TerminalTheme resolveThemeFromUI() const;
     void updatePreview();
     void updateContrastLabels();
     static double wcagContrastRatio(const QColor &fg, const QColor &bg);
@@ -103,6 +105,10 @@ class SessionSettingsDialog : public QDialog {
     QPushButton *createColorSwatch(const QString &objectName, const QColor &initial);
     void setSwatchColor(QPushButton *btn, const QColor &color);
     QColor swatchColor(QPushButton *btn) const;
+    QWidget *createOptionalColorControl(QPushButton *&swatch, const QString &name,
+                                        const QString &accessibleName);
+    void loadOptionalColor(QPushButton *swatch, const QColor &overrideColor);
+    QColor optionalColor(QPushButton *swatch) const;
 
     // Theme dropdown
     QLineEdit *m_themeFilter;
@@ -206,6 +212,7 @@ class SessionSettingsDialog : public QDialog {
 
     // Contrast ratio labels (color swatch -> label)
     QMap<QPushButton *, QLabel *> m_contrastLabels;
+    QMap<QPushButton *, QCheckBox *> m_colorOverrides;
 
     // Preview
     ThemePreviewWidget *m_preview;
@@ -215,6 +222,7 @@ class SessionSettingsDialog : public QDialog {
 
     // Current state
     QString m_currentThemeId;
+    QString m_parentThemeId;
     bool m_loading = false;
     bool m_themeEdited = false;
     QLabel *m_embeddedNote = nullptr;
