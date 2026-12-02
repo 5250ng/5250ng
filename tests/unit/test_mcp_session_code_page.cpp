@@ -37,6 +37,33 @@ class TestMcpSessionCodePage : public QObject {
     }
 
   private slots:
+    void sendKeysValidatesTheEntireSequenceBeforeSending() {
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        widget.screenBuffer()->setField(0, 0, 8, false);
+        widget.screenBuffer()->setCursorPosition(0, 0);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+
+        const auto bad = handler.callTool(agent::kToolSendKeys, {
+            {"session_id", info.sessionId}, {"keys", "\"A\" NOT-A-KEY"},
+        });
+        QVERIFY(bad.value("isError").toBool());
+        QVERIFY(text(bad).contains("Unknown key: NOT-A-KEY"));
+        QCOMPARE(widget.screenBuffer()->character(0, 0), uint8_t(0x40));
+
+        const auto ok = handler.callTool(agent::kToolSendKeys, {
+            {"session_id", info.sessionId}, {"keys", "right \"A\""},
+        });
+        QVERIFY2(!ok.value("isError").toBool(), qPrintable(text(ok)));
+        QCOMPARE(widget.screenBuffer()->character(0, 1), uint8_t(0xC1));
+    }
+
     void readsUseTheSessionsCodePage() {
         // The active tab is on CP037; this session is on CP273, where bytes
         // 4A 5A C0 are A, U and a with umlaut (CP037: cent, !, left brace;

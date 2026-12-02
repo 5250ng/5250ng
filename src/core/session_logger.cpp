@@ -90,7 +90,12 @@ void SessionLogger::logScreenTransition(const QString &screenText, int rows, int
 
     // Write screen content row by row
     for (int r = 0; r < rows && r * cols < screenText.size(); ++r) {
-        m_stream << screenText.mid(r * cols, cols) << Qt::endl;
+        QString line = screenText.mid(r * cols, cols);
+        for (auto &character : line) {
+            if (!character.isPrint())
+                character = QLatin1Char(' ');
+        }
+        m_stream << line << Qt::endl;
     }
 }
 
@@ -100,16 +105,13 @@ void SessionLogger::logKeystroke(const QString &description) {
 }
 
 void SessionLogger::logAIDKey(const QString &keyName) {
-    if (!m_active) return;
+    if (!m_active || m_verbosity < ScreensAndKeys) return;
     writeLine(QString("[AID] %1").arg(keyName));
 }
 
-void SessionLogger::logProtocolData(const QByteArray &data, bool inbound) {
+void SessionLogger::logProtocolData(qsizetype bytes, bool inbound) {
     if (!m_active || m_verbosity < FullProtocol) return;
-    writeLine(QString("[%1] %2 bytes: %3")
-        .arg(inbound ? "RECV" : "SEND")
-        .arg(data.size())
-        .arg(QString(data.toHex(' '))));
+    writeLine(QString("[%1] %2 bytes").arg(inbound ? "RECV" : "SEND").arg(bytes));
 }
 
 void SessionLogger::logEvent(const QString &event) {

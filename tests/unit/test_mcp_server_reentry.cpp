@@ -15,8 +15,10 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "mcp_test_transport.h"
+#include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include <QApplication>
 #include <QEventLoop>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTcpSocket>
@@ -36,6 +38,7 @@ class TestMcpServerReentry : public QObject {
         QVERIFY(server.start(0));
         const QByteArray sessionId = mcp_test::initialize(server);
         QVERIFY(!sessionId.isEmpty());
+        const QByteArray headers = mcp_test::requestHeaders(server, sessionId);
         QTcpSocket client;
         client.connectToHost(QHostAddress::LocalHost, server.port());
         QVERIFY(client.waitForConnected(5000));
@@ -48,13 +51,13 @@ class TestMcpServerReentry : public QObject {
                 return;
             if (++handled != 1)
                 return;
-            client.write(request(2, sessionId));
+            client.write(request(2, headers));
             client.flush();
             QEventLoop loop;
             QTimer::singleShot(400, &loop, &QEventLoop::quit);
             loop.exec();
         });
-        client.write(request(1, sessionId));
+        client.write(request(1, headers));
         QVERIFY(client.waitForBytesWritten(5000));
 
         QByteArray responses;
@@ -83,14 +86,15 @@ class TestMcpServerReentry : public QObject {
         QVERIFY(server.start(0));
         const QByteArray sessionId = mcp_test::initialize(server);
         QVERIFY(!sessionId.isEmpty());
+        const QByteArray headers = mcp_test::requestHeaders(server, sessionId);
         QTcpSocket client;
         client.connectToHost(QHostAddress::LocalHost, server.port());
         QVERIFY(client.waitForConnected(5000));
-        client.write(request(1, sessionId));
+        client.write(request(1, headers));
         QByteArray first = readResponses(client, 1);
         QVERIFY2(first.startsWith("HTTP/1.1 200"), first.constData());
         QVERIFY2(!first.contains("Connection: close"), first.constData());
-        client.write(request(2, sessionId));
+        client.write(request(2, headers));
         const QByteArray second = readResponses(client, 1);
         QVERIFY2(second.contains("\"id\":2"), second.constData());
         QCOMPARE(client.state(), QAbstractSocket::ConnectedState);
@@ -126,6 +130,7 @@ class TestMcpServerReentry : public QObject {
         QVERIFY(server.start(0));
         const QByteArray sessionId = mcp_test::initialize(server);
         QVERIFY(!sessionId.isEmpty());
+        const QByteArray headers = mcp_test::requestHeaders(server, sessionId);
         int handled = 0;
         connect(&server, &mcp::McpServer::requestLog, this, [&handled](const QString &entry) {
             if (entry.contains(QStringLiteral("-> ")))
@@ -136,8 +141,8 @@ class TestMcpServerReentry : public QObject {
         QVERIFY(client.waitForConnected(5000));
         const QByteArray body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
         client.write(head + "Content-Type: application/json\r\n"
-                     + mcp_test::sessionHeader(sessionId) + "Content-Length: "
-                     + QByteArray::number(body.size()) + "\r\n\r\n" + body + request(2, sessionId));
+                     + headers + "Content-Length: "
+                     + QByteArray::number(body.size()) + "\r\n\r\n" + body + request(2, headers));
         QTRY_COMPARE_WITH_TIMEOUT(client.state(), QAbstractSocket::UnconnectedState, 3000);
         const QByteArray reply = client.readAll();
         QVERIFY2(reply.startsWith("HTTP/1.1 200") && reply.contains("Connection: close"), reply.constData());
@@ -151,13 +156,14 @@ class TestMcpServerReentry : public QObject {
         QVERIFY(server.start(0));
         const QByteArray sessionId = mcp_test::initialize(server);
         QVERIFY(!sessionId.isEmpty());
+        const QByteArray headers = mcp_test::requestHeaders(server, sessionId);
         QTcpSocket client;
         client.connectToHost(QHostAddress::LocalHost, server.port());
         QVERIFY(client.waitForConnected(5000));
         const QByteArray body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
         client.write("POST /mcp HTTP/1.0\r\nHost: localhost\r\nConnection: keep-alive\r\n"
                      "Content-Type: application/json\r\n"
-                     + mcp_test::sessionHeader(sessionId) + "Content-Length: "
+                     + headers + "Content-Length: "
                      + QByteArray::number(body.size()) + "\r\n\r\n" + body);
         const QByteArray reply = readResponses(client, 1);
         QVERIFY2(reply.contains("\"id\":1") && !reply.contains("Connection: close"), reply.constData());
@@ -197,6 +203,7 @@ class TestMcpServerReentry : public QObject {
         QVERIFY(server.start(0));
         const QByteArray sessionId = mcp_test::initialize(server);
         QVERIFY(!sessionId.isEmpty());
+        const QByteArray headers = mcp_test::requestHeaders(server, sessionId);
 
         QTcpSocket silent;
         silent.connectToHost(QHostAddress::LocalHost, server.port());
@@ -215,7 +222,7 @@ class TestMcpServerReentry : public QObject {
             QTimer::singleShot(800, &loop, &QEventLoop::quit);
             loop.exec();
         });
-        client.write(request(5, sessionId));
+        client.write(request(5, headers));
         const QByteArray reply = readResponses(client, 1);
         QVERIFY2(reply.contains("\"id\":5"), reply.constData());
         QTRY_COMPARE_WITH_TIMEOUT(client.state(), QAbstractSocket::UnconnectedState, 3000);
@@ -233,7 +240,114 @@ class TestMcpServerReentry : public QObject {
         QCOMPARE(client.state(), QAbstractSocket::ConnectedState);
     }
 
+    void cancellationIsScopedToTypedRequestIdsAndProtocolPeers() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        ui::widgets::Q5250ScreenWidget firstTerminal;
+        ui::widgets::Q5250ScreenWidget secondTerminal;
+        QList<ui::widgets::Q5250ScreenWidget *> terminals{&firstTerminal, &secondTerminal};
+        connect(&server, &mcp::McpServer::createSessionRequested, this,
+                [&server, &terminals](const QString &id) {
+            server.onSessionCreated(id, terminals.takeFirst());
+        });
+        const auto firstPeer = mcp_test::initialize(server);
+        const auto secondPeer = mcp_test::initialize(server);
+        QVERIFY(!firstPeer.isEmpty() && !secondPeer.isEmpty());
+        const QString firstId = createTerminal(server, firstPeer);
+        const QString secondId = createTerminal(server, secondPeer);
+        QVERIFY(!firstId.isEmpty() && !secondId.isEmpty());
+
+        int started = 0;
+        connect(&server, &mcp::McpServer::requestLog, this, [&started](const QString &entry) {
+            if (entry.contains("-> tools/call: run_5250script"))
+                ++started;
+        });
+        QTcpSocket firstSocket;
+        QTcpSocket secondSocket;
+        for (auto *socket : {&firstSocket, &secondSocket}) {
+            socket->connectToHost(QHostAddress::LocalHost, server.port());
+            QVERIFY(socket->waitForConnected(5000));
+        }
+        const auto firstHeaders = mcp_test::requestHeaders(server, firstPeer);
+        firstSocket.write(postRequest("[" + scriptCall(firstId, 17) +
+            R"(,{"jsonrpc":"2.0","id":18,"method":"ping"}])", firstHeaders));
+        secondSocket.write(postRequest(scriptCall(secondId, 17),
+                          mcp_test::requestHeaders(server, secondPeer)));
+        QTRY_COMPARE(started, 2);
+
+        const QByteArray wrongType =
+            R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"17"}})";
+        QVERIFY(mcp_test::post(server, wrongType, firstPeer).startsWith("HTTP/1.1 202"));
+        QCOMPARE(firstSocket.bytesAvailable(), qint64(0));
+        const QByteArray cancel =
+            R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":17}})";
+        QVERIFY(mcp_test::post(server, cancel, secondPeer).startsWith("HTTP/1.1 202"));
+        const auto secondReply = readResponses(secondSocket, 1);
+        QVERIFY(secondReply.startsWith("HTTP/1.1 202"));
+        QVERIFY(!secondReply.contains("jsonrpc"));
+        QCOMPARE(firstSocket.bytesAvailable(), qint64(0));
+
+        QVERIFY(mcp_test::post(server, cancel, firstPeer).startsWith("HTTP/1.1 202"));
+        const auto firstReply = readResponses(firstSocket, 1);
+        QVERIFY(firstReply.startsWith("HTTP/1.1 200"));
+        QVERIFY(firstReply.contains("\"id\":18"));
+        QVERIFY(!firstReply.contains("\"id\":17"));
+
+        // A late duplicate cancellation is harmless. Another tool can use
+        // the terminal as soon as the stopped script releases it.
+        QVERIFY(mcp_test::post(server, cancel, firstPeer).startsWith("HTTP/1.1 202"));
+        const auto read = mcp_test::post(server, toolCall(19, "read_screen", {{"session_id", firstId}}),
+                                         firstPeer);
+        QVERIFY(read.contains("\"isError\":false"));
+    }
+
+    void closingTerminalStopsItsScriptPromptly() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        ui::widgets::Q5250ScreenWidget terminal;
+        connect(&server, &mcp::McpServer::createSessionRequested, this,
+                [&server, &terminal](const QString &id) { server.onSessionCreated(id, &terminal); });
+        const auto peer = mcp_test::initialize(server);
+        QVERIFY(!peer.isEmpty());
+        const auto terminalId = createTerminal(server, peer);
+        QVERIFY(!terminalId.isEmpty());
+        QTcpSocket socket;
+        socket.connectToHost(QHostAddress::LocalHost, server.port());
+        QVERIFY(socket.waitForConnected(5000));
+        bool started = false;
+        connect(&server, &mcp::McpServer::requestLog, this, [&started](const QString &entry) {
+            if (entry.contains("-> tools/call: run_5250script"))
+                started = true;
+        });
+        socket.write(postRequest(scriptCall(terminalId, 7), mcp_test::requestHeaders(server, peer)));
+        QTRY_VERIFY(started);
+        const auto close = mcp_test::post(server, toolCall(8, "close_session", {{"session_id", terminalId}}),
+                                          peer);
+        QVERIFY(close.contains("\"isError\":false"));
+        const auto reply = readResponses(socket, 1);
+        QVERIFY(reply.contains("\"isError\":true"));
+        QVERIFY(reply.contains("Terminal session was closed during script execution."));
+    }
+
   private:
+    static QByteArray toolCall(int id, const QString &name, const QJsonObject &arguments) {
+        return QJsonDocument(QJsonObject{
+            {"jsonrpc", "2.0"}, {"id", id}, {"method", "tools/call"},
+            {"params", QJsonObject{{"name", name}, {"arguments", arguments}}},
+        }).toJson(QJsonDocument::Compact);
+    }
+
+    static QString createTerminal(mcp::McpServer &server, const QByteArray &peer) {
+        const auto reply = mcp_test::post(server, toolCall(3, "create_session", {{"hostname", "127.0.0.1"}}),
+                                          peer);
+        const QRegularExpression id(QStringLiteral("session_id: ([a-z0-9-]+)"));
+        return id.match(QString::fromUtf8(reply)).captured(1);
+    }
+
+    static QByteArray scriptCall(const QString &terminalId, int id) {
+        return toolCall(id, "run_5250script", {{"session_id", terminalId}, {"script", "WAIT 30000"}});
+    }
+
     // Read until `count` complete responses (by Content-Length) arrived
     static QByteArray readResponses(QTcpSocket &client, int count) {
         QByteArray data;
@@ -259,11 +373,15 @@ class TestMcpServerReentry : public QObject {
         return data;
     }
 
-    static QByteArray request(int id, const QByteArray &sessionId) {
+    static QByteArray request(int id, const QByteArray &headers) {
         const QByteArray body =
             QString("{\"jsonrpc\":\"2.0\",\"id\":%1,\"method\":\"ping\"}").arg(id).toUtf8();
+        return postRequest(body, headers);
+    }
+
+    static QByteArray postRequest(const QByteArray &body, const QByteArray &headers) {
         return "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
-               + mcp_test::sessionHeader(sessionId) + "Content-Length: " + QByteArray::number(body.size())
+               + headers + "Content-Length: " + QByteArray::number(body.size())
                + "\r\n\r\n" + body;
     }
 };

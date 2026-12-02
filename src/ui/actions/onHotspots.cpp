@@ -20,5 +20,6 @@ void MainWindow::onToggleHotspots() {
     if (m_displayWidget) {
         m_displayWidget->toggleHotspots();
         m_hotspotsAction->setChecked(m_displayWidget->hotspotsEnabled());
+        persistViewOption(&session::SessionViewOptions::hotspots, m_displayWidget->hotspotsEnabled());
     }
 }

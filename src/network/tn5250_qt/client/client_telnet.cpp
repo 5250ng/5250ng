@@ -118,6 +118,8 @@ void TN5250Client::flushRecord() {
                            "using the record boundary at %1 bytes").arg(record.size()));
     }
     m_recordBuffer.clear();
+    if (processStartupResponse(record))
+        return;
     logger::Logger::instance()->debug(
         QString("[TN5250->Client]: Received %1 bytes of application data")
             .arg(record.size())
@@ -489,7 +491,8 @@ void TN5250Client::sendRawData(const QByteArray &data) {
     escaped.append(static_cast<uint8_t>(TelnetCommand::IAC));
     escaped.append(static_cast<uint8_t>(TelnetCommand::EOR));
 
-    m_socket->write(escaped);
+    if (m_socket->write(escaped) == escaped.size())
+        emit applicationBytesQueued(data.size());
 }
 
 void TN5250Client::sendGDS(uint8_t flagsHi, uint8_t opcode, const QByteArray &payload) {

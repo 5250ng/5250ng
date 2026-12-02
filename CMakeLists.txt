@@ -41,6 +41,27 @@ endif()
 # Build options
 option(BUILD_TESTS "Build unit and integration tests" ON)
 
+option(REGENERATE_CODEPAGE_TABLES "Generate SBCS tables from ICU during the build" OFF)
+if(REGENERATE_CODEPAGE_TABLES)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    find_program(UCONV_EXECUTABLE uconv)
+    find_program(ICONV_EXECUTABLE iconv)
+    if(NOT UCONV_EXECUTABLE OR NOT ICONV_EXECUTABLE)
+        message(FATAL_ERROR "Regenerating code pages requires ICU uconv and iconv")
+    endif()
+    set(CODEPAGE_TABLE_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/generated/codepage_tables.inc")
+    add_custom_command(
+        OUTPUT "${CODEPAGE_TABLE_INCLUDE}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_codepage_tables.py"
+                --output "${CODEPAGE_TABLE_INCLUDE}"
+                --uconv "${UCONV_EXECUTABLE}" --iconv "${ICONV_EXECUTABLE}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_codepage_tables.py"
+        VERBATIM
+    )
+    add_compile_definitions(GENERATED_CODEPAGE_TABLES="${CODEPAGE_TABLE_INCLUDE}")
+endif()
+
 # Keep release bundles runnable on currently supported Intel and Apple Silicon
 # Macs.  Callers can override this when targeting a different deployment
 # baseline.
@@ -60,14 +81,14 @@ find_package(Qt6 REQUIRED COMPONENTS
     Network
 )
 
-find_package(QtUiStyle 0.1.1 CONFIG QUIET)
+find_package(QtUiStyle 0.1.2 CONFIG QUIET)
 if(NOT TARGET QtUiStyle::Dialogs)
     include(FetchContent)
     set(QT_UI_STYLE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(QT_UI_STYLE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(QtUiStyle
         GIT_REPOSITORY https://github.com/5250ng/qt-ui-style.git
-        GIT_TAG b8c9eebac2e59e6086660ecfb81d23756662131c # 0.1.1 restore icon fix
+        GIT_TAG 8b1bdf2b9c698d0e08886271fbf0c0d37bd6c9ca # QtUiStyle 0.1.2
     )
     FetchContent_MakeAvailable(QtUiStyle)
 endif()
@@ -114,9 +135,12 @@ add_subdirectory(libs/5250script)
 
 # Source files organized by layer
 set(CORE_SOURCES
+    src/core/read_text_file.cpp
+    src/core/read_text_file.h
     src/core/ebcdic.cpp
     src/core/ebcdic.h
     src/core/codepage.cpp
+    ${CODEPAGE_TABLE_INCLUDE}
     src/core/codepage.h
     src/core/aid_key_map.h
     src/core/keyboard_encoder.cpp
@@ -309,6 +333,8 @@ set(UI_SOURCES
     src/ui/widgets/QCRTOverlayWidget/QCRTOverlayWidget.h
     src/ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.cpp
     src/ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.h
+    src/ui/widgets/QReplayControls.cpp
+    src/ui/widgets/QReplayControls.h
     src/ui/widgets/QVirtualKeyboardWidget/QVirtualKeyboardWidget.cpp
     src/ui/widgets/QVirtualKeyboardWidget/QVirtualKeyboardWidget.h
     # dialogs
@@ -357,7 +383,6 @@ set(UI_SOURCES
     src/ui/actions/onCurrentTabChanged.cpp
     src/ui/actions/onDisconnect.cpp
     src/ui/actions/onLogMessage.cpp
-    src/ui/actions/onNewSession.cpp
     src/ui/actions/onOpenSettings.cpp
     src/ui/actions/onQuickOpenChanged.cpp
     src/ui/actions/onQuickTheme.cpp
@@ -385,6 +410,7 @@ set(UI_SOURCES
     src/ui/setup/setupUI.cpp
     src/ui/widgets/popup_choice_filter.h
     src/ui/setup/setupMenuBar.cpp
+    src/ui/setup/setupKeypadBar.cpp
     src/ui/setup/setupStatusBar.cpp
 )
 
@@ -646,6 +672,16 @@ if(BUILD_TESTS)
     target_link_libraries(test_start_field PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_start_field COMMAND test_start_field)
+
+    add_executable(test_extended_attributes
+        tests/unit/test_extended_attributes.cpp
+        src/ui/rendering/tn5250_command_handler.cpp
+        src/ui/rendering/tn5250_stream_renderer.cpp
+        src/ui/dialogs/pc_command_confirm_dialog.cpp
+    )
+    target_link_libraries(test_extended_attributes PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_extended_attributes COMMAND test_extended_attributes)
 
     # STRPCCMD on unattended (read-only) sessions (issue #251)
     add_executable(test_strpccmd_unattended
@@ -1197,6 +1233,20 @@ if(BUILD_TESTS)
         target_compile_definitions(test_reconnect_keeps_tab PRIVATE HAVE_QT6_SSL)
     endif()
     add_test(NAME test_reconnect_keeps_tab COMMAND test_reconnect_keeps_tab)
+
+    add_executable(test_pcap_replay_controls
+        tests/integration/test_pcap_replay_controls.cpp
+        resources/resources.qrc
+        ${UI_SOURCES}
+        ${AGENT_SOURCES}
+    )
+    target_link_libraries(test_pcap_replay_controls PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    target_include_directories(test_pcap_replay_controls PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    if(HAVE_QT6_SSL)
+        target_compile_definitions(test_pcap_replay_controls PRIVATE HAVE_QT6_SSL)
+    endif()
+    add_test(NAME test_pcap_replay_controls COMMAND test_pcap_replay_controls)
 
     # Edited built-in terminal themes (issue #287)
     add_executable(test_edited_builtin_theme

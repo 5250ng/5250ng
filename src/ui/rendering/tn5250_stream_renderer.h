@@ -37,6 +37,7 @@ class TN5250StreamRenderer {
      * @param data Display orders and EBCDIC data bytes (already stripped of GDS/ESC framing).
      */
     void render(const QByteArray &data);
+    void resolveDisplayAttributes();
 
   private:
     ui::widgets::Q5250ScreenWidget *m_widget;

@@ -51,6 +51,7 @@ class TestQueryReply : public QObject {
         QCOMPARE((at(44) << 8) | at(45), 256);            // maximum input fields
         QCOMPARE(at(49), quint8(0x05));                   // capabilities incl. Cursor Select
         QCOMPARE(at(50), quint8(0x11));
+        QCOMPARE(at(51), quint8(0x05));                   // extended primary and foreground
         // No enhanced 5250 user interface level is announced
         QCOMPARE(at(53), quint8(0x00));
         QCOMPARE(at(54), quint8(0x00));
@@ -62,7 +63,7 @@ class TestQueryReply : public QObject {
             "000088003ad970800600010100"
             "00000000000000000000000000000000"
             "01f5f2f5f1f0f1f1"
-            "020000002424000100000000051100000000000000000000");
+            "020000002424000100000000051105000000000000000000");
         QCOMPARE(expected.size(), 61);
         QCOMPARE(r.toHex(), expected.toHex());
     }

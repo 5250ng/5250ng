@@ -16,9 +16,11 @@
 
 #include "logger/logger.h"
 #include "mcp_test_transport.h"
+#include <QJsonDocument>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTcpSocket>
+#include <QTemporaryFile>
 #include <QtTest/QtTest>
 
 // Regression test for issue #435: the request log line carried the
@@ -38,6 +40,31 @@ class TestMcpLogEscaping : public QObject {
 
   private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+
+    void fileContentsStayOutOfTheRequestLog() {
+        QTemporaryFile file;
+        QVERIFY(file.open());
+        const QByteArray text = "synthetic file content marker";
+        QCOMPARE(file.write(text), text.size());
+        QVERIFY(file.flush());
+        file.close();
+
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        const auto sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        QSignalSpy spy(&server, &mcp::McpServer::requestLog);
+        const auto request = QJsonDocument(QJsonObject{
+            {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+            {"params", QJsonObject{
+                {"name", "read_file"}, {"arguments", QJsonObject{{"path", file.fileName()}}},
+            }},
+        }).toJson(QJsonDocument::Compact);
+        QVERIFY(mcp_test::post(server, request, sessionId).contains(text));
+        QCOMPARE(spy.size(), 2);
+        for (const auto &entry : spy)
+            QVERIFY(!entry.first().toString().contains(QString::fromUtf8(text)));
+    }
 
     void toolNameIsEscaped() {
         mcp::McpServer server;

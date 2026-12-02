@@ -15,7 +15,9 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "agent/config.h"
+#include "core/keyboard_mapping.h"
 #include "session/config.h"
+#include "session/manager.h"
 #include "ui/main_window.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
@@ -24,7 +26,9 @@
 #include <QDialog>
 #include <QEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
@@ -33,6 +37,8 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolBar>
+#include <QUuid>
 #include <QtTest/QtTest>
 
 namespace {
@@ -169,6 +175,419 @@ class TestMenuCheckState : public QObject {
         QVERIFY(!importHistory->isEnabled());
         QAction *hotspots = action(window, "&Hotspots");
         QVERIFY(hotspots && !hotspots->isEnabled());
+    }
+
+    void operatorInformationReflectsLiveSessionState() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+
+        MainWindow window;
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        config.setCodePage(core::CodePage::ID::CP273);
+        config.setDeviceName(QStringLiteral("REQUESTED"));
+        window.autoConnect(config);
+        QTRY_VERIFY(host.hasPendingConnections());
+        auto *peer = host.nextPendingConnection();
+        peer->write(QByteArray::fromHex("fffa2701fff0fffb19fffb00fffa1801fff0"));
+
+        auto *state = window.findChild<QLabel *>("oiaState");
+        auto *codePage = window.findChild<QLabel *>("oiaCodePage");
+        auto *device = window.findChild<QLabel *>("oiaDevice");
+        auto *system = window.findChild<QLabel *>("oiaSystemName");
+        auto *cursor = window.findChild<QLabel *>("oiaCursor");
+        auto *tls = window.findChild<QToolButton *>("oiaTls");
+        auto *screen = window.findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(state && codePage && device && system && cursor && tls && screen);
+        QCOMPARE(codePage->text(), QStringLiteral("CP 273"));
+        QTRY_COMPARE(device->text(), QStringLiteral("Device REQUESTED (requested)"));
+        QCOMPARE(state->text(), QStringLiteral("X CLOCK"));
+        QVERIFY(system->isHidden());
+        QVERIFY(tls->isHidden());
+
+        const QByteArray confirmation = QByteArray::fromHex(
+            "004912a090000560060020c0003d0000c9f9f0f2e3c1d9c7c5e34040"
+            "d8d7c1c4c5e5f0f0f0f1") + QByteArray(35, '\0');
+        peer->write(confirmation + QByteArray::fromHex("ffef"));
+        QTRY_COMPARE(device->text(), QStringLiteral("Device QPADEV0001"));
+        QCOMPARE(state->text(), QStringLiteral("SA"));
+        QCOMPARE(system->text(), QStringLiteral("TARGET"));
+
+        screen->moveCursor(4, 19);
+        QCOMPARE(cursor->text(), QStringLiteral("05/020"));
+        screen->setMessageWaiting(true);
+        screen->setInsertMode(true);
+        QVERIFY(state->text().contains("MW") && state->text().contains("INS"));
+        screen->dispatchMappedAction(core::MappedAction::Enter);
+        QVERIFY(state->text().contains("X CLOCK") && !state->text().contains("INS"));
+        screen->setKeyboardState(ui::widgets::KeyboardState::Locked);
+        QVERIFY(state->text().contains("X SYSTEM") && !state->text().contains("X CLOCK"));
+
+        screen->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        screen->dispatchCharacter('a'); // A display with no editable fields is protected.
+        QVERIFY(state->text().contains("X ERR 0005"));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
+        QTRY_VERIFY(!state->text().contains("SA") && !state->text().contains("X"));
+        QVERIFY(device->isHidden() && system->isHidden() && tls->isHidden());
+    }
+
+    void operatorInformationUsesOnlyTheCurrentHostPresentation() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+
+        MainWindow window;
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        config.setAutoReconnect(true);
+        config.setAutoReconnectDelaySeconds(1);
+        window.autoConnect(config);
+        QTRY_VERIFY(host.hasPendingConnections());
+        auto *firstPeer = host.nextPendingConnection();
+        const auto negotiation = QByteArray::fromHex("fffb19fffb00fffa1801fff0");
+        firstPeer->write(negotiation);
+
+        auto *state = window.findChild<QLabel *>("oiaState");
+        auto *system = window.findChild<QLabel *>("oiaSystemName");
+        auto *screen = window.findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(state && system && screen);
+        QTRY_COMPARE(state->text(), QStringLiteral("X CLOCK"));
+        QVERIFY(system->isHidden());
+
+        auto writeScreen = [screen](QTcpSocket *peer, int row, const QString &text) {
+            // Output Only, followed by WTD with ordinary display data.
+            QByteArray record = QByteArray::fromHex("000012a000000400000204110000110101");
+            record[15] = static_cast<char>(row);
+            record.append(screen->codePage().fromUnicode(text));
+            record[1] = static_cast<char>(record.size());
+            peer->write(record + QByteArray::fromHex("ffef"));
+        };
+        writeScreen(firstPeer, 2, QStringLiteral("System . . . . : FIRST"));
+        QTRY_COMPARE(system->text(), QStringLiteral("FIRST"));
+        QCOMPARE(state->text(), QStringLiteral("SA"));
+
+        screen->setKeyboardState(ui::widgets::KeyboardState::Locked);
+        QVERIFY(state->text().contains("X SYSTEM"));
+        screen->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        screen->setErrorLineRow(1);
+        screen->dispatchCharacter('a');
+        QVERIFY(state->text().contains("X ERR 0005"));
+        firstPeer->disconnectFromHost();
+        QTRY_COMPARE(state->text(), QString());
+        QVERIFY(system->isHidden());
+
+        QTRY_VERIFY(host.hasPendingConnections());
+        auto *nextPeer = host.nextPendingConnection();
+        nextPeer->write(negotiation);
+        QTRY_COMPARE(state->text(), QStringLiteral("X CLOCK"));
+        QVERIFY(system->isHidden());
+
+        writeScreen(nextPeer, 1, QStringLiteral("Welcome"));
+        QTRY_COMPARE(state->text(), QStringLiteral("SA"));
+        QVERIFY(system->isHidden());
+        writeScreen(nextPeer, 2, QStringLiteral("System . . . . : SECOND"));
+        QTRY_COMPARE(system->text(), QStringLiteral("SECOND"));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
+    }
+
+    void savedDisplayTogglesSurviveReopeningTheProfile() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        int connections = 0;
+        connect(&host, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = host.nextPendingConnection()) {
+                ++connections;
+                socket->write(QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+            }
+        });
+
+        const QString name = QStringLiteral("view-options-") +
+            QUuid::createUuid().toString(QUuid::WithoutBraces);
+        session::SessionConfig config;
+        config.setName(name);
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        session::SessionManager manager;
+        QVERIFY(manager.saveSession(config));
+        const auto removeProfile = qScopeGuard([&] { manager.deleteSession(name); });
+
+        const QStringList firstTabToggles{
+            "&Hotspots", "Show &cursor rules", "Show &field protection",
+            "Show cell &grid", "&Agent Panel", "&Read-Only Screen",
+        };
+        QHash<QString, bool> expected;
+        {
+            MainWindow window;
+            window.autoConnect(config);
+            QTRY_COMPARE_WITH_TIMEOUT(connections, 1, 15000);
+            window.autoConnect(config);
+            QTRY_COMPARE_WITH_TIMEOUT(connections, 2, 15000);
+            auto *tabs = window.findChild<QTabWidget *>();
+            QVERIFY(tabs);
+            QCOMPARE(tabs->count(), 2);
+
+            // Simulate an edit from another dialog after both tabs opened.
+            auto edited = config;
+            edited.setUsername(QStringLiteral("PROFILEEDIT"));
+            QVERIFY(manager.saveSession(edited));
+
+            tabs->setCurrentIndex(0);
+            for (const QString &label : firstTabToggles) {
+                auto *toggle = action(window, label);
+                QVERIFY(toggle && toggle->isEnabled());
+                expected[label] = !toggle->isChecked();
+                toggle->trigger();
+                QCOMPARE(toggle->isChecked(), expected.value(label));
+            }
+
+            // The second tab's live state is independent. Saving one of
+            // its toggles must also leave the first tab's saved toggles alone.
+            tabs->setCurrentIndex(1);
+            QVERIFY(!action(window, "Show &cursor rules")->isChecked());
+            QVERIFY(!action(window, "&Read-Only Screen")->isChecked());
+            auto *inputFields = action(window, "Show &input fields");
+            QVERIFY(inputFields && !inputFields->isChecked());
+            inputFields->trigger();
+            expected[inputFields->text()] = true;
+            while (tabs->count() > 0)
+                QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0)));
+        }
+
+        session::SessionConfig loaded;
+        QVERIFY(manager.loadSession(name, loaded));
+        QCOMPARE(loaded.username(), QStringLiteral("PROFILEEDIT"));
+        MainWindow reopened;
+        reopened.autoConnect(loaded);
+        QTRY_COMPARE_WITH_TIMEOUT(connections, 3, 15000);
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+            auto *toggle = action(reopened, it.key());
+            QVERIFY2(toggle && toggle->isEnabled(), qPrintable(it.key()));
+            QCOMPARE(toggle->isChecked(), it.value());
+        }
+    }
+
+    void sessionMenuGroupsConnectionActionsAndKeepsBothShortcuts() {
+        MainWindow window;
+        QMenu *sessionMenu = nullptr;
+        QMenu *fileMenu = nullptr;
+        for (auto *menu : window.findChildren<QMenu *>()) {
+            if (menu->title() == "&Session") sessionMenu = menu;
+            if (menu->title() == "&File") fileMenu = menu;
+        }
+        QVERIFY(sessionMenu && fileMenu);
+        auto *connectAction = action(window, "&Connect...");
+        QVERIFY(connectAction);
+        QVERIFY(sessionMenu->actions().contains(connectAction));
+        QVERIFY(!fileMenu->actions().contains(connectAction));
+        QVERIFY(!sessionMenu->actions().contains(action(window, "&New")));
+        for (auto binding : QKeySequence::keyBindings(QKeySequence::New))
+            QVERIFY(connectAction->shortcuts().contains(binding));
+        for (auto binding : QKeySequence::keyBindings(QKeySequence::AddTab))
+            QVERIFY(connectAction->shortcuts().contains(binding));
+        for (const QString &label : {QStringLiteral("&Disconnect"), QStringLiteral("&Reconnect"),
+                                     QStringLiteral("&Duplicate Session"), QStringLiteral("&Read-Only Screen"),
+                                     QStringLiteral("Edit Saved &Sessions...")}) {
+            auto *item = action(window, label);
+            QVERIFY2(item && sessionMenu->actions().contains(item), qPrintable(label));
+        }
+
+        bool editing = false;
+        QTimer::singleShot(0, &window, [&editing] {
+            auto *dialog = qobject_cast<ConnectDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            editing = dialog->windowTitle() == "Edit Saved Sessions";
+            for (auto *button : dialog->findChildren<QPushButton *>()) {
+                if (button->text() == "Connect")
+                    editing &= button->isHidden();
+            }
+            dialog->reject();
+        });
+        QTimer::singleShot(2000, &window, [] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                dialog->reject();
+        });
+        action(window, "Edit Saved &Sessions...")->trigger();
+        QVERIFY(editing);
+        QCOMPARE(window.findChild<QTabWidget *>()->count(), 0);
+    }
+
+    void historyActionsFollowTheActiveTabAndAvailablePositions() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        int connections = 0;
+        connect(&host, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = host.nextPendingConnection()) {
+                ++connections;
+                socket->write(QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+            }
+        });
+
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *back = action(window, "History &Back");
+        auto *forward = action(window, "History &Forward");
+        auto *exit = action(window, "&Exit History");
+        QVERIFY(back && forward && exit);
+        QVERIFY(!back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+
+        auto &mapping = core::KeyboardMapping::instance();
+        for (auto *action : {back, forward, exit}) {
+            QCOMPARE(action->shortcut().count(), 1);
+            const auto shortcut = action->shortcut()[0];
+            QCOMPARE(mapping.lookup(shortcut.key(), shortcut.keyboardModifiers()),
+                     core::MappedAction::None);
+        }
+
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        window.autoConnect(config);
+        QTRY_COMPARE_WITH_TIMEOUT(connections, 1, 15000);
+        window.autoConnect(config);
+        QTRY_COMPARE_WITH_TIMEOUT(connections, 2, 15000);
+
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        QCOMPARE(tabs->count(), 2);
+        auto *terminal = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(terminal);
+        tabs->setCurrentIndex(0);
+        auto render = [terminal](uint8_t value) {
+            terminal->beginHostScreenUpdate();
+            terminal->screenBuffer()->writeChar(0, 0, value);
+            terminal->endHostScreenUpdate();
+        };
+        render(0xC1);
+        QVERIFY(!back->isEnabled()); // The only snapshot represents the live screen.
+        render(0xC2);
+        QVERIFY(back->isEnabled());
+        QVERIFY(!forward->isEnabled() && !exit->isEnabled());
+
+        tabs->setCurrentIndex(1);
+        QVERIFY(!back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+        tabs->setCurrentIndex(0);
+        window.activateWindow();
+        terminal->setFocus();
+        QTRY_VERIFY(terminal->hasFocus());
+        const auto backShortcut = back->shortcut()[0];
+        QTest::keyClick(terminal, backShortcut.key(), backShortcut.keyboardModifiers());
+        QTRY_VERIFY(terminal->isViewingHistory());
+        QVERIFY(!back->isEnabled()); // Oldest snapshot.
+        QVERIFY(forward->isEnabled() && exit->isEnabled());
+        forward->trigger();
+        QVERIFY(!terminal->isViewingHistory());
+        QVERIFY(back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+
+        back->trigger();
+        exit->trigger();
+        QVERIFY(!terminal->isViewingHistory());
+        QVERIFY(back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+        while (tabs->count() > 0)
+            QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0)));
+        QVERIFY(!back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+    }
+
+    void keypadBarRoutesActionsAndRestoresConfiguration() {
+        using Keyboard = ui::widgets::KeyboardState;
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        {
+            MainWindow window;
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            auto *bar = window.findChild<QToolBar *>("keypadBar");
+            auto *toggle = window.findChild<QAction *>("showKeypadBar");
+            auto *showPF24 = window.findChild<QAction *>("showKeypadPF24");
+            QVERIFY(bar && toggle && showPF24);
+            QVERIFY(bar->isMovable() && bar->isFloatable());
+            QVERIFY(bar->isHidden() && !toggle->isChecked());
+            QCOMPARE(bar->actions().size(), 34);
+            toggle->trigger();
+            QTRY_VERIFY(!bar->isHidden() && toggle->isChecked());
+            QCOMPARE(window.toolBarArea(bar), Qt::BottomToolBarArea);
+
+            auto *enter = bar->findChild<QAction *>("keypadEnter");
+            auto *pf24 = bar->findChild<QAction *>("keypadPF24");
+            auto *attn = bar->findChild<QAction *>("keypadAttn");
+            auto *sysReq = bar->findChild<QAction *>("keypadSysReq");
+            auto *reset = bar->findChild<QAction *>("keypadReset");
+            auto *help = bar->findChild<QAction *>("keypadHelp");
+            QVERIFY(enter && pf24 && attn && sysReq && reset && help);
+            QVERIFY(!enter->isEnabled());
+
+            session::SessionConfig config;
+            config.setHostname(QStringLiteral("127.0.0.1"));
+            config.setPort(host.serverPort());
+            window.autoConnect(config);
+            QTRY_VERIFY(host.hasPendingConnections());
+            auto *peer = host.nextPendingConnection();
+            QVERIFY(!enter->isEnabled());
+            peer->write(QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+            QTRY_VERIFY(enter->isEnabled());
+            auto *screen = window.findChild<ui::widgets::Q5250ScreenWidget *>();
+            QVERIFY(screen);
+            QSignalSpy sent(screen, &ui::widgets::Q5250ScreenWidget::inputReady);
+            QVERIFY(pf24->isEnabled());
+            pf24->trigger();
+            QCOMPARE(sent.size(), 1);
+            QCOMPARE(sent.takeFirst().at(0).toByteArray(), QByteArray::fromHex("0101bc"));
+            QVERIFY(!enter->isEnabled() && !pf24->isEnabled());
+            QVERIFY(attn->isEnabled() && sysReq->isEnabled() && !reset->isEnabled());
+
+            screen->setKeyboardState(Keyboard::ErrorLocked);
+            QVERIFY(help->isEnabled() && reset->isEnabled() && !sysReq->isEnabled());
+            reset->trigger();
+            QCOMPARE(screen->keyboardState(), Keyboard::Unlocked);
+            QVERIFY(enter->isEnabled());
+            screen->setReadOnly(true);
+            QVERIFY(!enter->isEnabled() && !attn->isEnabled());
+            screen->setReadOnly(false);
+            QVERIFY(enter->isEnabled());
+
+            const auto updateHostScreen = [screen](uint8_t character) {
+                screen->beginHostScreenUpdate();
+                screen->screenBuffer()->writeChar(0, 0, character);
+                screen->endHostScreenUpdate();
+            };
+            updateHostScreen(0xc1);
+            updateHostScreen(0xc2);
+            screen->historyBack();
+            QVERIFY(screen->isViewingHistory() && !enter->isEnabled());
+            screen->exitHistoryView();
+            QVERIFY(enter->isEnabled());
+
+            auto *enterButton = bar->widgetForAction(enter);
+            QVERIFY(enterButton && enterButton->isVisible());
+            QTest::mouseClick(enterButton, Qt::LeftButton);
+            QCOMPARE(sent.size(), 1);
+            QCOMPARE(sent.takeFirst().at(0).toByteArray(), QByteArray::fromHex("0101f1"));
+
+            QVERIFY(showPF24->isChecked() && pf24->isVisible());
+            showPF24->trigger();
+            QVERIFY(!pf24->isVisible() && !showPF24->isChecked());
+            window.addToolBar(Qt::LeftToolBarArea, bar);
+            QCOMPARE(window.toolBarArea(bar), Qt::LeftToolBarArea);
+            auto *disconnect = action(window, "&Disconnect");
+            QVERIFY(disconnect && disconnect->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
+            QTRY_VERIFY(!disconnect->isEnabled());
+            QVERIFY(!enter->isEnabled());
+            QVERIFY(window.close());
+        }
+
+        MainWindow restored;
+        restored.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&restored));
+        auto *bar = restored.findChild<QToolBar *>("keypadBar");
+        const auto *showPF24 = restored.findChild<QAction *>("showKeypadPF24");
+        QVERIFY(bar && showPF24);
+        QCOMPARE(restored.toolBarArea(bar), Qt::LeftToolBarArea);
+        QVERIFY(!bar->isHidden() && !showPF24->isChecked());
+        const auto *pf24 = bar->findChild<QAction *>("keypadPF24");
+        QVERIFY(pf24 && !pf24->isVisible());
     }
 
     void mcpListenFailureClearsCheckedState() {

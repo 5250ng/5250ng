@@ -41,10 +41,18 @@ struct CellAttributes {
           protected_field(false), modified(false), nonDisplay(false), colSep(false) {}
 };
 
+// Positional extended character buffer entries, independent of character writes.
+struct ExtendedAttributes {
+    uint8_t primary = 0;
+    uint8_t foreground = 0;
+    uint8_t ideographic = 0;
+};
+
 // Screen cell containing character and attributes
 struct ScreenCell {
     uint8_t character; // EBCDIC character
     CellAttributes attributes;
+    ExtendedAttributes extended;
 
     ScreenCell() : character(0x40) {} // Default to EBCDIC space
 };

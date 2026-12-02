@@ -15,16 +15,33 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "tn5250_command_handler.h"
+#include "display_attributes.h"
 #include "tn5250/start_field.h"
 #include "core/codepage.h"
 #include "logger/logger.h"
 #include "tn5250/protocol_constants.h"
 #include "ui/dialogs/pc_command_confirm_dialog.h"
 #include <QApplication>
+#include <algorithm>
+#include <vector>
 
 namespace ui::rendering {
 
 namespace {
+
+void appendExtendedAttributes(QByteArray &data, uint8_t prefix,
+                              const ui::widgets::ExtendedAttributes &extended) {
+    const auto append = [&](uint8_t type, uint8_t value) {
+        if (value) {
+            data.append(static_cast<char>(prefix));
+            data.append(static_cast<char>(type));
+            data.append(static_cast<char>(value));
+        }
+    };
+    append(kExtendedPrimary, extended.primary);
+    append(kExtendedForeground, extended.foreground);
+    append(kExtendedIdeographic, extended.ideographic);
+}
 
 // A Begin Graphics byte is meaningful only where a 5250 display order may
 // begin. IBM i precedes Read Status graphics blocks with SBA/SF orders that
@@ -338,14 +355,15 @@ void TN5250CommandHandler::onClearScreenRequested() {
     // CMD_CLEAR_UNIT semantics): the host uses it to leave 132-column
     // mode, so the buffer geometry must follow or the session stays
     // stuck at 27x132 (issue #213).  setScreenSize() clears the buffer.
-    m_displayWidget->setScreenSize(24, 80);
+    const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(80, 24);
+    m_displayWidget->setScreenSize(size.height(), size.width());
     m_displayWidget->screenBuffer()->notifyCursor();
     m_displayWidget->setCursorBlinkRate(0);
 }
 
 void TN5250CommandHandler::onKeyboardUnlockRequested() {
     logger::Logger::instance()->debug("CommandHandler: Keyboard unlock requested by host");
-    if (m_displayWidget && m_displayWidget->isVisible()) {
+    if (!m_replayMode && m_displayWidget && m_displayWidget->isVisible()) {
         m_displayWidget->setFocus();
     }
 }
@@ -503,7 +521,7 @@ void TN5250CommandHandler::processDeferredCC2(uint8_t cc2) {
                 }
             }
         }
-        if (m_displayWidget->isVisible())
+        if (!m_replayMode && m_displayWidget->isVisible())
             m_displayWidget->setFocus();
     }
     // 0x10: Turn on cursor blink (cursor visible and blinking)
@@ -556,7 +574,14 @@ void TN5250CommandHandler::onRollRequested(uint8_t topRow, uint8_t botRow,
         return;
     }
     m_displayWidget->hideOperatorErrorLine();
-    m_displayWidget->screenBuffer()->scrollRegion(topRow, botRow, lines, up);
+    auto *screen = m_displayWidget->screenBuffer();
+    const auto &cells = screen->cells();
+    const bool hasExtendedAttributes = std::any_of(cells.cbegin(), cells.cend(), [](const auto &cell) {
+        return cell.extended.primary || cell.extended.foreground;
+    });
+    screen->scrollRegion(topRow, botRow, lines, up);
+    if (m_renderer && hasExtendedAttributes)
+        m_renderer->resolveDisplayAttributes();
     m_displayWidget->showOperatorErrorLine();
     logger::Logger::instance()->debug(
         QString("CommandHandler: Roll %1 rows=%2-%3 lines=%4")
@@ -692,6 +717,7 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
         out.append(static_cast<char>(1));
         for (int c = 0; c < cols; ++c) {
             const auto &cell = screen->cell(r, c);
+            appendExtendedAttributes(out, ORDER_WEA, cell.extended);
             const uint8_t marker = cell.attributes.markerByte;
             if (const auto *field = fieldAt[r * cols + c]) {
                 out.append(static_cast<char>(ORDER_SF));
@@ -706,8 +732,8 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
             } else if (marker) {
                 out.append(static_cast<char>(marker));
             } else {
-                // Coerce control-range data to a space to keep WTD well-formed.
-                out.append(static_cast<char>(cell.character < 0x40 ? 0x40 : cell.character));
+                // Null is valid display data; other control-range bytes would be orders.
+                out.append(static_cast<char>(cell.character && cell.character < 0x40 ? 0x40 : cell.character));
             }
         }
     }
@@ -729,7 +755,8 @@ void TN5250CommandHandler::onClearScreenAlternateRequested() {
     }
     m_displayWidget->clearICAddress();
     m_displayWidget->setCmdKeyMask(0, 0, 0);
-    m_displayWidget->setScreenSize(27, 132);
+    const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(132, 27);
+    m_displayWidget->setScreenSize(size.height(), size.width());
     if (m_displayWidget->screenBuffer()) {
         m_displayWidget->screenBuffer()->clear();
     }
@@ -787,9 +814,23 @@ void TN5250CommandHandler::onInviteReceived() {
     // Invite unlocks the keyboard for user input
     m_displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
     m_displayWidget->setCursorBlinkRate(250);
-    if (m_displayWidget->isVisible())
+    if (!m_replayMode && m_displayWidget->isVisible())
         m_displayWidget->setFocus();
     LOG_DEBUG("CommandHandler: Invite received - keyboard unlocked");
+}
+
+void TN5250CommandHandler::setReplayMode(const QSize &geometryOverride) {
+    m_replayMode = true;
+    m_replayGeometryOverride = geometryOverride;
+    m_pcCommandPolicy = session::PcCommandPolicy::Deny;
+}
+
+void TN5250CommandHandler::resetReplayState() {
+    m_gddmDecoder = Gddm5292Decoder();
+    m_pendingCC2 = 0;
+    m_errorCodeAfterCC2 = false;
+    m_errorCodeSetCursor = false;
+    m_readType = 0;
 }
 
 void TN5250CommandHandler::onCancelInviteReceived() {
@@ -827,12 +868,13 @@ void TN5250CommandHandler::sendNegResponse(uint8_t category, uint8_t modifier,
         .arg(category, 2, 16, QChar('0')).arg(modifier, 2, 16, QChar('0')));
 }
 
-void TN5250CommandHandler::onReadScreenRequested(bool includeAttributes) {
+void TN5250CommandHandler::onReadScreenRequested(bool includeExtendedAttributes) {
     if (!m_sendToHost) return;
-    QByteArray response = buildReadScreenResponse(includeAttributes);
+    const QByteArray response = includeExtendedAttributes ? buildReadScreenWithExtendedAttributesResponse()
+                                                          : buildReadScreenResponse(false);
     m_sendToHost(response);
-    LOG_DEBUG(QString("CommandHandler: Read Screen response sent (%1 bytes, attrs=%2)")
-        .arg(response.size()).arg(includeAttributes));
+    LOG_DEBUG(QString("CommandHandler: Read Screen response sent (%1 bytes, extended attrs=%2)")
+        .arg(response.size()).arg(includeExtendedAttributes));
 }
 
 QByteArray TN5250CommandHandler::buildReadScreenResponse(bool includeAttributes) {
@@ -854,6 +896,32 @@ QByteArray TN5250CommandHandler::buildReadScreenResponse(bool includeAttributes)
                 response.append(static_cast<char>(ch));
             }
         }
+    }
+    return response;
+}
+
+QByteArray TN5250CommandHandler::buildReadScreenWithExtendedAttributesResponse() {
+    if (!m_displayWidget || !m_displayWidget->screenBuffer())
+        return {};
+
+    const auto *screen = m_displayWidget->screenBuffer();
+    QByteArray response;
+    for (int row = 0; row < screen->rows(); ++row) {
+        QByteArray line;
+        qsizetype sizeWithoutTrailingNulls = 0;
+        for (int col = 0; col < screen->cols(); ++col) {
+            const auto &cell = screen->cell(row, col);
+            const uint8_t byte = cell.attributes.markerByte ? cell.attributes.markerByte : cell.character;
+            const auto before = line.size();
+            appendExtendedAttributes(line, 0x10, cell.extended);
+            const bool hasAttributes = line.size() != before;
+            line.append(static_cast<char>(byte));
+            if (byte || hasAttributes)
+                sizeWithoutTrailingNulls = line.size();
+        }
+        line.truncate(sizeWithoutTrailingNulls);
+        response.append(line);
+        response.append(static_cast<char>(0xFF)); // End of row
     }
     return response;
 }
@@ -1014,7 +1082,8 @@ QByteArray TN5250CommandHandler::buildQueryResponse() {
     // 46..48 reserved
     resp[49] = 0x05;                          // Cursor Select and Read Modified Immediate Alternate
     resp[50] = 0x11;
-    // 51..52 reserved; 53..54 enhanced user interface levels: none;
+    resp[51] = 0x05;                          // Extended primary and seven foreground colors in DP mode
+    // 52 no ideographic/bidi capability; 53..54 enhanced user interface levels: none;
     // 55..60 reserved
 
     return resp;

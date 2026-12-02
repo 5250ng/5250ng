@@ -276,6 +276,8 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
         return;
     if (action != MappedAction::HexInput)
         m_hexDigitsRemaining = 0;
+    if (action != MappedAction::None)
+        emit sessionKeyUsed(core::KeyboardMapping::actionName(action));
 
     // PF1..PF24 are AID keys sent to the host.
     if (action >= MappedAction::PF1 && action <= MappedAction::PF24) {
@@ -454,6 +456,7 @@ void Q5250ScreenWidget::mousePressEvent(QMouseEvent *event) {
             if (m_selectionEnabled) {
                 // Prepare for click-or-drag: start selection at pressed cell
                 m_selecting = true;
+                m_selectSingleCell = event->modifiers().testFlag(Qt::AltModifier);
                 m_selectionStart = cellPos;
                 m_selectionEnd = cellPos;
                 update();
@@ -487,8 +490,8 @@ void Q5250ScreenWidget::mouseMoveEvent(QMouseEvent *event) {
 
 void Q5250ScreenWidget::mouseReleaseEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
-        if (m_selectionEnabled && m_screenBuffer) {
-            // If no drag occurred (same cell), treat as simple click
+        if (m_selecting && !m_selectSingleCell && m_selectionEnabled && m_screenBuffer) {
+            // An unmodified single click retains normal cursor and hotspot behavior.
             if (m_selectionStart == m_selectionEnd &&
                 m_selectionStart.x() >= 0 && m_selectionStart.y() >= 0) {
                 // Neither hotspots nor cursor moves act on a past screen
@@ -736,7 +739,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         if (firstByte == 0x70) { // AID_ATTN
             emit aidKeyRecorded(firstByte); // so macros replay it
             emit attentionRequested();
-            setKeyboardState(KeyboardState::Locked);
+            setKeyboardState(KeyboardState::Locked, true);
             if (m_insertMode) {
                 m_insertMode = false;
                 emit terminalStateChanged();
@@ -768,7 +771,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         emit inputReady(aidResponse);
         emit aidKeyRecorded(firstByte);
         // Lock keyboard after sending AID - host must unlock via CC bytes
-        setKeyboardState(KeyboardState::Locked);
+        setKeyboardState(KeyboardState::Locked, true);
 
         // Reset insert mode on AID key press
         if (m_insertMode) {
@@ -803,6 +806,12 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         QPoint cursor = m_screenBuffer->cursorPosition();
         int row = cursor.y();
         int col = cursor.x();
+
+        // A log consumer only receives the display-safe character description.
+        const bool hidden = m_screenBuffer->attributes(row, col).nonDisplay;
+        const QChar typed = m_codePage.toUnicode(firstByte);
+        emit sessionKeyUsed(hidden ? QStringLiteral("[redacted]")
+                                   : typed.isPrint() ? QString(typed) : QStringLiteral("[control]"));
 
         if (m_screenBuffer->isProtected(row, col)) {
             raiseOperatorError(OperatorError::Protected);
@@ -1121,7 +1130,7 @@ void Q5250ScreenWidget::sendAutoEnter() {
     if (!checkMandatoryEnter(enter))
         return;
     emit inputReady(buildAIDResponse(enter));
-    setKeyboardState(KeyboardState::Locked);
+    setKeyboardState(KeyboardState::Locked, true);
     if (m_insertMode) {
         m_insertMode = false;
         emit terminalStateChanged();

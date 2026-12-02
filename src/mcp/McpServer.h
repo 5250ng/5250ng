@@ -18,10 +18,15 @@
 
 #include "McpSessionRegistry.h"
 #include "McpToolHandler.h"
+#include <QByteArray>
 #include <QCache>
 #include <QDeadlineTimer>
+#include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QTcpServer>
+#include <memory>
+#include <optional>
 
 namespace ui::widgets { class Q5250ScreenWidget; }
 
@@ -42,6 +47,9 @@ class McpServer : public QObject {
     bool isRunning() const;
     quint16 port() const;
 
+    /// Access token for this application launch.
+    const QByteArray &bearerToken() const { return m_bearerToken; }
+
     /// Called by MainWindow when an MCP session tab has been created.
     void onSessionCreated(const QString &sessionId,
                           ui::widgets::Q5250ScreenWidget *widget);
@@ -50,7 +58,8 @@ class McpServer : public QObject {
     void onSessionClosed(const QString &sessionId);
 
     /// Called by MainWindow when an MCP session's connection state changes.
-    void updateSessionStatus(const QString &sessionId, bool connected);
+    void updateSessionStatus(const QString &sessionId, McpConnectionState state,
+                             const QString &error = {});
 
     /// Connections are persistent (HTTP/1.1). One with no request in
     /// flight is closed after this long without a new request.
@@ -77,15 +86,30 @@ class McpServer : public QObject {
     void requestLog(const QString &entry);
 
   private:
+    struct BatchRequest;
+    struct ProtocolSession {
+        QDeadlineTimer idleDeadline;
+        QString version;
+    };
     void onNewConnection();
     void onClientData();
+    void readClientData(QTcpSocket *socket);
+    void finishPendingRequest(QTcpSocket *socket);
     void handleHttpRequest(QTcpSocket *socket);
-    bool touchProtocolSession(const QString &sessionId);
+    void continueBatch(const std::shared_ptr<BatchRequest> &batch);
+    bool hasValidBearerToken(const QString &authorization) const;
+    QString touchProtocolSession(const QString &sessionId);
+    void forgetRequest(const QString &sessionId, const QByteArray &id,
+                       const McpRequestCancellation *request);
+    void cancelSessionRequests(const QString &sessionId);
 
-    QJsonObject handleJsonRpc(const QJsonObject &request);
-    static QJsonObject handleInitialize();
+    std::optional<QJsonObject> handleJsonRpc(const QJsonObject &request, QTcpSocket *socket,
+                                             const QString &sessionId,
+                                             McpToolHandler::DeferredResult deferredResult);
+    void logJsonRpcResponse(const QString &time, const QString &method,
+                            const QJsonObject &response, bool includeToolPreview);
+    static QJsonObject handleInitialize(const QString &version);
     QJsonObject handleToolsList(const QJsonObject &params);
-    QJsonObject handleToolsCall(const QJsonObject &params);
     QJsonObject handlePing();
 
     static QJsonObject jsonRpcResult(const QJsonValue &id, const QJsonObject &result);
@@ -94,7 +118,9 @@ class McpServer : public QObject {
     QTcpServer *m_server = nullptr;
     McpSessionRegistry *m_registry = nullptr;
     McpToolHandler *m_toolHandler = nullptr;
-    QCache<QString, QDeadlineTimer> m_protocolSessions{1024};
+    const QByteArray m_bearerToken;
+    QCache<QString, ProtocolSession> m_protocolSessions{1024};
+    QHash<QString, QHash<QByteArray, QPointer<McpRequestCancellation>>> m_activeRequests;
     int m_protocolSessionIdleTimeoutMs = 60 * 60 * 1000;
     int m_idleTimeoutMs = 0;
 };

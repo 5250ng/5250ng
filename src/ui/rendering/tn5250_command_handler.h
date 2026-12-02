@@ -83,7 +83,7 @@ class TN5250CommandHandler : public QObject {
     void onCancelInviteReceived();
     void onMessageLightOn();
     void onMessageLightOff();
-    void onReadScreenRequested(bool includeAttributes);
+    void onReadScreenRequested(bool includeExtendedAttributes);
     void onWriteStructuredFieldReceived(const QByteArray &data);
     // STRPCCMD: host has asked us to run a workstation-side command. Receives
     // the wait flag and raw EBCDIC command bytes consumed by the protocol
@@ -97,6 +97,7 @@ class TN5250CommandHandler : public QObject {
 
     QByteArray buildFieldResponse(uint8_t aidByte, bool includeModifiedFields = true);
     QByteArray buildReadScreenResponse(bool includeAttributes);
+    QByteArray buildReadScreenWithExtendedAttributesResponse();
     QByteArray buildQueryResponse();
     // Bytes in the Query reply: cursor address and AID, then a 58-byte
     // structured field
@@ -116,6 +117,8 @@ class TN5250CommandHandler : public QObject {
     // No user is there to answer a STRPCCMD alert or prompt (MCP-controlled
     // or replay session): those policies refuse the command without UI
     void setUnattended(bool unattended) { m_unattended = unattended; }
+    void setReplayMode(const QSize &geometryOverride);
+    void resetReplayState();
 
   private:
     ui::widgets::Q5250ScreenWidget *m_displayWidget = nullptr;
@@ -135,6 +138,8 @@ class TN5250CommandHandler : public QObject {
     QPointer<QWidget> m_dialogParent;
     session::PcCommandPolicy m_pcCommandPolicy = session::PcCommandPolicy::DenyAndAlert;
     bool m_unattended = false;
+    bool m_replayMode = false;
+    QSize m_replayGeometryOverride;
 };
 
 } // namespace ui::rendering
