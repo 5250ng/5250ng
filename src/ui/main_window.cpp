@@ -772,12 +772,15 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         });
     // Live and replay records share the same protocol metadata path.
     auto receiveRecord = [session](const QByteArray &bytes) {
+        if (!session->parser)
+            return;
         if (session->sessionLogger)
             session->sessionLogger->logProtocolData(bytes.size(), true);
         session->parser->parseData(bytes);
     };
+    // Closing a tab drains its queued worker deliveries addressed here.
     connect(session->worker, &tn5250::session::Worker::appData,
-            session->parser, receiveRecord, Qt::QueuedConnection);
+            this, receiveRecord, Qt::QueuedConnection);
     if (auto *controls = session->replayControls) {
         connect(session->worker, &tn5250::session::Worker::replayLoaded, this,
             [session](const core::pcap::ReplaySession &capture) {
