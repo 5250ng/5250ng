@@ -20,14 +20,7 @@
 
 using namespace core;
 
-/**
- * Open the application Settings dialog.
- *
- * Presents categories in a sidebar and content on the right:
- *   - Application Theme: UI theme selection
- *   - 5250 Theme: full terminal theme editor (colors, fonts, CRT, etc.)
- */
-// Registers the 5250 Theme page's theme and returns the id to apply. An
+// Registers the edited terminal theme and returns the id to apply. An
 // edited built-in becomes a derived user theme, which the editor then
 // shows, so a further Apply updates that theme instead of deriving again.
 static QString applyEditedTheme(SettingsDialog &dlg, const ui::themes::TerminalTheme &t) {
@@ -53,7 +46,7 @@ void MainWindow::onOpenSettings() {
         dlg.setTerminalTheme(mgr.resolvedTheme(themeId));
     }
 
-    // Save on the 5250 Theme page applies its theme to every open session
+    // Save on the Appearance > Terminal page applies its theme to every open session
     connect(&dlg, &SettingsDialog::terminalThemeApplyToAllRequested,
             this, [this, &dlg](const ui::themes::TerminalTheme &t) {
         const QString id = applyEditedTheme(dlg, t);

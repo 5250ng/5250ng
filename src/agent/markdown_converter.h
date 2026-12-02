@@ -17,6 +17,7 @@
 #pragma once
 
 #include <QString>
+#include <functional>
 
 namespace agent {
 
@@ -25,6 +26,7 @@ namespace agent {
 /// output to apply theme-appropriate styling to code blocks.
 QString markdownToHtml(const QString &markdown,
                        const QString &codeBgColor,
-                       const QString &codeTextColor);
+                       const QString &codeTextColor,
+                       const std::function<QString(const QString &)> &copyLink = {});
 
 } // namespace agent

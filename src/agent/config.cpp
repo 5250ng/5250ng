@@ -90,6 +90,10 @@ void AgentConfig::load() {
     m_openaiModel = settings.value("openaiModel", m_openaiModel).toString();
     m_anthropicApiKey = settings.value("anthropicApiKey").toString();
     m_anthropicModel = settings.value("anthropicModel", m_anthropicModel).toString();
+    m_localProvider.serverUrl = settings.value("localServerUrl").toString();
+    m_localProvider.model = settings.value("localModel").toString();
+    m_localProvider.apiKey = settings.value("localApiKey").toString();
+    m_showPanelForNewSessions = settings.value("showPanelForNewSessions", false).toBool();
     m_systemPrompt = settings.value("systemPrompt", m_systemPrompt).toString();
 
     m_anthropicAuthType = stringToAuthType(settings.value("anthropicAuthType", "apikey").toString());
@@ -109,20 +113,13 @@ void AgentConfig::load() {
         m_mcpServerPort = static_cast<quint16>(settings.value("mcpServerPort", 9250).toUInt());
 
     // Per-tool config
-    const QStringList toolNames = {
-        kToolConnect, kToolFindText, kToolGenerateScript,
-        kToolGetCursorPosition, kToolGetFieldAt, kToolGetScreenSize,
-        kToolListFiles, kToolLogin, kToolMoveCursor,
-        kToolReadFile, kToolReadLine, kToolReadRegion, kToolReadScreen,
-        kToolRunScript, kToolSendKeys, kToolSetCursorPosition,
-        kToolTypeText, kToolWaitForText, kToolWriteFile};
     settings.beginGroup("tools");
-    for (const QString &name : toolNames) {
-        settings.beginGroup(name);
+    for (const auto &tool : providerToolDefinitions()) {
+        settings.beginGroup(tool.name);
         ToolConfig tc;
         tc.enabled = settings.value("enabled", true).toBool();
         tc.customDescription = settings.value("customDescription").toString();
-        m_toolConfigs[name] = tc;
+        m_toolConfigs[tool.name] = tc;
         settings.endGroup();
     }
     settings.endGroup();
@@ -138,7 +135,11 @@ void AgentConfig::save() {
     settings.setValue("openaiModel", m_openaiModel);
     settings.setValue("anthropicApiKey", m_anthropicApiKey);
     settings.setValue("anthropicModel", m_anthropicModel);
+    settings.setValue("localServerUrl", m_localProvider.serverUrl);
+    settings.setValue("localModel", m_localProvider.model);
+    settings.setValue("localApiKey", m_localProvider.apiKey);
     settings.setValue("systemPrompt", m_systemPrompt);
+    settings.setValue("showPanelForNewSessions", m_showPanelForNewSessions);
 
     settings.setValue("anthropicAuthType", authTypeToString(m_anthropicAuthType));
     settings.setValue("openaiAuthType", authTypeToString(m_openaiAuthType));

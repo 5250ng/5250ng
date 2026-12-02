@@ -134,6 +134,10 @@ void MainWindow::setupMenuBar() {
     viewMenu->addAction("History &Back", this, &MainWindow::onHistoryBack);
     viewMenu->addAction("History &Forward", this, &MainWindow::onHistoryForward);
     viewMenu->addAction("&Exit History", this, &MainWindow::onHistoryExit);
+    m_historyExportAction = viewMenu->addAction("Export History...", this, &MainWindow::onExportHistory);
+    m_historyExportAction->setEnabled(false);
+    m_historyImportAction = viewMenu->addAction("Import History...", this, &MainWindow::onImportHistory);
+    m_historyImportAction->setEnabled(false);
 
     // Scripts menu
     QMenu *scriptsMenu = bar->addMenu("&Scripts");

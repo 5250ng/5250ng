@@ -94,10 +94,8 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
             return;
         }
 
-        // Start TLS after connection
-        m_sslSocket->connectToHostEncrypted(hostname, port);
-
         armConnectTimeout();
+        m_sslSocket->connectToHostEncrypted(hostname, port);
     } else {
 #else
     if (useTLS) {
@@ -124,9 +122,8 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
             this, &TN5250Client::onSocketError
         );
 
-        m_tcpSocket->connectToHost(hostname, port);
-
         armConnectTimeout();
+        m_tcpSocket->connectToHost(hostname, port);
     }
 }
 
@@ -141,14 +138,20 @@ void TN5250Client::armConnectTimeout() {
 }
 
 void TN5250Client::onConnectTimeout() {
-    if (m_state != ConnectionState::Connecting) return;
-    const char *what = m_useTLS ? "TLS handshake" : "TCP connection";
+    QString error;
+    if (m_state == ConnectionState::Negotiating) {
+        error = QStringLiteral("Telnet negotiation timed out");
+    } else if (m_state == ConnectionState::Connecting) {
+        error = m_useTLS ? QStringLiteral("TLS handshake timed out")
+                         : QStringLiteral("Connection timed out");
+    } else {
+        return;
+    }
+
     logger::Logger::instance()->error(
-        QString("[TN5250->Client]: %1 timed out after %2 seconds")
-            .arg(what).arg(m_connectTimeoutMs / 1000));
+        QString("[TN5250->Client]: %1 after %2 ms").arg(error).arg(m_connectTimeoutMs));
     disconnectFromHost();
-    emit errorOccurred(m_useTLS ? QStringLiteral("TLS handshake timed out")
-                                : QStringLiteral("Connection timed out"));
+    emit errorOccurred(error);
 }
 
 void TN5250Client::disconnectFromHost() {
@@ -195,6 +198,9 @@ void TN5250Client::setCredentials(const QString &username, const QString &passwo
 
 void TN5250Client::setState(ConnectionState newState) {
     if (m_state != newState) {
+        if (m_connectTimeoutTimer &&
+            newState != ConnectionState::Connecting && newState != ConnectionState::Negotiating)
+            m_connectTimeoutTimer->stop();
         m_state = newState;
         emit stateChanged(newState);
     }

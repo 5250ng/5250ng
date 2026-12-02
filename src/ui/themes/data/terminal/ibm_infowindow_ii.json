@@ -35,7 +35,8 @@
         "blinkMs": 530,
         "shape": "block"
     },
-    "displayName": "Classic Green Screen",
+    "description": "IBM InfoWindow II 3488",
+    "displayName": "IBM InfoWindow II",
     "font": {
         "family": "DejaVu Sans Mono",
         "size": 14
@@ -49,7 +50,7 @@
     "hrule": {
         "color": "#ed333b"
     },
-    "id": "classic_green",
+    "id": "ibm_infowindow_ii",
     "selection": {
         "background": "#ff0040",
         "fieldIndicator": "#400080ff",

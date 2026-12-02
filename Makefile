@@ -43,7 +43,7 @@ clean:
 # Install dependencies (Linux)
 install-deps-linux:
 	@echo "Installing dependencies for Linux..."
-	@sudo apt install qt6-base-dev cmake g++
+	@sudo apt install qt6-base-dev cmake g++ libxkbcommon-dev libssl-dev
 
 # Install dependencies (macOS)
 install-deps-macos:

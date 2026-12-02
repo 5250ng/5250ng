@@ -143,6 +143,8 @@ class MainWindow : public MainWindowBase {
     void onHistoryBack();
     void onHistoryForward();
     void onHistoryExit();
+    void onExportHistory();
+    void onImportHistory();
     void updateEmptyState();
     void onQuickOpenChanged(const QString &sessionName);
     void rebuildQuickOpenMenu();
@@ -225,6 +227,7 @@ class MainWindow : public MainWindowBase {
         bool hasActivity = false;
         QByteArray lastScreenHash;
     };
+    static void setAgentPanelVisible(Session *session, bool visible);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
     // The tab configuration as Session > Save writes it
@@ -232,9 +235,15 @@ class MainWindow : public MainWindowBase {
     // The saved profile of the tab's session as serialized JSON, or empty
     static QByteArray savedProfileJson(const Session *s);
 
+    void setMcpServerEnabled(bool enabled);
     void runStartupScript(Session *session);
     void scheduleStartupScript(Session *session);
     void applyThemeToSession(Session *session, const QString &themeId);
+    // Match & Replace: set up the tab's engine from its config, and write
+    // the tab's rules and toggle back to its saved profile
+    void applySavedMatchReplace(Session *session);
+    void persistMatchReplace(Session *session);
+
     // Write the tab's theme to its saved profile, keeping the snapshot
     // current when it was (no Save warning for this tab's own write)
     void persistThemeChoice(Session *session);
@@ -259,6 +268,22 @@ class MainWindow : public MainWindowBase {
     // A tab reopened from another tab (Reconnect, Duplicate) inherits its
     // profile snapshot instead of reading the profile afresh
     std::optional<QByteArray> m_inheritProfileSnapshotOnce;
+    // Set by onReconnect(): the tab it closes is reopened in its place, with
+    // its label and its running session log (#470); consumed by
+    // connectToServer()
+    struct ReopenedTab {
+        int index = -1;
+        QString label;
+        QString logPath; // empty when the log was not running
+        core::SessionLogger::Verbosity logVerbosity = core::SessionLogger::ScreensAndKeys;
+        QPointer<ui::widgets::QAgentPanelWidget> agentPanel;
+        bool agentPanelVisible = false;
+    };
+    std::optional<ReopenedTab> m_reopenTabOnce;
+    // The MCP tab onReconnect() is closing to reopen under the same id: the
+    // MCP client keeps its session. Only that tab, so no other close skips
+    // its notice
+    const Session *m_closingForReconnect = nullptr;
 
     // UI elements
     QAction *m_connectAction;
@@ -282,6 +307,8 @@ class MainWindow : public MainWindowBase {
     QAction *m_showInputFieldsAction;
     QAction *m_showCellGridAction;
     QAction *m_agentPanelAction;
+    QAction *m_historyExportAction = nullptr;
+    QAction *m_historyImportAction = nullptr;
     QAction *m_mcpEnableAction;
     QAction *m_mcpReadOnlyAction;
     QAction *m_matchReplaceEnableAction;

@@ -68,7 +68,6 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
     m_executor->setScreen(m_screenAdapter);
 
     QPointer<ui::widgets::Q5250ScreenWidget> displayGuard = m_display;
-    QPointer<core::scripting::ScriptExecutor> execGuard = m_executor;
 
     // Key injection (bypasses read-only via mcpInjecting flag)
     m_connections.append(
@@ -173,43 +172,33 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
                 emit finished(false, log);
             }));
 
-    // PAUSE and INPUT are not supported in agent scripts — stop with error
+    // PAUSE and INPUT are not supported in agent scripts.
     m_connections.append(
-        connect(m_executor, &core::scripting::ScriptExecutor::pauseRequested, this,
-            [this, execGuard]() {
-                if (!execGuard.isNull()) execGuard->stop();
-                QString log = m_logMessages.join("\n");
-                if (!log.isEmpty()) log += "\n";
-                log += "Error: PAUSE is not supported in agent-generated scripts.";
-                cleanup();
-                emit finished(false, log);
-            }));
-
+        connect(m_executor, &core::scripting::ScriptExecutor::pauseRequested, this, [this] {
+            stop("PAUSE is not supported in agent-generated scripts.");
+        }));
     m_connections.append(
         connect(m_executor, &core::scripting::ScriptExecutor::inputRequested, this,
-            [this, execGuard](const QStringList &, const QStringList &, const QList<bool> &) {
-                if (!execGuard.isNull()) execGuard->stop();
-                QString log = m_logMessages.join("\n");
-                if (!log.isEmpty()) log += "\n";
-                log += "Error: INPUT is not supported in agent-generated scripts.";
-                cleanup();
-                emit finished(false, log);
+            [this](const QStringList &, const QStringList &, const QList<bool> &) {
+                stop("INPUT is not supported in agent-generated scripts.");
             }));
 
     m_executor->execute(parseResult);
 }
 
-void AgentScriptRunner::stop() {
-    if (m_executor && m_running) {
-        m_executor->stop();
-    }
-    if (m_running) {
-        QString log = m_logMessages.join("\n");
-        if (!log.isEmpty()) log += "\n";
-        log += "Script stopped.";
-        cleanup();
-        emit finished(false, log);
-    }
+void AgentScriptRunner::stop(const QString &reason) {
+    if (!m_running)
+        return;
+
+    QStringList log = m_logMessages;
+    log.append(reason);
+    auto *executor = m_executor;
+    // Disconnect before stopping: the executor's finished signal represents
+    // both normal completion and cancellation.
+    cleanup();
+    if (executor)
+        executor->stop();
+    emit finished(false, log.join("\n"));
 }
 
 bool AgentScriptRunner::isRunning() const {

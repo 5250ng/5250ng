@@ -41,7 +41,7 @@ bool AnthropicProvider::isConfigured() const {
 
 void AnthropicProvider::sendMessage(const QString &userMessage, const QString &systemContext) {
     if (!isConfigured()) {
-        emit responseError("Anthropic provider is not configured. Please set an API key and model in Settings \u2192 Agent.");
+        emit responseError("Anthropic provider is not configured. Set up authentication and a model in Settings \u2192 AI \u2192 Provider.");
         return;
     }
 
@@ -209,6 +209,10 @@ void AnthropicProvider::processResponseBody(const QByteArray &responseData) {
             emit responseError(QStringLiteral("The response was cut off (%1) before its tool call "
                                               "was complete; the tool call was not run.")
                                    .arg(stopReason.isEmpty() ? QStringLiteral("no stop reason") : stopReason));
+        } else if (stopReason == "max_tokens" || stopReason == "model_context_window_exceeded") {
+            if (!combinedText.isEmpty())
+                emit responseReceived(combinedText);
+            emit responseError("The reply reached a token limit and may be incomplete.");
         } else if (combinedText.isEmpty()) {
             emit responseError("No response from Anthropic.");
         } else {

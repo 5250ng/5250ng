@@ -22,6 +22,8 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest/QtTest>
 
@@ -55,6 +57,11 @@ class TestSessionConfig : public QObject {
     void testDistinctNamesDoNotCollideOnDisk();
     void testLegacySessionFilenameLoads();
     void testSavedSessionPermissions();
+    void testMatchReplaceDefaults();
+    void testMatchReplaceRoundTrip();
+    void testMatchReplaceMalformedValues();
+    void testPortableSessionProfile();
+    void testInvalidPortableSessionLeavesConfigIntact();
 
   private:
     SessionConfig *m_config;
@@ -701,6 +708,190 @@ void TestSessionConfig::testConnectionOptionsOutOfRangeFallBack() {
     QCOMPARE(loaded.autoReconnect(), false);
     QCOMPARE(loaded.autoReconnectDelaySeconds(), 5);
     QCOMPARE(loaded.autoReconnectMaxAttempts(), 5);
+}
+
+// Issue #462: Match & Replace rules and the toggle are kept with the session
+void TestSessionConfig::testMatchReplaceDefaults() {
+    m_config->setHostname("host.example.com");
+    QCOMPARE(m_config->matchReplaceEnabled(), false);
+    QVERIFY(m_config->matchReplaceRules().isEmpty());
+    QVERIFY(!m_config->toJson().contains("matchReplace"));
+}
+
+void TestSessionConfig::testMatchReplaceRoundTrip() {
+    m_config->setName("Rules");
+    m_config->setHostname("host.example.com");
+    core::MatchReplaceRule plain;
+    plain.pattern = "QSYSOPR";
+    plain.replacement = "Operator";
+    core::MatchReplaceRule regex;
+    regex.pattern = "CPF(\\d{4})";
+    regex.replacement = "Error \\1";
+    regex.isRegex = true;
+    regex.caseSensitive = true;
+    regex.enabled = false;
+    m_config->setMatchReplaceRules({plain, regex});
+    m_config->setMatchReplaceEnabled(true);
+
+    SessionConfig loaded;
+    QVERIFY(loaded.fromJson(m_config->toJson()));
+    SessionConfig copy(loaded);
+    SessionConfig assigned;
+    assigned = loaded;
+    for (const SessionConfig *c : {&loaded, &copy, &assigned}) {
+        QCOMPARE(c->matchReplaceEnabled(), true);
+        const auto rules = c->matchReplaceRules();
+        QCOMPARE(rules.size(), 2);
+        QCOMPARE(rules[0].pattern, QString("QSYSOPR"));
+        QCOMPARE(rules[0].replacement, QString("Operator"));
+        QCOMPARE(rules[0].isRegex, false);
+        QCOMPARE(rules[0].caseSensitive, false);
+        QCOMPARE(rules[0].enabled, true);
+        QCOMPARE(rules[1].pattern, QString("CPF(\\d{4})"));
+        QCOMPARE(rules[1].replacement, QString("Error \\1"));
+        QCOMPARE(rules[1].isRegex, true);
+        QCOMPARE(rules[1].caseSensitive, true);
+        QCOMPARE(rules[1].enabled, false);
+    }
+
+    // Rules kept while the toggle is off are still saved
+    m_config->setMatchReplaceEnabled(false);
+    QVERIFY(loaded.fromJson(m_config->toJson()));
+    QCOMPARE(loaded.matchReplaceEnabled(), false);
+    QCOMPARE(loaded.matchReplaceRules().size(), 2);
+
+    // A file without the key clears what an earlier load put in the object
+    SessionConfig bare;
+    bare.setName("Bare");
+    bare.setHostname("host.example.com");
+    QVERIFY(loaded.fromJson(bare.toJson()));
+    QCOMPARE(loaded.matchReplaceEnabled(), false);
+    QVERIFY(loaded.matchReplaceRules().isEmpty());
+}
+
+void TestSessionConfig::testMatchReplaceMalformedValues() {
+    m_config->setHostname("host.example.com");
+    QJsonObject json = m_config->toJson();
+    QJsonObject rule;
+    rule["pattern"] = "A";
+    rule["regex"] = "yes"; // wrong type
+    json["matchReplace"] = QJsonObject{{"enabled", "on"}, {"rules", QJsonArray{rule, 42, "x"}}};
+    SessionConfig loaded;
+    QVERIFY(loaded.fromJson(json));
+    QCOMPARE(loaded.matchReplaceEnabled(), false);
+    QCOMPARE(loaded.matchReplaceRules().size(), 1);
+    QCOMPARE(loaded.matchReplaceRules()[0].isRegex, false);
+
+    json["matchReplace"] = "not an object";
+    QVERIFY(loaded.fromJson(json));
+    QVERIFY(loaded.matchReplaceRules().isEmpty());
+}
+
+void TestSessionConfig::testPortableSessionProfile() {
+    QStandardPaths::setTestModeEnabled(true);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString name = "portable-" + QUuid::createUuid().toString(QUuid::Id128);
+    m_config->setName(name);
+    m_config->setHostname("example.com");
+    m_config->setPort(992);
+    m_config->setUseTLS(true);
+    m_config->setCodePage(core::CodePage::ID::CP500);
+    m_config->setDeviceType("IBM-3477-FC");
+    m_config->setDeviceName("WORKSTATION");
+    m_config->setScreenRows(27);
+    m_config->setScreenCols(132);
+    m_config->setUsername("USER");
+    m_config->setPassword("stored-password");
+    m_config->setSessionVariables({{"PRIVATE", "saved-value"}});
+    m_config->setStartupScriptSource("TYPE \"embedded-text\"");
+    m_config->setStartupScriptPath("/original/startup.5250script");
+    m_config->setTlsCaCertificateFile("/original/ca.pem");
+    m_config->setTlsClientCertificateFile("/original/client.pem");
+    m_config->setTlsClientKeyFile("/original/key.pem");
+    m_config->setMcpAllowed(true);
+    m_config->setAllowInvalidCertificates(true);
+    m_config->setPcCommandPolicy(PcCommandPolicy::AllowAlways);
+
+    SessionManager manager;
+    QVERIFY(manager.saveSession(*m_config));
+    const auto cleanup = qScopeGuard([&] { manager.deleteSession(name); });
+    const QString path = directory.filePath("export.json");
+    QString error;
+    QVERIFY2(manager.exportSession(name, path, error), qPrintable(error));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto exported = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    for (const char *privateField : {"username", "password", "sessionVariables",
+                                     "startupScriptSource", "mcpAllowed",
+                                     "allowInvalidCertificates", "pcCommandPolicy"}) {
+        QVERIFY(!exported.contains(QLatin1String(privateField)));
+    }
+
+    // Ordinary profile JSON can be imported too, with local settings removed.
+    for (const QString &source : {path, directory.filePath("original.json")}) {
+        if (source != path) {
+            QFile original(source);
+            QVERIFY(original.open(QIODevice::WriteOnly));
+            QVERIFY(original.write(QJsonDocument(m_config->toJson()).toJson()) > 0);
+        }
+        SessionConfig imported;
+        QStringList dependencies;
+        QVERIFY2(SessionManager::readImportedSession(source, imported, dependencies, error),
+                 qPrintable(error));
+        QCOMPARE(imported.name(), name);
+        QCOMPARE(imported.hostname(), QString("example.com"));
+        QCOMPARE(imported.port(), quint16(992));
+        QVERIFY(imported.useTLS());
+        QCOMPARE(imported.codePage(), core::CodePage::ID::CP500);
+        QCOMPARE(imported.deviceType(), QString("IBM-3477-FC"));
+        QCOMPARE(imported.deviceName(), QString("WORKSTATION"));
+        QCOMPARE(imported.screenRows(), 27);
+        QCOMPARE(imported.screenCols(), 132);
+        QVERIFY(imported.username().isEmpty());
+        QVERIFY(imported.password().isEmpty());
+        QVERIFY(imported.sessionVariables().isEmpty());
+        QVERIFY(imported.startupScriptSource().isEmpty());
+        QVERIFY(imported.startupScriptPath().isEmpty());
+        QVERIFY(imported.tlsCaCertificateFile().isEmpty());
+        QVERIFY(imported.tlsClientCertificateFile().isEmpty());
+        QVERIFY(imported.tlsClientKeyFile().isEmpty());
+        QVERIFY(!imported.mcpAllowed());
+        QVERIFY(!imported.allowInvalidCertificates());
+        QCOMPARE(imported.pcCommandPolicy(), PcCommandPolicy::DenyAndAlert);
+        QCOMPARE(dependencies, (QStringList{
+            "Startup script: /original/startup.5250script",
+            "TLS CA certificate: /original/ca.pem",
+            "TLS client certificate: /original/client.pem",
+            "TLS client key: /original/key.pem"
+        }));
+    }
+}
+
+void TestSessionConfig::testInvalidPortableSessionLeavesConfigIntact() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath("import.json");
+    m_config->setName("existing");
+    m_config->setHostname("localhost");
+    for (const QByteArray &contents : {
+             QByteArray("{broken"),
+             QByteArray(R"({"name":"replacement","hostname":"example.com","port":70000})"),
+             QByteArray(R"({"name":"replacement","hostname":"example.com","useTLS":"true"})")
+         }) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(contents), contents.size());
+        file.close();
+
+        QString error;
+        QStringList dependencies;
+        QVERIFY(!SessionManager::readImportedSession(path, *m_config, dependencies, error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(m_config->name(), QString("existing"));
+        QCOMPARE(m_config->hostname(), QString("localhost"));
+    }
 }
 
 QTEST_MAIN(TestSessionConfig)

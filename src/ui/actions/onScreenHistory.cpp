@@ -16,35 +16,61 @@
 
 #include "../main_window.h"
 
-void MainWindow::onHistoryBack() {
-    if (!m_displayWidget) return;
-    int idx = m_displayWidget->historyIndex();
-    int count = m_displayWidget->screenHistory()->count();
-    if (count == 0) return;
+#include <QFileDialog>
+#include <QPointer>
+#include <QtUiStyle/StyledMessageBox.h>
 
-    if (idx < 0) {
-        // Currently on live screen, go to most recent history
-        m_displayWidget->viewHistoryScreen(0);
-    } else if (idx + 1 < count) {
-        m_displayWidget->viewHistoryScreen(idx + 1);
-    }
+void MainWindow::onHistoryBack() {
+    if (m_displayWidget)
+        m_displayWidget->historyBack();
 }
 
 void MainWindow::onHistoryForward() {
-    if (!m_displayWidget) return;
-    int idx = m_displayWidget->historyIndex();
-    if (idx < 0) return; // Already on live screen
-
-    if (idx == 0) {
-        // Return to live screen
-        m_displayWidget->exitHistoryView();
-    } else {
-        m_displayWidget->viewHistoryScreen(idx - 1);
-    }
+    if (m_displayWidget)
+        m_displayWidget->historyForward();
 }
 
 void MainWindow::onHistoryExit() {
     if (m_displayWidget && m_displayWidget->isViewingHistory()) {
         m_displayWidget->exitHistoryView();
     }
+}
+
+void MainWindow::onExportHistory() {
+    const QPointer<ui::widgets::Q5250ScreenWidget> display = m_displayWidget;
+    if (!display)
+        return;
+
+    if (display->screenHistory()->isEmpty()) {
+        qt_ui_style::StyledMessageBox::information(this, "Export History",
+                                                  "This tab has no recorded screens.");
+        return;
+    }
+    const QString hostname = m_currentSession.hostname();
+    QFileDialog dialog(this, "Export History", {}, "JSON (*.json)");
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDefaultSuffix("json");
+    dialog.selectFile("screen-history.json");
+    if (dialog.exec() != QDialog::Accepted || !display)
+        return;
+
+    const QString path = dialog.selectedFiles().value(0);
+    QString error;
+    if (!display->screenHistory()->exportJson(path, hostname, error))
+        qt_ui_style::StyledMessageBox::warning(this, "Export History", error);
+}
+
+void MainWindow::onImportHistory() {
+    const QPointer<ui::widgets::Q5250ScreenWidget> display = m_displayWidget;
+    if (!display)
+        return;
+
+    const QString path = QFileDialog::getOpenFileName(this, "Import History", {},
+                                                     "JSON (*.json)");
+    if (path.isEmpty() || !display)
+        return;
+
+    QString error;
+    if (!display->importHistoryJson(path, error))
+        qt_ui_style::StyledMessageBox::warning(this, "Import History", error);
 }

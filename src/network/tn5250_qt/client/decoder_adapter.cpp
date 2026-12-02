@@ -16,6 +16,8 @@
 
 #include "decoder_adapter.h"
 
+#include <QScopedValueRollback>
+
 namespace tn5250::client {
 
 static QByteArray toQt(const std::vector<uint8_t> &v) {
@@ -73,7 +75,18 @@ DecoderAdapter::DecoderAdapter(QObject *parent) : QObject(parent) {
 }
 
 void DecoderAdapter::parseData(const QByteArray &data) {
-    m_decoder.parseData(fromQt(data));
+    m_pendingData.enqueue(data);
+    // A modal dialog opened by a decoder callback can deliver more session data.
+    // Finish the current decode before applying the queued data to the screen.
+    if (m_parsing)
+        return;
+    const QScopedValueRollback parsing(m_parsing, true);
+    while (!m_pendingData.isEmpty()) {
+        const QByteArray next = m_pendingData.dequeue();
+        emit parsingStarted();
+        m_decoder.parseData(fromQt(next));
+        emit parsingFinished();
+    }
 }
 
 void DecoderAdapter::reset() {

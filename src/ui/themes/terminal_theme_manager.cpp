@@ -20,6 +20,7 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QUuid>
 
@@ -35,7 +36,6 @@ TerminalThemeManager::TerminalThemeManager(QObject *parent) : QObject(parent) {}
 // --- Loading ---
 
 void TerminalThemeManager::loadBuiltinThemes() {
-    registerThemeFromJsonResource(":/themes/data/terminal/classic_green.json");
     registerThemeFromJsonResource(":/themes/data/terminal/classic_white.json");
     registerThemeFromJsonResource(":/themes/data/terminal/modern_dark.json");
     registerThemeFromJsonResource(":/themes/data/terminal/ibm_3179.json");
@@ -214,16 +214,12 @@ bool TerminalThemeManager::saveUserTheme(const TerminalTheme &theme) {
     QString path = dir.absoluteFilePath(filename + ".json");
 
     QJsonDocument doc(theme.toJson());
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) {
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly))
         return false;
-    }
-    QByteArray data = doc.toJson(QJsonDocument::Indented);
-    if (f.write(data) != data.size()) {
-        f.close();
+    const QByteArray data = doc.toJson(QJsonDocument::Indented);
+    if (f.write(data) != data.size() || !f.flush() || !f.commit())
         return false;
-    }
-    f.close();
 
     // Update registry
     TerminalTheme saved = theme;

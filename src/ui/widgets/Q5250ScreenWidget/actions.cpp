@@ -49,23 +49,20 @@ void Q5250ScreenWidget::refreshMatchReplaceOverlay() {
             if (ch == 0x00 || m_screenBuffer->cell(r, c).attributes.nonDisplay)
                 line.append(QChar(' '));
             else
-                line.append(core::EBCDIC::ebcdicToChar(ch));
+                line.append(m_codePage.toUnicode(ch));
         }
         decodedLines.append(line);
     }
     m_matchReplace->rebuildOverlay(decodedLines, rows, cols);
+    m_matchReplaceDirty = false;
 }
 
 void Q5250ScreenWidget::onScreenChanged() {
-    // The buffer changes once per written cell while a host record is
-    // drawn: take the history snapshot once the screen has settled
-    m_historyTimer.start();
     if (m_hotspotDetector.isEnabled())
         refreshHotspots();
-    // Rebuild match-and-replace overlay
-    if (m_matchReplace && m_matchReplace->isEnabled()) {
-        refreshMatchReplaceOverlay();
-    }
+    // The match-and-replace overlay is rebuilt once, before the next
+    // paint, not once per written cell
+    m_matchReplaceDirty = true;
     update();
 }
 

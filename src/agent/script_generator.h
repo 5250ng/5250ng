@@ -20,10 +20,12 @@
 #include <QNetworkReply>
 #include <QObject>
 #include <QString>
+#include <QUrl>
 
 namespace agent {
 
 class AuthMethod;
+class Provider;
 
 /// Makes a one-shot LLM call to generate a 5250script from a task description.
 /// Uses the 5250script language reference (PROMPT.md) as the system prompt.
@@ -33,12 +35,9 @@ class ScriptGeneratorSubagent : public QObject {
   public:
     explicit ScriptGeneratorSubagent(QObject *parent = nullptr);
 
-    /// Configure with the same credentials as the main provider.
-    /// @param authMethod Non-owning pointer; must remain valid during generate().
-    void configure(const QString &providerId,
-                   const QString &model,
-                   const QString &apiKey,
-                   AuthMethod *authMethod);
+    /// Use the provider's endpoint, model, and credentials.
+    /// The provider's authentication method must remain valid during generate().
+    void configure(const Provider &provider);
 
     /// Generate a script for the given task with current screen context.
     void generate(const QString &task, const QString &screenContext);
@@ -63,6 +62,7 @@ class ScriptGeneratorSubagent : public QObject {
     QString m_providerId;
     QString m_model;
     QString m_apiKey;
+    QUrl m_endpoint;
     AuthMethod *m_authMethod = nullptr;
 };
 

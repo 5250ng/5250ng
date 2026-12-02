@@ -322,16 +322,16 @@ if %RUN_TESTS%==1 (
     if defined QT_ROOT set "PATH=%QT_ROOT%\bin;%PATH%"
     if defined OPENSSL_ROOT_DIR set "PATH=%OPENSSL_ROOT_DIR%\bin;%PATH%"
 
-    pushd "%BUILD_DIR%"
+    pushd "%BUILD_DIR%" || exit /b 1
     ctest -C %BUILD_TYPE% --output-on-failure -E "test_tn5250_connection"
-    if %errorlevel% neq 0 (
-        echo.
-        echo [WARNING] Some tests failed
-    ) else (
-        echo.
-        echo [SUCCESS] All tests passed
-    )
+    set "TEST_RESULT=!errorlevel!"
     popd
+    echo.
+    if not "!TEST_RESULT!"=="0" (
+        echo [ERROR] Tests failed with exit code !TEST_RESULT!
+        exit /b !TEST_RESULT!
+    )
+    echo [SUCCESS] All tests passed
 )
 
 :: ----------------------------------------------------------------
@@ -407,8 +407,14 @@ if %CREATE_INSTALLER%==1 (
     )
 
     if defined ISCC (
+        set "APP_VERSION="
+        for /f "tokens=2 delims==" %%V in ('findstr /B /L /C:"CMAKE_PROJECT_VERSION:STATIC=" "%BUILD_DIR%\CMakeCache.txt"') do set "APP_VERSION=%%V"
+        if not defined APP_VERSION (
+            echo [ERROR] Cannot read application version from %BUILD_DIR%\CMakeCache.txt
+            exit /b 1
+        )
         echo [INFO] Using Inno Setup: !ISCC!
-        "!ISCC!" /DMyAppVersion=0.5.0 installer\5250ng.iss
+        "!ISCC!" "/DMyAppVersion=!APP_VERSION!" installer\5250ng.iss
         if !errorlevel!==0 (
             echo [SUCCESS] Installer created at: installer\Output\5250ng-setup-x64.exe
         ) else (

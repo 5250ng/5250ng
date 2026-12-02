@@ -22,11 +22,13 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTextBlock>
 #include <QTextBrowser>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QMap>
 #include <QWidget>
+#include <functional>
 #include <optional>
 
 namespace agent {
@@ -45,7 +47,10 @@ class QAgentPanelWidget : public QWidget {
     explicit QAgentPanelWidget(QWidget *parent = nullptr);
 
     void setProvider(agent::Provider *provider);
+    void refreshProviderSettings();
     void setDisplayWidget(Q5250ScreenWidget *display);
+    void setTerminalConnected(bool connected);
+    void prepareForReconnect();
     void setScreenContext(const QString &screenText);
     void appendUserMessage(const QString &text);
     void appendAssistantMessage(const QString &text);
@@ -56,10 +61,10 @@ class QAgentPanelWidget : public QWidget {
 
   protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
-    void showEvent(QShowEvent *event) override;
 
   private:
     void setInputEnabled(bool enabled);
+    void applyProviderSettings();
     void submitMessage();
     void adjustFontSize(int delta);
     void showThinkingIndicator();
@@ -73,6 +78,10 @@ class QAgentPanelWidget : public QWidget {
     void disconnectScriptGeneration();
     void onScriptGenerationError(const QString &toolCallId, const QString &error);
     void appendScriptBlock(const QString &script);
+    void appendTranscript(QString html);
+    void appendTranscript(std::function<QString()> render);
+    void appendToolStatus(const QString &label, const QString &detailHtml = {});
+    void rebuildTranscript();
     void onReadFileToolCall(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
     void onAcceptFileWriteClicked();
@@ -94,6 +103,7 @@ class QAgentPanelWidget : public QWidget {
     QLabel *m_headerLabel;
     QPushButton *m_clearButton;
     QTextBrowser *m_chatHistory;
+    QList<std::function<QString()>> m_transcriptEntries;
     QPlainTextEdit *m_inputField;
 
     // Tool call action bar (visible only during pending tool calls)
@@ -102,11 +112,20 @@ class QAgentPanelWidget : public QWidget {
     QPushButton *m_cancelButton;
 
     agent::Provider *m_provider = nullptr;
+    bool m_providerSettingsPending = false;
+    bool m_providerSettingsApplyQueued = false;
+    struct AuthenticatedMessage {
+        QString text;
+        QString context;
+    };
+    std::optional<AuthenticatedMessage> m_pendingAuthMessage;
     Q5250ScreenWidget *m_displayWidget = nullptr;
+    bool m_terminalConnected = false;
     agent::AgentScriptRunner *m_scriptRunner = nullptr;
     agent::ScriptGeneratorSubagent *m_scriptGenerator = nullptr;
     // Success and error handlers of the generation in progress
     QMetaObject::Connection m_generationConns[2];
+    QString m_generationToolCallId;
     QString m_screenContext;
 
     // Pending tool call state
@@ -117,17 +136,21 @@ class QAgentPanelWidget : public QWidget {
 
     QTimer *m_thinkingTimer;
     int m_thinkingDots = 0;
-    int m_thinkingBlockPosition = -1;
+    QTextBlock m_thinkingBlock;
 
     // Collapsible subagent output blocks
     struct CollapsibleBlock {
         QString title;       // e.g. "Script generation output"
-        QString fullHtml;    // full content HTML
+        QString content;
+        QString copyUrl;
         bool collapsed;
+        bool highlightScript;
     };
     QMap<int, CollapsibleBlock> m_collapsibleBlocks;
+    QMap<QString, QString> m_copyableContent;
     int m_nextBlockId = 0;
-    void appendCollapsibleBlock(const QString &title, const QString &contentHtml);
+    void appendCollapsibleBlock(const QString &title, const QString &content, bool highlightScript = false);
+    QString registerCopyLink(const QString &text);
     void onAnchorClicked(const QUrl &url);
     void replaceCollapsibleBlock(int blockId);
     QString buildCollapsibleHtml(int blockId) const;

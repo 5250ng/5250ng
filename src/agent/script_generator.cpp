@@ -16,6 +16,8 @@
 
 #include "script_generator.h"
 #include "auth/auth_method.h"
+#include "provider.h"
+#include "providers/openai_provider.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -27,19 +29,21 @@ namespace agent {
 ScriptGeneratorSubagent::ScriptGeneratorSubagent(QObject *parent)
     : QObject(parent) {}
 
-void ScriptGeneratorSubagent::configure(const QString &providerId,
-                                        const QString &model,
-                                        const QString &apiKey,
-                                        AuthMethod *authMethod) {
-    m_providerId = providerId;
-    m_model = model;
-    m_apiKey = apiKey;
-    m_authMethod = authMethod;
+void ScriptGeneratorSubagent::configure(const Provider &provider) {
+    m_providerId = provider.id();
+    m_model = provider.model();
+    m_apiKey = provider.apiKey();
+    m_endpoint = provider.inferenceEndpoint();
+    m_authMethod = m_providerId == kLocalProviderId ? nullptr : provider.authMethod();
 }
 
 void ScriptGeneratorSubagent::generate(const QString &task,
                                        const QString &screenContext) {
     cancel();
+    if (m_providerId == kLocalProviderId && (m_endpoint.isEmpty() || m_model.trimmed().isEmpty())) {
+        emit generationError("Enter a server URL and model before generating a script with a local provider.");
+        return;
+    }
 
     QString promptTemplate = loadPromptTemplate();
     if (promptTemplate.isEmpty()) {
@@ -129,6 +133,12 @@ void ScriptGeneratorSubagent::sendAnthropicRequest(
             return;
         }
 
+        const QString stopReason = doc.object()["stop_reason"].toString();
+        if (stopReason == "max_tokens" || stopReason == "model_context_window_exceeded") {
+            emit generationError("The generated script reached a token limit. Ask for a shorter script.");
+            return;
+        }
+
         QJsonArray content = doc.object()["content"].toArray();
         QString text;
         for (const QJsonValue &block : content) {
@@ -169,12 +179,18 @@ void ScriptGeneratorSubagent::sendOpenAiRequest(
     body["model"] = m_model;
     body["messages"] = messages;
 
-    QNetworkRequest request(
-        QUrl("https://api.openai.com/v1/chat/completions"));
+    const bool local = m_providerId == kLocalProviderId;
+    const QString providerName = local ? QStringLiteral("local AI server") : QStringLiteral("OpenAI subagent");
+    QNetworkRequest request(local || !m_endpoint.isEmpty()
+        ? m_endpoint : OpenAiProvider::defaultChatEndpoint());
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    if (local) {
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::SameOriginRedirectPolicy);
+    }
     if (m_authMethod) {
         m_authMethod->applyAuth(request);
-    } else {
+    } else if (!local || !m_apiKey.isEmpty()) {
         request.setRawHeader("Authorization",
                              ("Bearer " + m_apiKey).toUtf8());
     }
@@ -182,7 +198,7 @@ void ScriptGeneratorSubagent::sendOpenAiRequest(
     m_activeReply = m_nam.post(
         request, QJsonDocument(body).toJson(QJsonDocument::Compact));
 
-    connect(m_activeReply, &QNetworkReply::finished, this, [this]() {
+    connect(m_activeReply, &QNetworkReply::finished, this, [this, local, providerName]() {
         QNetworkReply *reply = m_activeReply;
         m_activeReply = nullptr;
         if (!reply) return;
@@ -196,27 +212,33 @@ void ScriptGeneratorSubagent::sendOpenAiRequest(
                 detail = doc.object()["error"].toObject()["message"].toString();
             if (detail.isEmpty())
                 detail = reply->errorString();
-            emit generationError("OpenAI error: " + detail);
+            const QString source = local ? QStringLiteral("Local AI server") : QStringLiteral("OpenAI");
+            emit generationError(QStringLiteral("%1 error: %2").arg(source, detail));
             return;
         }
 
         QByteArray data = reply->readAll();
         QJsonDocument doc = QJsonDocument::fromJson(data);
         if (!doc.isObject()) {
-            emit generationError("Invalid response from OpenAI subagent.");
+            emit generationError(QStringLiteral("Invalid response from %1.").arg(providerName));
             return;
         }
 
         QJsonArray choices = doc.object()["choices"].toArray();
         if (choices.isEmpty()) {
-            emit generationError("Empty response from OpenAI subagent.");
+            emit generationError(QStringLiteral("Empty response from %1.").arg(providerName));
             return;
         }
 
-        QString text = choices[0].toObject()["message"]
-                           .toObject()["content"].toString();
+        const QJsonObject choice = choices.at(0).toObject();
+        if (choice["finish_reason"].toString() == "length") {
+            emit generationError("The generated script reached a token limit. Ask for a shorter script.");
+            return;
+        }
+
+        QString text = choice["message"].toObject()["content"].toString();
         if (text.isEmpty()) {
-            emit generationError("Empty content from OpenAI subagent.");
+            emit generationError(QStringLiteral("Empty content from %1.").arg(providerName));
             return;
         }
 
