@@ -748,6 +748,18 @@ void ConnectDialog::setSessionConfig(const session::SessionConfig &config) {
     updateUI();
 }
 
+void ConnectDialog::prepareToEditSavedSessions(const QString &preferredName) {
+    setWindowTitle("Edit Saved Sessions");
+    m_connectButton->hide();
+    m_cancelButton->setText("Close");
+    m_cancelButton->setDefault(true);
+    const int preferred = m_sessionCombo->findText(preferredName);
+    if (preferred > 0)
+        m_sessionCombo->setCurrentIndex(preferred);
+    else if (m_sessionCombo->count() > 1)
+        m_sessionCombo->setCurrentIndex(1);
+}
+
 void ConnectDialog::loadSession(const QString &sessionName) {
     if (sessionName.isEmpty() || sessionName == "(New Session)") {
         return;

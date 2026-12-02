@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "agent/config.h"
+#include "core/keyboard_mapping.h"
 #include "session/config.h"
 #include "session/manager.h"
 #include "ui/main_window.h"
@@ -25,7 +26,9 @@
 #include <QDialog>
 #include <QEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
@@ -247,6 +250,129 @@ class TestMenuCheckState : public QObject {
             QVERIFY2(toggle && toggle->isEnabled(), qPrintable(it.key()));
             QCOMPARE(toggle->isChecked(), it.value());
         }
+    }
+
+    void sessionMenuGroupsConnectionActionsAndKeepsBothShortcuts() {
+        MainWindow window;
+        QMenu *sessionMenu = nullptr;
+        QMenu *fileMenu = nullptr;
+        for (auto *menu : window.findChildren<QMenu *>()) {
+            if (menu->title() == "&Session") sessionMenu = menu;
+            if (menu->title() == "&File") fileMenu = menu;
+        }
+        QVERIFY(sessionMenu && fileMenu);
+        auto *connectAction = action(window, "&Connect...");
+        QVERIFY(connectAction);
+        QVERIFY(sessionMenu->actions().contains(connectAction));
+        QVERIFY(!fileMenu->actions().contains(connectAction));
+        QVERIFY(!sessionMenu->actions().contains(action(window, "&New")));
+        for (auto binding : QKeySequence::keyBindings(QKeySequence::New))
+            QVERIFY(connectAction->shortcuts().contains(binding));
+        for (auto binding : QKeySequence::keyBindings(QKeySequence::AddTab))
+            QVERIFY(connectAction->shortcuts().contains(binding));
+        for (const QString &label : {QStringLiteral("&Disconnect"), QStringLiteral("&Reconnect"),
+                                     QStringLiteral("&Duplicate Session"), QStringLiteral("&Read-Only Screen"),
+                                     QStringLiteral("Edit Saved &Sessions...")}) {
+            auto *item = action(window, label);
+            QVERIFY2(item && sessionMenu->actions().contains(item), qPrintable(label));
+        }
+
+        bool editing = false;
+        QTimer::singleShot(0, &window, [&editing] {
+            auto *dialog = qobject_cast<ConnectDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            editing = dialog->windowTitle() == "Edit Saved Sessions";
+            for (auto *button : dialog->findChildren<QPushButton *>()) {
+                if (button->text() == "Connect")
+                    editing &= button->isHidden();
+            }
+            dialog->reject();
+        });
+        QTimer::singleShot(2000, &window, [] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                dialog->reject();
+        });
+        action(window, "Edit Saved &Sessions...")->trigger();
+        QVERIFY(editing);
+        QCOMPARE(window.findChild<QTabWidget *>()->count(), 0);
+    }
+
+    void historyActionsFollowTheActiveTabAndAvailablePositions() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        int connections = 0;
+        connect(&host, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = host.nextPendingConnection()) {
+                ++connections;
+                socket->write(QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+            }
+        });
+
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *back = action(window, "History &Back");
+        auto *forward = action(window, "History &Forward");
+        auto *exit = action(window, "&Exit History");
+        QVERIFY(back && forward && exit);
+        QVERIFY(!back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+
+        auto &mapping = core::KeyboardMapping::instance();
+        for (auto *action : {back, forward, exit}) {
+            QCOMPARE(action->shortcut().count(), 1);
+            const auto shortcut = action->shortcut()[0];
+            QCOMPARE(mapping.lookup(shortcut.key(), shortcut.keyboardModifiers()),
+                     core::MappedAction::None);
+        }
+
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        window.autoConnect(config);
+        QTRY_COMPARE_WITH_TIMEOUT(connections, 1, 15000);
+        window.autoConnect(config);
+        QTRY_COMPARE_WITH_TIMEOUT(connections, 2, 15000);
+
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        QCOMPARE(tabs->count(), 2);
+        auto *terminal = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(terminal);
+        tabs->setCurrentIndex(0);
+        auto render = [terminal](uint8_t value) {
+            terminal->beginHostScreenUpdate();
+            terminal->screenBuffer()->writeChar(0, 0, value);
+            terminal->endHostScreenUpdate();
+        };
+        render(0xC1);
+        QVERIFY(!back->isEnabled()); // The only snapshot represents the live screen.
+        render(0xC2);
+        QVERIFY(back->isEnabled());
+        QVERIFY(!forward->isEnabled() && !exit->isEnabled());
+
+        tabs->setCurrentIndex(1);
+        QVERIFY(!back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+        tabs->setCurrentIndex(0);
+        window.activateWindow();
+        terminal->setFocus();
+        QTRY_VERIFY(terminal->hasFocus());
+        const auto backShortcut = back->shortcut()[0];
+        QTest::keyClick(terminal, backShortcut.key(), backShortcut.keyboardModifiers());
+        QTRY_VERIFY(terminal->isViewingHistory());
+        QVERIFY(!back->isEnabled()); // Oldest snapshot.
+        QVERIFY(forward->isEnabled() && exit->isEnabled());
+        forward->trigger();
+        QVERIFY(!terminal->isViewingHistory());
+        QVERIFY(back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+
+        back->trigger();
+        exit->trigger();
+        QVERIFY(!terminal->isViewingHistory());
+        QVERIFY(back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+        while (tabs->count() > 0)
+            QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0)));
+        QVERIFY(!back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
     }
 
     void mcpListenFailureClearsCheckedState() {

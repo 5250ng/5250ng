@@ -113,7 +113,7 @@ class MainWindow : public MainWindowBase {
     void onTabMoved(int from, int to);
     void onCloseTabRequested(int index);
     void onRenameTabRequested(int index);
-    void onNewSession();
+    void onEditSavedSessions();
     void onAbout();
     void onTakeScreenshot();
     void onToggleCursorRules();
@@ -236,6 +236,7 @@ class MainWindow : public MainWindowBase {
     void adjustTerminalZoom(Session *session, int steps);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
+    void syncHistoryActions(const ui::widgets::Q5250ScreenWidget *display);
     void persistViewOption(session::SessionViewOption option, bool enabled);
     // The tab configuration as Session > Save writes it
     static session::SessionConfig savedConfig(const Session *s);
@@ -302,7 +303,6 @@ class MainWindow : public MainWindowBase {
     const Session *m_closingForReconnect = nullptr;
 
     // UI elements
-    QAction *m_connectAction;
     QAction *m_disconnectAction;
     QAction *m_exitAction;
     QAction *m_reconnectAction;
@@ -326,6 +326,9 @@ class MainWindow : public MainWindowBase {
     QAction *m_showInputFieldsAction;
     QAction *m_showCellGridAction;
     QAction *m_agentPanelAction;
+    QAction *m_historyBackAction = nullptr;
+    QAction *m_historyForwardAction = nullptr;
+    QAction *m_historyExitAction = nullptr;
     QAction *m_historyExportAction = nullptr;
     QAction *m_historyImportAction = nullptr;
     QAction *m_mcpEnableAction;

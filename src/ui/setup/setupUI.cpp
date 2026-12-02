@@ -86,7 +86,7 @@ void MainWindow::setupUI() {
 
     // Double-click empty tab bar area → new session
     connect(m_tabWidget->tabBar(), &QTabBar::tabBarDoubleClicked, this, [this](int index) {
-        if (index == -1) onNewSession();
+        if (index == -1) onConnect();
     });
 
     // Use Qt's platform bindings so macOS gets physical Control+Tab rather
@@ -146,7 +146,7 @@ void MainWindow::setupUI() {
     emptyLayout->addSpacing(8);
     QPushButton *newSessionBtn = new QPushButton("Create New Session", this);
     newSessionBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    connect(newSessionBtn, &QPushButton::clicked, this, &MainWindow::onNewSession);
+    connect(newSessionBtn, &QPushButton::clicked, this, &MainWindow::onConnect);
     emptyLayout->addWidget(newSessionBtn);
     // hrule
     emptyLayout->addSpacing(12);

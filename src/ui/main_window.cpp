@@ -1026,7 +1026,9 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
 
     // Wire history view changes
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::historyViewChanged, this,
-        [session](int index, int total) {
+        [this, session](int index, int total) {
+            if (m_activeIndex >= 0 && m_sessions[m_activeIndex] == session)
+                syncHistoryActions(session->displayWidget);
             if (!session->historyLabel) return;
             if (index < 0) {
                 session->historyLabel->setText("");
@@ -1284,6 +1286,7 @@ void MainWindow::updateCursorCoordinatesFont() {
  */
 void MainWindow::syncSessionActions(Session *s) {
     auto *display = s ? s->displayWidget : nullptr;
+    syncHistoryActions(display);
     auto set = [](QAction *action, bool enabled, bool checked) {
         if (!action) return;
         action->setEnabled(enabled);
@@ -1326,7 +1329,6 @@ void MainWindow::setActiveSession(int index) {
         m_parser = nullptr;
         m_currentSession.setReplayPcapFile({});
         m_connected = false;
-        m_connectAction->setEnabled(true);
         m_disconnectAction->setEnabled(false);
         m_reconnectAction->setEnabled(false);
         m_duplicateAction->setEnabled(false);
