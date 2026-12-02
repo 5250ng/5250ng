@@ -74,9 +74,13 @@ void MainWindow::setupMenuBar() {
     mcpMenu->addSeparator();
     mcpMenu->addAction("Show &Logs...", this, &MainWindow::onMcpShowLogs);
     fileMenu->addSeparator();
-    // Request application quit so Qt also handles the native Quit role.
-    // Qt closes the windows first, allowing their close events to veto it.
-    m_exitAction = fileMenu->addAction("E&xit", this, &QCoreApplication::quit);
+    m_exitAction = fileMenu->addAction("E&xit", this, [this] {
+        // Prompt for connected sessions and unsaved scripts before Qt closes
+        // remaining windows. A declined close keeps the whole app open.
+        if (close()) {
+            QCoreApplication::quit();
+        }
+    });
     m_exitAction->setMenuRole(QAction::QuitRole);
     m_exitAction->setShortcut(QKeySequence::Quit);
 
