@@ -62,6 +62,7 @@ void Worker::createClientAndConnect() {
     }
     m_client->setTerminalType(termType);
     m_client->setCredentials(m_config.username(), m_config.password());
+    m_client->setSignOnOptions(m_config.signOnOptions());
     m_client->setCodePage(m_config.codePage());
     m_client->setAllowInvalidCertificates(m_config.allowInvalidCertificates());
     m_client->setConnectTimeout(m_config.connectTimeoutSeconds() * 1000);

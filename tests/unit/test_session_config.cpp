@@ -64,6 +64,7 @@ class TestSessionConfig : public QObject {
     void testStartupScriptOptionsRoundTrip();
     void testConnectionOptionsDefaults();
     void testConnectionOptionsRoundTrip();
+    void testSignOnOptionsRoundTrip();
     void testConnectionOptionsOutOfRangeFallBack();
     void testDistinctNamesDoNotCollideOnDisk();
     void testLegacySessionFilenameLoads();
@@ -628,6 +629,33 @@ void TestSessionConfig::testStartupScriptOptionsDefaults() {
     QVERIFY(!json.contains("startupScriptLinked"));
     QVERIFY(!json.contains("startupScriptTrigger"));
     QVERIFY(!json.contains("startupScriptOnReconnect"));
+}
+
+void TestSessionConfig::testSignOnOptionsRoundTrip() {
+    using tn5250::client::PasswordSubstitute;
+    tn5250::client::SignOnOptions options{PasswordSubstitute::Sha512, "TESTLIB", "TESTMENU", "TESTPGM", "USB"};
+    m_config->setHostname("host.example.com");
+    const auto legacy = m_config->toJson();
+    QVERIFY(!legacy.contains("passwordSubstitute"));
+    m_config->setSignOnOptions(options);
+
+    SessionConfig loaded;
+    QVERIFY(loaded.fromJson(m_config->toJson()));
+    SessionConfig copy(loaded);
+    SessionConfig assigned;
+    assigned = copy;
+    QCOMPARE(assigned.signOnOptions().passwordSubstitute, PasswordSubstitute::Sha512);
+    QCOMPARE(assigned.signOnOptions().currentLibrary, options.currentLibrary);
+    QCOMPARE(assigned.signOnOptions().initialMenu, options.initialMenu);
+    QCOMPARE(assigned.signOnOptions().initialProgram, options.initialProgram);
+    QCOMPARE(assigned.signOnOptions().keyboardType, options.keyboardType);
+
+    QVERIFY(assigned.fromJson(legacy));
+    QCOMPARE(assigned.signOnOptions().passwordSubstitute, PasswordSubstitute::Des);
+    QVERIFY(assigned.signOnOptions().currentLibrary.isEmpty());
+    QVERIFY(assigned.signOnOptions().initialMenu.isEmpty());
+    QVERIFY(assigned.signOnOptions().initialProgram.isEmpty());
+    QVERIFY(assigned.signOnOptions().keyboardType.isEmpty());
 }
 
 void TestSessionConfig::testStartupScriptOptionsRoundTrip() {

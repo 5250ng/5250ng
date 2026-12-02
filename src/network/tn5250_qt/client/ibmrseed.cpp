@@ -17,11 +17,56 @@
 #include "ibmrseed.h"
 #include "core/ebcdic.h"
 #include "logger/logger.h"
-#include <QRandomGenerator>
+#include <QCryptographicHash>
+#include <QStringConverter>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/provider.h>
+#include <openssl/rand.h>
 
 namespace tn5250::client {
+
+namespace {
+
+QByteArray utf16BigEndian(QStringView value) {
+    QStringEncoder encoder(QStringConverter::Utf16BE);
+    return encoder(value);
+}
+
+// JTOpen trims these characters from SHA-1 passwords before hashing.
+QStringView trimSha1Password(QStringView password) {
+    while (!password.isEmpty()) {
+        const auto last = password.back().unicode();
+        if (last != 0 && last != 0x20 && last != 0x3000)
+            break;
+        password.chop(1);
+    }
+    return password;
+}
+
+QByteArray level4Token(const QString &paddedId, const QString &password) {
+    // IBM JTOpen derives the salt from UTF-16BE, then supplies the password
+    // as characters to Java's PBKDF2WithHmacSHA512 (UTF-8 in the JDK).
+    QCryptographicHash saltHash(QCryptographicHash::Sha256);
+    saltHash.addData(utf16BigEndian(paddedId));
+    QByteArray tail = utf16BigEndian(password.right(4).leftJustified(4));
+    saltHash.addData(tail);
+    OPENSSL_cleanse(tail.data(), tail.size());
+    const auto salt = saltHash.result();
+
+    auto encoded = password.toUtf8();
+    QByteArray token(64, '\0');
+    const int success = PKCS5_PBKDF2_HMAC(encoded.constData(), int(encoded.size()),
+        reinterpret_cast<const unsigned char *>(salt.constData()), int(salt.size()),
+        10022, EVP_sha512(), int(token.size()), reinterpret_cast<unsigned char *>(token.data()));
+    OPENSSL_cleanse(encoded.data(), encoded.size());
+    if (success == 1)
+        return token;
+    OPENSSL_cleanse(token.data(), token.size());
+    return {};
+}
+
+} // namespace
 
 // OpenSSL 3.0 moved DES to the "legacy" provider.
 // Load it once so EVP_des_ecb / EVP_des_cbc work.
@@ -153,13 +198,57 @@ QByteArray IBMRSeed::passwordToken(const QByteArray &userId10, const QByteArray 
     return token;
 }
 
+QByteArray IBMRSeed::substitutePassword(PasswordSubstitute method, const QString &userId,
+                                      const QString &password, const QByteArray &serverSeed,
+                                      const QByteArray &clientSeed, const core::CodePage &cp) {
+    if (userId.isEmpty() || userId.size() > 10 || password.isEmpty() || password.size() > 128 ||
+        password.startsWith(QLatin1Char('*')) || serverSeed.size() != 8 || clientSeed.size() != 8)
+        return {};
+
+    if (method == PasswordSubstitute::Des) {
+        if (password.size() > 10)
+            return {};
+        return encryptPassword(userId, password, serverSeed, clientSeed, cp);
+    }
+    if (method != PasswordSubstitute::Sha1 && method != PasswordSubstitute::Sha512)
+        return {};
+
+    const QString paddedId = userId.toUpper().leftJustified(10);
+    const QByteArray id = utf16BigEndian(paddedId);
+    const bool sha1 = method == PasswordSubstitute::Sha1;
+    QByteArray token;
+    if (sha1) {
+        // RFC 4777 §5.2.
+        const auto passwordText = trimSha1Password(password);
+        if (passwordText.isEmpty())
+            return {};
+        auto encoded = utf16BigEndian(passwordText);
+        QCryptographicHash tokenHash(QCryptographicHash::Sha1);
+        tokenHash.addData(id);
+        tokenHash.addData(encoded);
+        OPENSSL_cleanse(encoded.data(), encoded.size());
+        token = tokenHash.result();
+    } else {
+        token = level4Token(paddedId, password);
+        if (token.isEmpty())
+            return {};
+    }
+
+    QCryptographicHash substitute(sha1 ? QCryptographicHash::Sha1 : QCryptographicHash::Sha512);
+    substitute.addData(token);
+    substitute.addData(serverSeed);
+    substitute.addData(clientSeed);
+    substitute.addData(id);
+    constexpr char sequence[] = {0, 0, 0, 0, 0, 0, 0, 1};
+    substitute.addData(QByteArrayView(sequence, sizeof(sequence)));
+    OPENSSL_cleanse(token.data(), token.size());
+    return substitute.result();
+}
+
 QByteArray IBMRSeed::generateClientSeed() {
     QByteArray seed(8, '\0');
-    QRandomGenerator *rng = QRandomGenerator::global();
-    for (int i = 0; i < 8; ++i) {
-        seed[i] = static_cast<char>(rng->bounded(256));
-    }
-    return seed;
+    return RAND_bytes(reinterpret_cast<unsigned char *>(seed.data()), int(seed.size())) == 1
+        ? seed : QByteArray();
 }
 
 QByteArray IBMRSeed::escapeNewEnviron(const QByteArray &data) {

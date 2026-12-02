@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include "sign_on_options.h"
+
 #include "core/codepage.h"
 #include <QByteArray>
 #include <QString>
@@ -24,7 +26,7 @@
 namespace tn5250::client {
 
 // RFC 4777 IBMRSEED password encryption for TN5250E
-// Implements the DES-based password substitution algorithm (QPWDLVL 0-1)
+// Implements password substitution for QPWDLVL 0–4.
 class IBMRSeed {
   public:
     // Encrypt password per RFC 4777 Section 5 (DES method)
@@ -40,6 +42,10 @@ class IBMRSeed {
                                       const QByteArray &serverSeed,
                                       const QByteArray &clientSeed,
                                       const core::CodePage &cp);
+
+    static QByteArray substitutePassword(PasswordSubstitute method, const QString &userId,
+                                         const QString &password, const QByteArray &serverSeed,
+                                         const QByteArray &clientSeed, const core::CodePage &cp);
 
     // PW_TOKEN, steps 1-4 of the substitute: DES of the user ID keyed by
     // the shifted password. Both arguments are 10 EBCDIC bytes, blank
