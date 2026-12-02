@@ -143,7 +143,6 @@ class TestTypingOutsideFields : public QObject {
         QCOMPARE(buf->character(3, 11), uint8_t(0xC1));
         widget.dispatchMappedAction(MappedAction::HexInput);
         widget.dispatchCharacter('1');
-        widget.dispatchCharacter('1');
         QCOMPARE(widget.operatorErrorCode(), 23);
         QCOMPARE(buf->character(3, 12), uint8_t(0x40));
     }

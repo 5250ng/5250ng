@@ -784,7 +784,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
             const int code = digit.unicode();
             const int value = code >= '0' && code <= '9' ? code - '0'
                 : code >= 'A' && code <= 'F' ? code - 'A' + 10 : -1;
-            if (value < 0) {
+            if (value < 0 || (m_hexDigitsRemaining == 2 && value < 4)) {
                 m_hexDigitsRemaining = 0;
                 raiseOperatorError(OperatorError::InvalidHex);
                 return;
@@ -793,7 +793,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
             if (--m_hexDigitsRemaining > 0)
                 return;
             // The Functions Reference permits keyboard hex values 40 through FE.
-            if (m_hexByte < 0x40 || m_hexByte == 0xFF) {
+            if (m_hexByte == 0xFF) {
                 raiseOperatorError(OperatorError::InvalidHex);
                 return;
             }
