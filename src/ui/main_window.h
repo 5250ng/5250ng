@@ -38,6 +38,7 @@
 #include "mcp/McpServer.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include "ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.h"
+#include "ui/widgets/QReplayControls.h"
 #include <QAction>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -178,6 +179,8 @@ class MainWindow : public MainWindowBase {
     void setupStatusBar();
     void connectToServer(const session::SessionConfig &config,
                          const QString &mcpSessionId = QString());
+    void loadPcapReplay(const QString &path, bool chooseStream);
+    void cancelPcapReplayLoad();
     void refreshAgentProviders();
     void setActiveSession(int index);
     void openContextMenuForTab(const QPoint &pos);
@@ -188,6 +191,7 @@ class MainWindow : public MainWindowBase {
         QWidget *terminalContainer = nullptr;
         QSplitter *splitter = nullptr;
         ui::widgets::QAgentPanelWidget *agentPanel = nullptr;
+        ui::widgets::QReplayControls *replayControls = nullptr;
         ui::widgets::Q5250TerminalView *terminalView;
         ui::widgets::Q5250ScreenWidget *displayWidget;
         tn5250::client::DecoderAdapter *parser;
@@ -229,6 +233,7 @@ class MainWindow : public MainWindowBase {
         QByteArray lastScreenHash;
     };
     static void setAgentPanelVisible(Session *session, bool visible);
+    void adjustTerminalZoom(Session *session, int steps);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
     void persistViewOption(session::SessionViewOption option, bool enabled);
@@ -264,6 +269,8 @@ class MainWindow : public MainWindowBase {
     ui::widgets::Q5250ScreenWidget *m_displayWidget;
     tn5250::client::DecoderAdapter *m_parser;
     session::SessionConfig m_currentSession;
+    QPointer<QThread> m_replayReader;
+    QPointer<QDialog> m_replayDialog;
     // Set by onReconnect() when the session's startup script must not run
     // for the tab it is about to open; consumed by connectToServer().
     bool m_skipStartupScriptOnce = false;
@@ -307,6 +314,9 @@ class MainWindow : public MainWindowBase {
     QAction *m_debugLoggingAction;
     QAction *m_fullscreenAction;
     QAction *m_hotspotsAction;
+    QAction *m_terminalZoomInAction = nullptr;
+    QAction *m_terminalZoomOutAction = nullptr;
+    QAction *m_terminalZoomResetAction = nullptr;
     QAction *m_scriptRecordAction;
     QAction *m_scriptStopAction;
     QMenu *m_scriptsSubmenu;

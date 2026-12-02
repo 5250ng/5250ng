@@ -154,6 +154,35 @@ void Q5250ScreenWidget::setScreenSize(int rows, int cols) {
     emit screenSizeChanged(rows, cols);
 }
 
+void Q5250ScreenWidget::resetReplayScreen(int rows, int cols) {
+    m_screenHistory.clear();
+    m_latestSnapshotIsLive = false;
+    m_hostScreenUpdateInProgress = false;
+    m_hostComparisonGrid = {};
+    m_hostComparisonCells.clear();
+    m_hostComparisonGraphics = {};
+    exitHistoryView();
+    clearSelection();
+
+    m_errorLineRow = -1;
+    m_savedErrorLine.clear();
+    clearICAddress();
+    setCmdKeyMask(0, 0, 0);
+    m_readType = 0x52;
+    m_wheelAccumulator = 0;
+    setInsertMode(false);
+    setMessageWaiting(false);
+    setKeyboardState(KeyboardState::Unlocked);
+    m_cursorBlinkState = true;
+    m_blinkTextState = true;
+    setCursorBlinkRate(250);
+
+    setGddmGraphicsPlane({}, false);
+    setScreenSize(rows, cols);
+    m_screenBuffer->setCursorVisible(true);
+    m_screenBuffer->notifyCursor();
+}
+
 /**
  * @brief Sets the grid layout mode (e.g. Packed vs Wide).
  * @param mode New grid mode.
