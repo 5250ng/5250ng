@@ -22,6 +22,7 @@
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer_adapter.h"
 #include <QClipboard>
 #include <QJsonArray>
+#include <QMouseEvent>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
 
@@ -173,6 +174,16 @@ void TestNonDisplayExports::testWordAndSingleCellSelection() {
     QTest::mouseClick(m_widget, Qt::LeftButton, Qt::AltModifier, position(4, 20));
     m_widget->copySelection();
     QCOMPARE(clipboard->text(), QStringLiteral(" "));
+
+    const auto from = position(4, 6);
+    const auto to = position(4, 5);
+    QTest::mousePress(m_widget, Qt::LeftButton, Qt::AltModifier, from);
+    QMouseEvent move(QEvent::MouseMove, to, m_widget->mapToGlobal(to), Qt::NoButton,
+                     Qt::LeftButton, Qt::AltModifier);
+    QCoreApplication::sendEvent(m_widget, &move);
+    QTest::mouseRelease(m_widget, Qt::LeftButton, Qt::AltModifier, to);
+    m_widget->copySelection();
+    QCOMPARE(clipboard->text(), QStringLiteral("Pa"));
 }
 
 QTEST_MAIN(TestNonDisplayExports)

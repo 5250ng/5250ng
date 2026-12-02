@@ -103,7 +103,7 @@ void Q5250ScreenWidget::copyDisplayRectangle(const QRect &cells) {
     if (!buffer)
         return;
     const QRect bounds(0, 0, buffer->cols(), buffer->rows());
-    const QRect area = cells.normalized().intersected(bounds);
+    const QRect area = cells.intersected(bounds);
     if (area.isEmpty())
         return;
 
@@ -120,8 +120,13 @@ void Q5250ScreenWidget::copyDisplayRectangle(const QRect &cells) {
 }
 
 void Q5250ScreenWidget::copySelection() {
-    if (hasSelection())
-        copyDisplayRectangle(QRect(m_selectionStart, m_selectionEnd));
+    if (!hasSelection())
+        return;
+    const QPoint first(qMin(m_selectionStart.x(), m_selectionEnd.x()),
+                       qMin(m_selectionStart.y(), m_selectionEnd.y()));
+    const QPoint last(qMax(m_selectionStart.x(), m_selectionEnd.x()),
+                      qMax(m_selectionStart.y(), m_selectionEnd.y()));
+    copyDisplayRectangle(QRect(first, last));
 }
 
 void Q5250ScreenWidget::copyScreen() {
