@@ -21,6 +21,7 @@
 #include "agent/tool_definitions.h"
 #include "core/macro_config.h"
 #include "core/script_config.h"
+#include "mcp/McpHttpParser.h"
 #include "ui/dialogs/settings_dialog.h"
 #include "ui/dialogs/connect_dialog.h"
 #include "ui/themes/app_theme_setting.h"
@@ -44,6 +45,8 @@
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QTableWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextEdit>
@@ -51,6 +54,8 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QtTest/QtTest>
+#include <algorithm>
+#include <memory>
 
 // Settings > Save must keep the edits made on every page the user opened,
 // not only the page on screen, and the application theme must be stored.
@@ -263,6 +268,75 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(cfg.openaiModel(), QString("previously-configured-model"));
     }
 
+    void discoversModelsFromTheConfiguredLocalEndpoint() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        mcp::HttpRequest captured;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            if (!socket)
+                return;
+            auto parser = std::make_shared<mcp::McpHttpParser>();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket, parser] {
+                if (!parser->feed(socket->readAll()))
+                    return;
+                captured = parser->request();
+                mcp::HttpResponse response;
+                response.statusCode = 200;
+                response.headers["Content-Type"] = "application/json";
+                response.headers["Connection"] = "close";
+                response.body = R"({"data":[{"id":"local-model-from-server"},{"id":"another-local-model"}]})";
+                socket->write(response.toBytes());
+                socket->disconnectFromHost();
+            });
+        });
+
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *page = currentPage(dialog);
+        auto *provider = page->findChild<QComboBox *>("agentProvider");
+        auto *model = page->findChild<QComboBox *>("agentModel");
+        auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
+        auto *key = page->findChild<QLineEdit *>("agentApiKey");
+        auto *refresh = page->findChild<QPushButton *>("refreshAgentModels");
+        QVERIFY(provider && model && url && key && refresh);
+        provider->setCurrentIndex(provider->findData(agent::kLocalProviderId));
+        url->setText(QString("http://127.0.0.1:%1/custom%20path/v1/chat/completions").arg(server.serverPort()));
+        key->setText("synthetic-local-model-key");
+        model->setEditText("manual-custom-model");
+        refresh->click();
+        QTRY_VERIFY(model->findText("local-model-from-server") >= 0);
+        QCOMPARE(model->currentText(), QStringLiteral("manual-custom-model"));
+        QCOMPARE(captured.method, QStringLiteral("GET"));
+        QCOMPARE(captured.path, QStringLiteral("/custom%20path/v1/models"));
+        QCOMPARE(captured.headers.value("authorization"), QStringLiteral("Bearer synthetic-local-model-key"));
+    }
+
+    void providerSettingsPersistTheResponseTokenLimit() {
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *limit = currentPage(dialog)->findChild<QSpinBox *>("agentResponseTokenLimit");
+        QVERIFY(limit);
+        limit->setValue(8192);
+        QVERIFY(save(dialog));
+        auto &config = agent::AgentConfig::instance();
+        config.load();
+        QCOMPARE(config.responseTokenLimit(), 8192);
+    }
+
+    void streamingPreferenceIsSaved() {
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *stream = currentPage(dialog)->findChild<QCheckBox *>("agentStreamResponses");
+        QVERIFY(stream);
+        const bool requested = !stream->isChecked();
+        stream->setChecked(requested);
+        QVERIFY(save(dialog));
+        auto &config = agent::AgentConfig::instance();
+        config.load();
+        QCOMPARE(config.streamResponses(), requested);
+    }
+
     void localProviderSavesFreeFormModelAndKeepsSeparateDrafts() {
         QSettings settings;
         settings.setValue("AI/activeProvider", "openai");
@@ -298,8 +372,9 @@ class TestSettingsSaveAllPages : public QObject {
         url->setText("http://127.0.0.1:8888/");
         provider->setCurrentIndex(provider->findData(QString("openai")));
         QVERIFY(url->isHidden());
-        QVERIFY(!model->isEditable());
+        QVERIFY(model->isEditable());
         QCOMPARE(key->text(), QString("cloud-key"));
+        model->setEditText("manual-cloud-model");
         provider->setCurrentIndex(localIndex);
         QCOMPARE(model->currentText(), QString("lan-model:latest"));
         QCOMPARE(url->text(), QString("http://127.0.0.1:8888/"));
@@ -316,6 +391,7 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(cfg.localProvider().model, QString("lan-model:latest"));
         QVERIFY(cfg.localProvider().apiKey.isEmpty());
         QCOMPARE(cfg.openaiApiKey(), QString("cloud-key"));
+        QCOMPARE(cfg.openaiModel(), QString("manual-cloud-model"));
 
         SettingsDialog reopened;
         QVERIFY(select(reopened, "AI", "Provider"));
@@ -499,6 +575,78 @@ class TestSettingsSaveAllPages : public QObject {
         dismiss.start(20);
         test->click();
         QVERIFY(message.contains("Please sign in with OAuth first."));
+    }
+
+    void connectionTestUsesTheFinalProviderOutcome_data() {
+        QTest::addColumn<QString>("type");
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("complete") << QStringLiteral("application/json")
+            << QByteArray(R"({"choices":[{"finish_reason":"stop","message":{"content":"OK"}}]})")
+            << QStringLiteral("Connection successful!");
+        QTest::newRow("token limit") << QStringLiteral("application/json")
+            << QByteArray(R"({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]})")
+            << QStringLiteral("The reply reached a token limit");
+        QTest::newRow("truncated stream") << QStringLiteral("text/event-stream")
+            << QByteArray("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
+            << QStringLiteral("The response stream ended before it finished.");
+    }
+
+    void connectionTestUsesTheFinalProviderOutcome() {
+        QFETCH(QString, type);
+        QFETCH(QByteArray, body);
+        QFETCH(QString, message);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket,
+                    [&, socket, parser = mcp::McpHttpParser{}]() mutable {
+                if (!parser.feed(socket->readAll()))
+                    return;
+                mcp::HttpResponse response;
+                response.headers = {{"Content-Type", type}, {"Connection", "close"}};
+                response.body = body;
+                socket->write(response.toBytes());
+                socket->disconnectFromHost();
+            });
+        });
+
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *page = currentPage(dialog);
+        auto *provider = page->findChild<QComboBox *>("agentProvider");
+        auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
+        auto *model = page->findChild<QComboBox *>("agentModel");
+        QVERIFY(provider && url && model);
+        provider->setCurrentIndex(provider->findData(agent::kLocalProviderId));
+        url->setText(QString("http://127.0.0.1:%1").arg(server.serverPort()));
+        model->setEditText("synthetic-model");
+        const auto buttons = page->findChildren<QPushButton *>();
+        auto test = std::find_if(buttons.cbegin(), buttons.cend(), [](const QPushButton *button) {
+            return button->text() == "Test Connection";
+        });
+        QVERIFY(test != buttons.cend());
+
+        QStringList results;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &dismiss, [&] {
+            auto *modal = QApplication::activeModalWidget();
+            if (!modal || modal->windowTitle() != "Test Connection")
+                return;
+            QString text;
+            for (auto *label : modal->findChildren<QLabel *>())
+                text += label->text();
+            results.append(text);
+            modal->close();
+        });
+        dismiss.start(10);
+        (*test)->click();
+        QTRY_COMPARE(results.size(), 1);
+        QVERIFY2(results.front().contains(message), qPrintable(results.front()));
+        QCoreApplication::processEvents();
+        QCOMPARE(results.size(), 1);
+        QVERIFY((*test)->isEnabled());
     }
 
     void changingOAuthEndpointInvalidatesUnboundCredentials() {

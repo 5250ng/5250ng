@@ -22,6 +22,7 @@
 #include <functional>
 #include <QObject>
 #include <QTcpServer>
+#include <QTimer>
 
 namespace agent {
 
@@ -41,7 +42,7 @@ class OAuthFlow : public QObject {
     ~OAuthFlow() override;
 
     /// Start the OAuth flow. Opens the user's default browser.
-    void start();
+    void start(int timeoutMs = 3 * 60 * 1000);
 
     /// Abort the flow if still in progress.
     void abort();
@@ -58,6 +59,7 @@ class OAuthFlow : public QObject {
   private:
     void onNewConnection();
     void exchangeCode(const QString &code);
+    void fail(const QString &error);
 
     static QByteArray generateCodeVerifier();
     static QByteArray computeCodeChallenge(const QByteArray &verifier);
@@ -66,6 +68,8 @@ class OAuthFlow : public QObject {
     OAuthConfig m_config;
     QTcpServer m_server;
     QNetworkAccessManager m_nam;
+    QNetworkReply *m_tokenReply = nullptr;
+    QTimer m_deadline;
     QByteArray m_codeVerifier;
     QByteArray m_state;
     // Redirect URI sent in the authorization request. RFC 6749 §4.1.3

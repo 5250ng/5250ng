@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "agent/auth/oauth_flow.h"
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -36,10 +37,34 @@ class TestOAuthCallback : public QObject {
         config.clientId = QStringLiteral("client");
         // Token endpoint: a local server answering with a token
         QVERIFY(m_tokenServer.listen(QHostAddress::LocalHost, 0));
+        m_tokenRequest.clear();
+        m_holdTokenResponse = false;
+        m_tokenRedirect.clear();
+        m_tokenConnection.clear();
         connect(&m_tokenServer, &QTcpServer::newConnection, this, [this]() {
             while (QTcpSocket *s = m_tokenServer.nextPendingConnection()) {
-                connect(s, &QTcpSocket::readyRead, s, [s]() {
-                    s->readAll();
+                m_tokenConnection = s;
+                connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+                connect(s, &QTcpSocket::readyRead, s, [this, s]() {
+                    m_tokenRequest += s->readAll();
+                    const auto boundary = m_tokenRequest.indexOf("\r\n\r\n");
+                    if (boundary < 0)
+                        return;
+                    const auto header = m_tokenRequest.left(boundary).toLower();
+                    const auto lengthStart = header.indexOf("content-length: ");
+                    if (lengthStart < 0)
+                        return;
+                    const auto lengthEnd = header.indexOf("\r\n", lengthStart);
+                    const auto length = header.mid(lengthStart + 16,
+                        lengthEnd < 0 ? -1 : lengthEnd - lengthStart - 16).toInt();
+                    if (m_tokenRequest.size() < boundary + 4 + length || m_holdTokenResponse)
+                        return;
+                    if (!m_tokenRedirect.isEmpty()) {
+                        s->write("HTTP/1.1 307 Temporary Redirect\r\nContent-Length: 0\r\n"
+                                 "Connection: close\r\nLocation: " + m_tokenRedirect + "\r\n\r\n");
+                        s->disconnectFromHost();
+                        return;
+                    }
                     const QByteArray body =
                         "{\"access_token\":\"TOKEN\",\"refresh_token\":\"R\",\"expires_in\":60}";
                     s->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
@@ -68,6 +93,7 @@ class TestOAuthCallback : public QObject {
         delete m_completed;
         delete m_flow;
         m_tokenServer.close();
+        m_tokenServer.disconnect(this);
     }
 
     void otherPathsAreIgnored() {
@@ -105,6 +131,49 @@ class TestOAuthCallback : public QObject {
         QVERIFY2(reply.contains("Authorization received"), reply.constData());
     }
 
+    void browserWaitHasAnOverallDeadline() {
+        OAuthFlow other(agent::OAuthConfig{});
+        int port = -1;
+        other.setUrlOpener([&port](const QUrl &url) {
+            port = QUrl(QUrlQuery(url).queryItemValue("redirect_uri", QUrl::FullyDecoded)).port();
+            return true;
+        });
+        QSignalSpy failed(&other, &OAuthFlow::flowFailed);
+        other.start(30);
+        QVERIFY(port > 0);
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 2000);
+        QVERIFY(failed.first().first().toString().contains("timed out"));
+        QTcpSocket probe;
+        probe.connectToHost(QHostAddress::LocalHost, port);
+        QVERIFY(!probe.waitForConnected(100));
+        other.abort();
+        QCOMPARE(failed.size(), 1);
+    }
+
+    void cancellingAbortsTheInFlightTokenExchange() {
+        m_holdTokenResponse = true;
+        QVERIFY(get({callback("code=abc")}).contains("Authorization received"));
+        QTRY_VERIFY_WITH_TIMEOUT(m_tokenRequest.contains("code_verifier="), 2000);
+        QVERIFY(m_tokenConnection);
+        m_flow->abort();
+        QCOMPARE(m_failed->size(), 1);
+        QVERIFY(m_failed->first().first().toString().contains("cancelled"));
+        QTRY_VERIFY_WITH_TIMEOUT(!m_tokenConnection ||
+            m_tokenConnection->state() == QAbstractSocket::UnconnectedState, 2000);
+        QCOMPARE(m_completed->size(), 0);
+    }
+
+    void tokenExchangeKeepsCredentialsOnTheConfiguredOrigin() {
+        QTcpServer otherOrigin;
+        QVERIFY(otherOrigin.listen(QHostAddress::LocalHost, 0));
+        m_tokenRedirect = "http://127.0.0.1:" + QByteArray::number(otherOrigin.serverPort()) + "/token";
+        QVERIFY(get({callback("code=a%2Bb%25c")}).contains("Authorization received"));
+        QTRY_COMPARE_WITH_TIMEOUT(m_failed->size(), 1, 2000);
+        QVERIFY(m_tokenRequest.contains("&code=a%2Bb%25c&"));
+        QVERIFY(!otherOrigin.hasPendingConnections());
+        QCOMPARE(m_completed->size(), 0);
+    }
+
   private:
     QByteArray callback(const QByteArray &params) const {
         return "GET /callback?" + params + "&state="
@@ -139,6 +208,10 @@ class TestOAuthCallback : public QObject {
     QSignalSpy *m_completed = nullptr;
     QString m_state;
     int m_port = 0;
+    QByteArray m_tokenRequest;
+    QByteArray m_tokenRedirect;
+    QPointer<QTcpSocket> m_tokenConnection;
+    bool m_holdTokenResponse = false;
 };
 
 QTEST_MAIN(TestOAuthCallback)

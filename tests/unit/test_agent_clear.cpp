@@ -140,6 +140,26 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript.contains("Stopped"));
     }
 
+    void streamedTextIsReplacedByOneCompleteReply() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(input && transcript);
+        input->setPlainText("A sample request");
+        QTest::keyClick(input, Qt::Key_Return);
+        emit provider.streamingChunk("Preview text\n");
+        QVERIFY(transcript->toPlainText().contains("Preview text"));
+        QVERIFY(!input->isEnabled());
+        emit provider.streamingChunk("second line");
+        QVERIFY(transcript->toPlainText().contains("second line"));
+        emit provider.responseReceived("Preview text\nsecond line");
+        QCOMPARE(transcript->toPlainText().count("Preview text"), 1);
+        QCOMPARE(transcript->toPlainText().count("second line"), 1);
+        QVERIFY(input->isEnabled());
+    }
+
     void refreshingCredentialsRetainsTheExistingConversation() {
         auto &config = agent::AgentConfig::instance();
         config.setActiveProviderId("openai");

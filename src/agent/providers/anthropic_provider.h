@@ -49,7 +49,7 @@ class AnthropicProvider : public Provider {
 
   private:
     void sendRequest();
-    void handleResponse(QNetworkReply *reply);
+    void handleResponse(QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent);
 
     QNetworkAccessManager m_nam;
     QNetworkReply *m_activeReply = nullptr;

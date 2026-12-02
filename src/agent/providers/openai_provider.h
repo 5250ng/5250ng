@@ -58,7 +58,7 @@ class OpenAiProvider : public Provider {
   private:
     void sendMessage(const QString &userMessage, const QString &systemContext, bool includeTools);
     void sendRequest(bool includeTools = true);
-    void handleResponse(QNetworkReply *reply);
+    void handleResponse(QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent);
 
     const bool m_local = false;
     const QUrl m_endpoint;

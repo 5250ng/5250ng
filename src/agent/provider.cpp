@@ -20,9 +20,70 @@
 #include "config.h"
 #include "providers/anthropic_provider.h"
 #include "providers/openai_provider.h"
+#include <QNetworkReply>
+#include <memory>
 #include <utility>
 
 namespace agent {
+
+static bool isChatEventStream(const QNetworkReply *reply) {
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status < 200 || status >= 300)
+        return false;
+    return reply->header(QNetworkRequest::ContentTypeHeader).toString()
+        .section(';', 0, 0).trimmed().compare(QLatin1String("text/event-stream"), Qt::CaseInsensitive) == 0;
+}
+
+bool Provider::completeChatStream(QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent,
+                                   const std::function<void(const QByteArray &)> &process) {
+    if (!stream)
+        return false;
+    const QByteArray body = stream->responseBody();
+    const bool transportComplete = closedAtTerminalEvent || reply->error() == QNetworkReply::NoError;
+    if (!body.isEmpty() && transportComplete) {
+        process(body);
+    } else {
+        if (!stream->visibleText().isEmpty())
+            emit responseReceived(stream->visibleText());
+        QString error = stream->error();
+        if (error.isEmpty()) {
+            error = transportComplete
+                ? QStringLiteral("The response stream ended before it finished.") : reply->errorString();
+        }
+        emit responseError(QStringLiteral("%1: %2").arg(displayName(), error));
+    }
+    return true;
+}
+
+void Provider::watchChatReply(QNetworkReply *reply, ChatSse::Format format,
+                              const std::function<void(QNetworkReply *, const ChatSse *, bool)> &done) {
+    struct StreamState {
+        ChatSse stream;
+        bool closedAtTerminalEvent = false;
+    };
+    const auto state = std::make_shared<StreamState>(StreamState{ChatSse(format)});
+    const auto consume = [this, reply, state] {
+        if (state->stream.error().isEmpty() && !state->stream.isFinished() && isChatEventStream(reply)) {
+            const auto chunks = state->stream.feed(reply->readAll());
+            for (const auto &chunk : chunks)
+                emit streamingChunk(chunk);
+        }
+    };
+    connect(reply, &QNetworkReply::readyRead, this, [reply, state, consume] {
+        consume();
+        if (!reply->isRunning())
+            return;
+        // A terminal SSE event completes the application reply. Closing the
+        // HTTP request here also stops peers that keep the stream open.
+        state->closedAtTerminalEvent = state->stream.isFinished() && reply->error() == QNetworkReply::NoError;
+        if (state->closedAtTerminalEvent || !state->stream.error().isEmpty())
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [reply, state, consume, done] {
+        consume();
+        done(reply, isChatEventStream(reply) ? &state->stream : nullptr, state->closedAtTerminalEvent);
+    });
+}
 
 void Provider::setAuthMethod(AuthMethod *auth) {
     if (m_authMethod == auth)

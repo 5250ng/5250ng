@@ -109,7 +109,10 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     m_stopButton->setEnabled(false);
     connect(m_stopButton, &QPushButton::clicked, this, [this] {
         cancelActiveWork();
+        const QString partial = m_streamedText;
         removeThinkingIndicator();
+        if (!partial.isEmpty())
+            appendAssistantMessage(partial);
         appendToolStatus("Stopped");
         setInputEnabled(true);
     });
@@ -120,6 +123,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     m_clearButton->setStyleSheet("font-size: 11px; padding: 2px 8px;");
     connect(m_clearButton, &QPushButton::clicked, this, [this]() {
         m_thinkingBlock = {};
+        m_streamedText.clear();
         m_transcriptEntries.clear();
         m_chatHistory->clear();
         // The visible transcript is gone, so the anchors that referenced
@@ -327,6 +331,8 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
         });
         connect(m_provider, &agent::Provider::toolCallReceived, this,
                 &QAgentPanelWidget::onToolCallReceived);
+        connect(m_provider, &agent::Provider::streamingChunk, this,
+                &QAgentPanelWidget::showStreamingChunk);
         connect(m_provider, &agent::Provider::tokenRefreshed, this, [this] {
             auto pending = std::exchange(m_pendingAuthMessage, std::nullopt);
             if (pending)
@@ -475,11 +481,14 @@ void QAgentPanelWidget::rebuildTranscript() {
     const int anchor = m_chatHistory->textCursor().anchor();
     const int position = m_chatHistory->textCursor().position();
     const bool thinking = m_thinkingBlock.isValid();
+    const QString streamedText = std::exchange(m_streamedText, {});
     m_thinkingBlock = {};
     m_chatHistory->clear();
     for (const auto &render : std::as_const(m_transcriptEntries))
         appendHtml(m_chatHistory, render());
-    if (thinking)
+    if (!streamedText.isEmpty())
+        showStreamingChunk(streamedText);
+    else if (thinking)
         showThinkingIndicator();
 
     QTextCursor cursor(m_chatHistory->document());
@@ -1847,6 +1856,7 @@ void QAgentPanelWidget::showThinkingIndicator() {
 
 void QAgentPanelWidget::removeThinkingIndicator() {
     m_thinkingTimer->stop();
+    m_streamedText.clear();
     if (!m_thinkingBlock.isValid()) return;
 
     QTextCursor cursor(m_thinkingBlock);
@@ -1857,6 +1867,32 @@ void QAgentPanelWidget::removeThinkingIndicator() {
         cursor.deletePreviousChar();
     }
 
+}
+
+void QAgentPanelWidget::showStreamingChunk(const QString &chunk) {
+    if (chunk.isEmpty() || m_inputField->isEnabled())
+        return;
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
+    if (m_streamedText.isEmpty()) {
+        removeThinkingIndicator();
+        QTextCursor cursor(m_chatHistory->document());
+        cursor.movePosition(QTextCursor::End);
+        if (!m_chatHistory->document()->isEmpty())
+            cursor.insertBlock();
+        m_thinkingBlock = cursor.block();
+    }
+
+    m_streamedText += chunk;
+    // Keep the preview in one block so it can be replaced by the final
+    // Markdown response without changing earlier transcript entries.
+    QString lines = chunk;
+    lines.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    lines.replace('\r', QChar::LineSeparator);
+    lines.replace('\n', QChar::LineSeparator);
+    lines.replace(QChar::ParagraphSeparator, QChar::LineSeparator);
+    QTextCursor cursor(m_thinkingBlock);
+    cursor.movePosition(QTextCursor::EndOfBlock);
+    cursor.insertText(lines, QTextCharFormat());
 }
 
 // ---------------------------------------------------------------------------

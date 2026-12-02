@@ -17,13 +17,20 @@
 #pragma once
 
 #include "tool_call.h"
+#include "chat_sse.h"
 #include <QJsonArray>
 #include <QObject>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <functional>
+
+class QNetworkReply;
 
 namespace agent {
+
+inline constexpr int kInferenceTransferTimeoutMs = 120000;
+inline constexpr int kDefaultAnthropicResponseTokens = 4096;
 
 class AuthMethod;
 class AgentConfig;
@@ -69,6 +76,10 @@ class Provider : public QObject {
     void toolCallReceived(const agent::ToolCall &call);
 
   protected:
+    void watchChatReply(QNetworkReply *reply, ChatSse::Format format,
+                        const std::function<void(QNetworkReply *, const ChatSse *, bool)> &done);
+    bool completeChatStream(QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent,
+                            const std::function<void(const QByteArray &)> &process);
     AuthMethod *m_authMethod = nullptr;
     QJsonArray m_conversationHistory;
 };
