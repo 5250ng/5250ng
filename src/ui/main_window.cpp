@@ -699,6 +699,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 // Sync global bottom-bar status from active session
                 m_globalConnectionStatus->setState(state);
                 m_globalConnectionStatus->setStatusText(session->connectionStatus->statusText());
+                updateKeypadActions();
             }
             // Readiness requires the completed TN5250 negotiation.
             if (session->mcpControlled && m_mcpServer) {
@@ -991,6 +992,13 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         });
     }
 
+    auto syncKeypad = [this, display = session->displayWidget] {
+        if (display == m_displayWidget)
+            updateKeypadActions();
+    };
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::terminalStateChanged, this, syncKeypad);
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::historyViewChanged, this, syncKeypad);
+
     // Wire terminal state to status bar indicators
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::terminalStateChanged, this,
         [session]() {
@@ -1277,6 +1285,7 @@ void MainWindow::updateCursorCoordinatesFont() {
  * session is open: their handlers act on the active session only.
  */
 void MainWindow::syncSessionActions(Session *s) {
+    updateKeypadActions();
     auto *display = s ? s->displayWidget : nullptr;
     syncHistoryActions(display);
     auto set = [](QAction *action, bool enabled, bool checked) {

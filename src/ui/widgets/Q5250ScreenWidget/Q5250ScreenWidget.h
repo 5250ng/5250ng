@@ -161,7 +161,11 @@ class Q5250ScreenWidget : public QWidget {
 
     // Read-only mode (blocks user keyboard/mouse input except copy)
     // MCP-injected input bypasses read-only when m_mcpInjecting is set.
-    void setReadOnly(bool readOnly) { m_readOnly = readOnly; }
+    void setReadOnly(bool readOnly) {
+        if (m_readOnly == readOnly) return;
+        m_readOnly = readOnly;
+        emit terminalStateChanged();
+    }
     bool isReadOnly() const { return m_readOnly; }
 
     // MCP injection guard — set by AgentScriptRunner around sendEvent() calls
