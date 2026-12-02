@@ -60,14 +60,14 @@ find_package(Qt6 REQUIRED COMPONENTS
     Network
 )
 
-find_package(QtUiStyle 0.1.1 CONFIG QUIET)
+find_package(QtUiStyle 0.1.2 CONFIG QUIET)
 if(NOT TARGET QtUiStyle::Dialogs)
     include(FetchContent)
     set(QT_UI_STYLE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(QT_UI_STYLE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(QtUiStyle
         GIT_REPOSITORY https://github.com/5250ng/qt-ui-style.git
-        GIT_TAG b8c9eebac2e59e6086660ecfb81d23756662131c # 0.1.1 restore icon fix
+        GIT_TAG 8b1bdf2b9c698d0e08886271fbf0c0d37bd6c9ca # QtUiStyle 0.1.2
     )
     FetchContent_MakeAvailable(QtUiStyle)
 endif()
