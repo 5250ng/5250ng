@@ -352,7 +352,9 @@ void TestCodePage::testRegionalAndEuroPages() {
     }
     for (int id = 1140; id <= 1149; ++id) {
         QVERIFY(CodePage::isKnownId(id));
-        const CodePage page(static_cast<ID>(id));
+        const auto pageId = static_cast<ID>(id);
+        const CodePage page(pageId);
+        QCOMPARE(CodePage::characterSet(pageId), 695);
         const uint8_t euro = page.fromUnicode(QChar(u'\u20AC'));
         QVERIFY(euro > 0x40);
         QCOMPARE(page.toUnicode(euro), QChar(u'\u20AC'));

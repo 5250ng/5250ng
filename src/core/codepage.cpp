@@ -155,6 +155,17 @@ int CodePage::characterSet(ID id) {
     case ID::CP1026: return 1152; // Turkish
     case ID::CP1112: return 1305; // Latvian/Lithuanian
     case ID::CP1122: return 1307; // Estonian
+    case ID::CP1140:
+    case ID::CP1141:
+    case ID::CP1142:
+    case ID::CP1143:
+    case ID::CP1144:
+    case ID::CP1145:
+    case ID::CP1146:
+    case ID::CP1147:
+    case ID::CP1148:
+    case ID::CP1149:
+        return 695; // IBM extended European character set with euro
     default:        return 697;  // Latin-1
     }
 }
