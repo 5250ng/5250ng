@@ -26,6 +26,8 @@
 #include <QApplication>
 #include <QFile>
 #include <QScopeGuard>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
@@ -35,6 +37,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QWheelEvent>
 #include <QtTest/QtTest>
 
 // Regression tests for issue #348: Session > Save wrote the tab's copy of the
@@ -56,6 +59,7 @@ class TestSaveSessionProfileEdits : public QObject {
     void editBeforeQuickThemeStillAsks();
     void settingsApplyToAllSavesTheme();
     void replayThemeDoesNotChangeSameNamedProfile();
+    void terminalZoomFollowsTabAndPersistsOnlyItsPreference();
     // Last: a reopened tab's teardown is still pending when its window goes
     void editBeforeReconnectStillAsks();
 
@@ -184,6 +188,80 @@ void TestSaveSessionProfileEdits::editBeforeReconnectStillAsks() {
     save();
     QCOMPARE(m_questions.size(), 1);
     QCOMPARE(savedUser(), QStringLiteral("EDITED"));
+}
+
+void TestSaveSessionProfileEdits::terminalZoomFollowsTabAndPersistsOnlyItsPreference() {
+    m_window->resize(900, 600);
+    m_window->show();
+    m_window->activateWindow();
+
+    auto *tabs = m_window->findChild<QTabWidget *>();
+    auto *view = tabs->currentWidget()->findChild<ui::widgets::Q5250TerminalView *>();
+    QVERIFY(view);
+    auto *screen = view->screen();
+    auto *scroll = view->findChild<QScrollArea *>();
+    QVERIFY(scroll);
+    screen->setFocus();
+    QTRY_VERIFY(screen->hasFocus());
+    QTRY_COMPARE(screen->width(), view->width());
+    QCOMPARE(view->zoomPercent(), 100);
+
+    editProfile();
+    QTest::keyClick(screen, Qt::Key_Equal, Qt::ControlModifier);
+    QTRY_COMPARE(view->zoomPercent(), 110);
+    QTRY_VERIFY(scroll->horizontalScrollBar()->maximum() > 0);
+    QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+
+    const QPoint local = view->screen()->rect().center();
+    auto wheel = [&](int delta) {
+        QWheelEvent event(local, screen->mapToGlobal(local), QPoint(), QPoint(0, delta),
+                          Qt::NoButton, Qt::ControlModifier, Qt::ScrollUpdate, false);
+        QApplication::sendEvent(screen, &event);
+        QVERIFY(event.isAccepted());
+    };
+    wheel(60);
+    QCOMPARE(view->zoomPercent(), 110);
+    wheel(60);
+    QCOMPARE(view->zoomPercent(), 120);
+
+    session::SessionManager manager;
+    session::SessionConfig saved;
+    QVERIFY(manager.loadSession(m_name, saved));
+    QCOMPARE(saved.terminalZoomPercent(), 120);
+    QCOMPARE(saved.username(), QStringLiteral("EDITED"));
+    save();
+    QCOMPARE(m_questions.size(), 1);
+    QCOMPARE(savedUser(), QStringLiteral("EDITED"));
+
+    session::SessionConfig other = saved;
+    other.setName(QStringLiteral("other-unsaved-tab"));
+    other.setTerminalZoomPercent(100);
+    m_window->autoConnect(other);
+    QTRY_COMPARE_WITH_TIMEOUT(m_connections, 2, 15000);
+    auto *otherView = tabs->currentWidget()->findChild<ui::widgets::Q5250TerminalView *>();
+    QVERIFY(otherView);
+    QVERIFY(otherView != view);
+    QCOMPARE(otherView->zoomPercent(), 100);
+    otherView->screen()->setFocus();
+    QTRY_VERIFY(otherView->screen()->hasFocus());
+    QTest::keyClick(otherView->screen(), Qt::Key_Minus, Qt::ControlModifier);
+    QTRY_COMPARE(otherView->zoomPercent(), 90);
+    QVERIFY(otherView->screen()->width() < otherView->width());
+    QCOMPARE(view->zoomPercent(), 120);
+    QVERIFY(!manager.loadSession(other.name(), other));
+
+    tabs->setCurrentIndex(0);
+    QVERIFY(QMetaObject::invokeMethod(m_window, "onReconnect"));
+    QTRY_COMPARE_WITH_TIMEOUT(m_connections, 3, 15000);
+    auto *reopened = tabs->currentWidget()->findChild<ui::widgets::Q5250TerminalView *>();
+    QVERIFY(reopened);
+    QCOMPARE(reopened->zoomPercent(), 120);
+    auto *reset = m_window->findChild<QAction *>(QStringLiteral("terminalZoomReset"));
+    QVERIFY(reset);
+    reset->trigger();
+    QCOMPARE(reopened->zoomPercent(), 100);
+    QVERIFY(manager.loadSession(m_name, saved));
+    QCOMPARE(saved.terminalZoomPercent(), 100);
 }
 
 void TestSaveSessionProfileEdits::editBeforeQuickThemeStillAsks() {

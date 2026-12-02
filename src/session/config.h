@@ -96,6 +96,11 @@ class SessionConfig : public QObject {
     // Terminal theme
     QString terminalThemeId() const { return m_terminalThemeId; }
     void setTerminalThemeId(const QString &id) { m_terminalThemeId = id; }
+    static constexpr int kDefaultTerminalZoom = 100;
+    static constexpr int kMinimumTerminalZoom = 50;
+    static constexpr int kMaximumTerminalZoom = 200;
+    int terminalZoomPercent() const { return m_terminalZoomPercent; }
+    void setTerminalZoomPercent(int percent);
 
     // Startup script (embedded source)
     QString startupScriptSource() const { return m_startupScriptSource; }
@@ -224,6 +229,7 @@ class SessionConfig : public QObject {
     int m_screenCols;
     core::CodePage::ID m_codePage;
     QString m_terminalThemeId;
+    int m_terminalZoomPercent = kDefaultTerminalZoom;
     QString m_startupScriptSource;
     QString m_startupScriptName;
     QString m_startupScriptPath;
