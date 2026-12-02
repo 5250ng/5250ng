@@ -47,7 +47,7 @@ class TestMcpJsonRpcBatch : public QObject {
 
     static int deleteSession(mcp::McpServer &server, const QByteArray &sessionId) {
         return mcp_test::send(server, "DELETE /mcp HTTP/1.1\r\nHost: localhost\r\n"
-                   + mcp_test::sessionHeader(sessionId) + "\r\n").mid(9, 3).toInt();
+                   + mcp_test::requestHeaders(server, sessionId) + "\r\n").mid(9, 3).toInt();
     }
 
   private slots:
@@ -95,7 +95,7 @@ class TestMcpJsonRpcBatch : public QObject {
         QVERIFY(!invalid.contains("Mcp-Session-Id:"));
 
         const QByteArray duplicate = mcp_test::send(server,
-            "DELETE /mcp HTTP/1.1\r\nHost: localhost\r\n" + mcp_test::sessionHeader(sessionId)
+            "DELETE /mcp HTTP/1.1\r\nHost: localhost\r\n" + mcp_test::requestHeaders(server, sessionId)
             + mcp_test::sessionHeader(sessionId) + "\r\n");
         QVERIFY(duplicate.startsWith("HTTP/1.1 400"));
         QCOMPARE(deleteSession(server, sessionId), 202);

@@ -22,9 +22,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QStringView>
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUuid>
+#include <openssl/crypto.h>
+#include <openssl/rand.h>
 
 #define MCP_LOG(msg) logger::Logger::instance()->debug_with_prefix("[MCP]", msg)
 #define MCP_INFO(msg) logger::Logger::instance()->info_with_prefix("[MCP]", msg)
@@ -76,11 +79,20 @@ static QString logSafe(const QString &s) {
 
 namespace mcp {
 
+static QByteArray generateBearerToken() {
+    constexpr int tokenBytes = 32;
+    QByteArray bytes(tokenBytes, Qt::Uninitialized);
+    if (RAND_bytes(reinterpret_cast<unsigned char *>(bytes.data()), tokenBytes) != 1)
+        return {};
+    return bytes.toHex();
+}
+
 McpServer::McpServer(QObject *parent)
     : QObject(parent),
       m_server(new QTcpServer(this)),
       m_registry(new McpSessionRegistry(this)),
-      m_toolHandler(new McpToolHandler(m_registry, this)) {
+      m_toolHandler(new McpToolHandler(m_registry, this)),
+      m_bearerToken(generateBearerToken()) {
     connect(m_server, &QTcpServer::newConnection, this, &McpServer::onNewConnection);
     connect(m_toolHandler, &McpToolHandler::createSessionRequested,
             this, &McpServer::createSessionRequested);
@@ -110,6 +122,12 @@ void McpServer::setPasswordPrompt(McpToolHandler::PasswordPrompt prompt) {
 
 bool McpServer::start(quint16 port) {
     if (m_server->isListening()) return true;
+
+    if (m_bearerToken.isEmpty()) {
+        MCP_ERROR("Could not generate an access token");
+        emit error("MCP server could not generate an access token.");
+        return false;
+    }
 
     if (!m_server->listen(QHostAddress::LocalHost, port)) {
         MCP_ERROR(QString("Failed to start: %1").arg(m_server->errorString()));
@@ -162,6 +180,21 @@ bool McpServer::touchProtocolSession(const QString &sessionId) {
     }
     deadline->setRemainingTime(m_protocolSessionIdleTimeoutMs);
     return true;
+}
+
+bool McpServer::hasValidBearerToken(const QString &authorization) const {
+    constexpr QStringView scheme = u"Bearer ";
+    QStringView candidate(authorization);
+    if (m_bearerToken.isEmpty() || !candidate.startsWith(scheme, Qt::CaseInsensitive))
+        return false;
+    candidate = candidate.sliced(scheme.size());
+    while (candidate.startsWith(QLatin1Char(' ')))
+        candidate = candidate.sliced(1);
+    if (candidate.size() != m_bearerToken.size())
+        return false;
+    const QByteArray supplied = candidate.toLatin1();
+    return CRYPTO_memcmp(supplied.constData(), m_bearerToken.constData(),
+                         static_cast<size_t>(m_bearerToken.size())) == 0;
 }
 
 void McpServer::onNewConnection() {
@@ -338,8 +371,6 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
             socket->disconnectFromHost();
     };
 
-    MCP_LOG(QString("HTTP %1 %2").arg(logSafe(req.method), logSafe(req.path)));
-
     // Accept requests to /mcp or / (some MCP clients use the root)
     if (req.path != "/mcp" && req.path != "/") {
         HttpResponse resp;
@@ -350,6 +381,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         sendResponse(resp);
         return;
     }
+    MCP_LOG(QString("HTTP %1 %2").arg(logSafe(req.method), req.path));
 
     // Refuse requests from web pages: a foreign Origin (cross-site request)
     // or a foreign Host (DNS rebinding). Any page in the user's browser could
@@ -360,6 +392,8 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         resp.statusCode = code;
         resp.statusText = text;
         resp.headers["Content-Type"] = "application/json";
+        if (code == 401)
+            resp.headers["WWW-Authenticate"] = "Bearer";
         QJsonObject err;
         err["error"] = reason;
         resp.body = QJsonDocument(err).toJson(QJsonDocument::Compact);
@@ -374,6 +408,11 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     }
     if (!isAllowedOrigin(req.headers.value("origin"))) {
         refuse(403, QStringLiteral("Forbidden"), QStringLiteral("Cross-origin requests are not allowed"));
+        return;
+    }
+    if (!hasValidBearerToken(req.headers.value("authorization"))) {
+        refuse(401, QStringLiteral("Unauthorized"),
+               QStringLiteral("A valid MCP access token is required"));
         return;
     }
     if (req.method == "POST" && !isJsonContentType(req.headers.value("content-type"))) {

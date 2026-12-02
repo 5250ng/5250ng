@@ -26,6 +26,14 @@ inline QByteArray sessionHeader(const QByteArray &sessionId) {
     return "Mcp-Session-Id: " + sessionId + "\r\n";
 }
 
+inline QByteArray authorizationHeader(const mcp::McpServer &server) {
+    return "Authorization: Bearer " + server.bearerToken() + "\r\n";
+}
+
+inline QByteArray requestHeaders(const mcp::McpServer &server, const QByteArray &sessionId) {
+    return authorizationHeader(server) + sessionHeader(sessionId);
+}
+
 inline QByteArray send(mcp::McpServer &server, const QByteArray &request) {
     QTcpSocket client;
     client.connectToHost(QHostAddress::LocalHost, server.port());
@@ -54,7 +62,7 @@ inline QByteArray send(mcp::McpServer &server, const QByteArray &request) {
 inline QByteArray post(mcp::McpServer &server, const QByteArray &body,
                        const QByteArray &sessionId = {}) {
     return send(server, "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
-                + sessionHeader(sessionId) + "Content-Length: " + QByteArray::number(body.size())
+                + requestHeaders(server, sessionId) + "Content-Length: " + QByteArray::number(body.size())
                 + "\r\n\r\n" + body);
 }
 

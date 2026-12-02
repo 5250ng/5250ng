@@ -306,6 +306,12 @@ Integrations → MCP Server**.
 
 5250ng includes a built-in [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server that exposes terminal tools over JSON-RPC 2.0, enabling AI agents to interact with AS/400 sessions programmatically. Tools include screen reading, keystroke sending, session management, screenshot capture, and 5250script execution.
 
+After upgrading, copy the **Access token** from **Settings → Integrations →
+MCP Server** into your client's bearer authentication settings. 5250ng generates
+a fresh token each time the app launches. For the bundled Python client, set
+`MCP_5250NG_TOKEN` in the client's environment or pass `token=` when constructing
+`Client5250`. The client sends the token in the `Authorization` header.
+
 When using HTTP directly, send `initialize` first and include the returned
 `Mcp-Session-Id` header on subsequent MCP requests. Idle sessions expire
 after an hour. If the server returns HTTP 404 for that ID, start a new
