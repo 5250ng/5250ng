@@ -94,6 +94,8 @@ void AnthropicProvider::sendRequest() {
     const int limit = AgentConfig::instance().responseTokenLimit();
     body["max_tokens"] = limit > 0 ? limit : kDefaultAnthropicResponseTokens;
     body["messages"] = m_conversationHistory;
+    if (AgentConfig::instance().streamResponses())
+        body["stream"] = true;
     body["tools"] = anthropicToolsArray();
     // This client executes exactly one tool call per turn (handleResponse
     // forwards a single ToolCall and sendToolResult appends a single
@@ -120,15 +122,20 @@ void AnthropicProvider::sendRequest() {
     }
 
     m_activeReply = m_nam.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
-    connect(m_activeReply, &QNetworkReply::finished, this, [this]() {
-        handleResponse(m_activeReply);
+    watchChatReply(m_activeReply, ChatSse::Format::Anthropic,
+                   [this](QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent) {
+        if (reply == m_activeReply)
+            handleResponse(reply, stream, closedAtTerminalEvent);
     });
 }
 
-void AnthropicProvider::handleResponse(QNetworkReply *reply) {
+void AnthropicProvider::handleResponse(QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent) {
     m_activeReply = nullptr;
     if (!reply) return;
     reply->deleteLater();
+    if (completeChatStream(reply, stream, closedAtTerminalEvent,
+                           [this](const QByteArray &body) { processResponseBody(body); }))
+        return;
 
     if (reply->error() != QNetworkReply::NoError) {
         QByteArray responseData = reply->readAll();

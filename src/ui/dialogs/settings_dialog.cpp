@@ -35,6 +35,7 @@
 #include <QListWidget>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStandardPaths>
@@ -231,6 +232,11 @@ QWidget *SettingsDialog::buildProviderPage() {
     m_agentResponseTokenLimitSpin->setSpecialValueText("Default");
     m_agentResponseTokenLimitSpin->setValue(cfg.responseTokenLimit());
     providerForm->addRow("Response token limit", m_agentResponseTokenLimitSpin);
+    m_streamResponsesCheck = new QCheckBox("Stream responses", page);
+    m_streamResponsesCheck->setObjectName("agentStreamResponses");
+    m_streamResponsesCheck->setChecked(cfg.streamResponses());
+    m_streamResponsesCheck->setToolTip("Show replies as the provider sends them.");
+    providerForm->addRow(m_streamResponsesCheck);
     m_agentAuthTypeCombo = new QComboBox(page);
     m_agentAuthTypeCombo->addItem("API Key", static_cast<int>(agent::AuthType::ApiKey));
     m_agentAuthTypeCombo->addItem("OAuth (Browser Sign-in)", static_cast<int>(agent::AuthType::OAuth));
@@ -1079,11 +1085,18 @@ void SettingsDialog::onAgentTestClicked() {
     m_agentTestBtn->setEnabled(false);
     m_agentTestBtn->setText("Testing...");
 
-    connect(provider, &agent::Provider::responseReceived, this, [this](const QString &) {
+    const QPointer<agent::Provider> attempt(provider);
+    // Providers can emit partial text and then report a failure during the
+    // same reply. Allow that error to settle this test before showing success.
+    connect(provider, &agent::Provider::responseReceived, this, [this, attempt](const QString &) {
+        if (!attempt || m_agentTestProvider != attempt)
+            return;
         finishAgentTest();
         qt_ui_style::StyledMessageBox::information(this, "Test Connection", "Connection successful!");
-    });
-    const auto showError = [this](const QString &error) {
+    }, Qt::QueuedConnection);
+    const auto showError = [this, attempt](const QString &error) {
+        if (!attempt || m_agentTestProvider != attempt)
+            return;
         finishAgentTest();
         qt_ui_style::StyledMessageBox::warning(this, "Test Connection", "Connection failed:\n" + error);
     };
@@ -1117,6 +1130,7 @@ void SettingsDialog::saveProviderSettings() {
     rememberProviderDraft();
     cfg.setActiveProviderId(m_currentProviderId);
     cfg.setResponseTokenLimit(m_agentResponseTokenLimitSpin->value());
+    cfg.setStreamResponses(m_streamResponsesCheck->isChecked());
     for (auto it = m_providerDrafts.cbegin(); it != m_providerDrafts.cend(); ++it) {
         const auto &draft = it.value();
         if (it.key() == agent::kLocalProviderId) {

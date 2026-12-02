@@ -54,6 +54,7 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QtTest/QtTest>
+#include <algorithm>
 #include <memory>
 
 // Settings > Save must keep the edits made on every page the user opened,
@@ -323,6 +324,19 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(config.responseTokenLimit(), 8192);
     }
 
+    void streamingPreferenceIsSaved() {
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *stream = currentPage(dialog)->findChild<QCheckBox *>("agentStreamResponses");
+        QVERIFY(stream);
+        const bool requested = !stream->isChecked();
+        stream->setChecked(requested);
+        QVERIFY(save(dialog));
+        auto &config = agent::AgentConfig::instance();
+        config.load();
+        QCOMPARE(config.streamResponses(), requested);
+    }
+
     void localProviderSavesFreeFormModelAndKeepsSeparateDrafts() {
         QSettings settings;
         settings.setValue("AI/activeProvider", "openai");
@@ -561,6 +575,78 @@ class TestSettingsSaveAllPages : public QObject {
         dismiss.start(20);
         test->click();
         QVERIFY(message.contains("Please sign in with OAuth first."));
+    }
+
+    void connectionTestUsesTheFinalProviderOutcome_data() {
+        QTest::addColumn<QString>("type");
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("complete") << QStringLiteral("application/json")
+            << QByteArray(R"({"choices":[{"finish_reason":"stop","message":{"content":"OK"}}]})")
+            << QStringLiteral("Connection successful!");
+        QTest::newRow("token limit") << QStringLiteral("application/json")
+            << QByteArray(R"({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]})")
+            << QStringLiteral("The reply reached a token limit");
+        QTest::newRow("truncated stream") << QStringLiteral("text/event-stream")
+            << QByteArray("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
+            << QStringLiteral("The response stream ended before it finished.");
+    }
+
+    void connectionTestUsesTheFinalProviderOutcome() {
+        QFETCH(QString, type);
+        QFETCH(QByteArray, body);
+        QFETCH(QString, message);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket,
+                    [&, socket, parser = mcp::McpHttpParser{}]() mutable {
+                if (!parser.feed(socket->readAll()))
+                    return;
+                mcp::HttpResponse response;
+                response.headers = {{"Content-Type", type}, {"Connection", "close"}};
+                response.body = body;
+                socket->write(response.toBytes());
+                socket->disconnectFromHost();
+            });
+        });
+
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *page = currentPage(dialog);
+        auto *provider = page->findChild<QComboBox *>("agentProvider");
+        auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
+        auto *model = page->findChild<QComboBox *>("agentModel");
+        QVERIFY(provider && url && model);
+        provider->setCurrentIndex(provider->findData(agent::kLocalProviderId));
+        url->setText(QString("http://127.0.0.1:%1").arg(server.serverPort()));
+        model->setEditText("synthetic-model");
+        const auto buttons = page->findChildren<QPushButton *>();
+        auto test = std::find_if(buttons.cbegin(), buttons.cend(), [](const QPushButton *button) {
+            return button->text() == "Test Connection";
+        });
+        QVERIFY(test != buttons.cend());
+
+        QStringList results;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &dismiss, [&] {
+            auto *modal = QApplication::activeModalWidget();
+            if (!modal || modal->windowTitle() != "Test Connection")
+                return;
+            QString text;
+            for (auto *label : modal->findChildren<QLabel *>())
+                text += label->text();
+            results.append(text);
+            modal->close();
+        });
+        dismiss.start(10);
+        (*test)->click();
+        QTRY_COMPARE(results.size(), 1);
+        QVERIFY2(results.front().contains(message), qPrintable(results.front()));
+        QCoreApplication::processEvents();
+        QCOMPARE(results.size(), 1);
+        QVERIFY((*test)->isEnabled());
     }
 
     void changingOAuthEndpointInvalidatesUnboundCredentials() {

@@ -70,6 +70,7 @@ class QAgentPanelWidget : public QWidget {
     void adjustFontSize(int delta);
     void showThinkingIndicator();
     void removeThinkingIndicator();
+    void showStreamingChunk(const QString &chunk);
     void onToolCallReceived(const agent::ToolCall &call);
     void onRunScriptToolCall(const agent::ToolCall &call);
     void onRunScriptClicked();
@@ -148,6 +149,7 @@ class QAgentPanelWidget : public QWidget {
     QTimer *m_thinkingTimer;
     int m_thinkingDots = 0;
     QTextBlock m_thinkingBlock;
+    QString m_streamedText;
 
     // Collapsible subagent output blocks
     struct CollapsibleBlock {
