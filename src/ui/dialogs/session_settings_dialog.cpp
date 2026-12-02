@@ -484,7 +484,7 @@ QWidget *SessionSettingsDialog::buildCursorPositionSection() {
 
     m_cursorPosCustom = new QCheckBox("Custom color");
     m_cursorPosCustom->setToolTip(
-        "When unchecked, the cursor position uses the theme's \"white\" color.");
+        tr("When unchecked, the cursor position uses an inherited color or the theme's white color."));
     h->addWidget(m_cursorPosCustom);
 
     h->addSpacing(10);
