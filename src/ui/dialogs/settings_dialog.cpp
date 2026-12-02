@@ -1143,15 +1143,12 @@ void SettingsDialog::ensureThemesLoaded() {
     // Populate combo: visible text = displayName, user data = internal name
     m_themeCombo->blockSignals(true);
     m_themeCombo->clear();
-    const QString current = mgr.currentThemeName();
-    int selectIdx = 0;
+    m_themeCombo->addItem(tr("Automatic (follow system)"), ui::themes::automaticAppTheme());
     for (const QString &name : mgr.availableThemes()) {
         m_themeCombo->addItem(mgr.theme(name).displayName, name);
-        if (name == current) {
-            selectIdx = m_themeCombo->count() - 1;
-        }
     }
-    m_themeCombo->setCurrentIndex(selectIdx);
+    const int selected = m_themeCombo->findData(ui::themes::savedAppTheme());
+    m_themeCombo->setCurrentIndex(selected >= 0 ? selected : 0);
     m_themeCombo->blockSignals(false);
 }
 
@@ -1204,12 +1201,8 @@ void SettingsDialog::savePage(QWidget *currentPage) {
 
     if (currentPage == m_themePage) {
         const QString name = m_themeCombo->currentData().toString();
-        if (!name.isEmpty()) {
-            auto &mgr = ui::themes::ThemeManager::instance();
-            if (mgr.hasTheme(name)) {
-                mgr.setCurrentTheme(name);
-                ui::themes::saveAppTheme(name); // restored at the next launch
-            }
+        if (ui::themes::ThemeManager::instance().setCurrentTheme(name)) {
+            ui::themes::saveAppTheme(name);
         }
     } else if (currentPage == m_terminalThemePage) {
         m_terminalThemePage->onApplyToAll();

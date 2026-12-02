@@ -40,7 +40,7 @@ class ThemeManager : public QObject {
     bool hasTheme(const QString &name) const;
     Theme theme(const QString &name) const;
 
-    // Select and apply a theme by name. Returns false if theme not found.
+    // Apply a named theme or follow the system appearance. Returns false for unknown names.
     bool setCurrentTheme(const QString &name);
     QString currentThemeName() const;
     Theme currentTheme() const;
@@ -63,8 +63,11 @@ class ThemeManager : public QObject {
     ThemeManager(const ThemeManager &) = delete;
     ThemeManager &operator=(const ThemeManager &) = delete;
 
+    void refreshAutomaticTheme();
+
     QMap<QString, Theme> m_themes;
     QString m_current;
+    bool m_followsSystem = false;
     mutable QMutex m_mutex;
 };
 
