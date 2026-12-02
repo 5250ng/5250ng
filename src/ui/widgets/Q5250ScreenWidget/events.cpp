@@ -685,7 +685,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         if (firstByte == 0x70) { // AID_ATTN
             emit aidKeyRecorded(firstByte); // so macros replay it
             emit attentionRequested();
-            setKeyboardState(KeyboardState::Locked);
+            setKeyboardState(KeyboardState::Locked, true);
             if (m_insertMode) {
                 m_insertMode = false;
                 emit terminalStateChanged();
@@ -716,7 +716,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         emit inputReady(aidResponse);
         emit aidKeyRecorded(firstByte);
         // Lock keyboard after sending AID - host must unlock via CC bytes
-        setKeyboardState(KeyboardState::Locked);
+        setKeyboardState(KeyboardState::Locked, true);
 
         // Reset insert mode on AID key press
         if (m_insertMode) {
@@ -1000,7 +1000,7 @@ void Q5250ScreenWidget::sendAutoEnter() {
     if (!checkMandatoryEnter(enter))
         return;
     emit inputReady(buildAIDResponse(enter));
-    setKeyboardState(KeyboardState::Locked);
+    setKeyboardState(KeyboardState::Locked, true);
     if (m_insertMode) {
         m_insertMode = false;
         emit terminalStateChanged();

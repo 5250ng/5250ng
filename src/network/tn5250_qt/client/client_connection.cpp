@@ -44,6 +44,9 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
     m_port = port;
     m_useTLS = useTLS;
     m_tlsStarted = false;
+#ifdef HAVE_QT6_SSL
+    m_ignoredTlsErrors = false;
+#endif
     m_handshakeComplete = false;
     m_binaryNegotiated = false;
     m_eorNegotiated = false;

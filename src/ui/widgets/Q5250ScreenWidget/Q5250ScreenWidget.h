@@ -174,9 +174,15 @@ class Q5250ScreenWidget : public QWidget {
 
     // 5250 terminal state (keyboard lock, insert mode, etc.)
     KeyboardState keyboardState() const { return m_keyboardState; }
-    void setKeyboardState(KeyboardState state);
+    void setKeyboardState(KeyboardState state, bool awaitingHost = false);
+    bool awaitingHost() const { return m_awaitingHost; }
     bool insertMode() const { return m_insertMode; }
-    void setInsertMode(bool enabled) { m_insertMode = enabled; update(); }
+    void setInsertMode(bool enabled) {
+        if (m_insertMode == enabled) return;
+        m_insertMode = enabled;
+        emit terminalStateChanged();
+        update();
+    }
     bool messageWaiting() const { return m_messageWaiting; }
     void setMessageWaiting(bool on) { m_messageWaiting = on; emit terminalStateChanged(); }
     int icRow() const { return m_icRow; }
@@ -245,6 +251,7 @@ class Q5250ScreenWidget : public QWidget {
     void attentionRequested();
     void systemRequestRequested();
     void terminalStateChanged();
+    void hostPresentationChanged();
     void hotspotActivated(const core::Hotspot &hotspot);
     void historyViewChanged(int index, int total);
     void cellSizeChanged();
@@ -418,6 +425,7 @@ class Q5250ScreenWidget : public QWidget {
 
     // 5250 terminal state
     KeyboardState m_keyboardState;
+    bool m_awaitingHost = false;
     bool m_insertMode;
     int m_wheelAccumulator = 0; // wheel delta not yet turned into a Roll
     bool m_messageWaiting;

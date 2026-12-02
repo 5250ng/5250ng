@@ -51,6 +51,7 @@
 #include <QTabWidget>
 #include <QThread>
 #include <QTimer>
+#include <QToolButton>
 #include <QToolBar>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -206,6 +207,13 @@ class MainWindow : public MainWindowBase {
         QLabel *coordinatesLabel;
         QLabel *kbdStateLabel;     // Keyboard lock/insert indicator
         QLabel *systemNameLabel;   // Detected system name
+        QLabel *deviceNameLabel;
+        QLabel *codePageLabel;
+        QToolButton *tlsDetailsButton;
+        bool hostAvailable = false;
+        bool confirmedSystemName = false;
+        quint64 connectionGeneration = 0;
+        quint64 presentationGeneration = 0;
         QLabel *historyLabel;      // Screen history position
         QLabel *macroLabel;        // Macro recording/playback indicator
         QWidget *statusBar;
@@ -241,6 +249,7 @@ class MainWindow : public MainWindowBase {
     void adjustTerminalZoom(Session *session, int steps);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
+    static void updateOperatorStatus(Session *session);
     void syncHistoryActions(const ui::widgets::Q5250ScreenWidget *display);
     void persistViewOption(session::SessionViewOption option, bool enabled);
     // The tab configuration as Session > Save writes it
