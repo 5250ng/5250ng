@@ -79,6 +79,17 @@ static QString logSafe(const QString &s) {
 
 namespace mcp {
 
+namespace {
+
+const QString kMarchProtocol = QStringLiteral("2025-03-26");
+const QString kJuneProtocol = QStringLiteral("2025-06-18");
+
+bool isSupportedProtocol(const QString &version) {
+    return version == kMarchProtocol || version == kJuneProtocol;
+}
+
+} // namespace
+
 static QByteArray generateBearerToken() {
     constexpr int tokenBytes = 32;
     QByteArray bytes(tokenBytes, Qt::Uninitialized);
@@ -171,17 +182,17 @@ void McpServer::setProtocolSessionLimits(int capacity, int idleTimeoutMs) {
     m_protocolSessionIdleTimeoutMs = qMax(0, idleTimeoutMs);
 }
 
-bool McpServer::touchProtocolSession(const QString &sessionId) {
-    auto *deadline = m_protocolSessions.object(sessionId);
-    if (!deadline)
-        return false;
-    if (deadline->hasExpired()) {
+QString McpServer::touchProtocolSession(const QString &sessionId) {
+    auto *stored = m_protocolSessions.object(sessionId);
+    if (!stored)
+        return {};
+    if (stored->idleDeadline.hasExpired()) {
         m_protocolSessions.remove(sessionId);
         cancelSessionRequests(sessionId);
-        return false;
+        return {};
     }
-    deadline->setRemainingTime(m_protocolSessionIdleTimeoutMs);
-    return true;
+    stored->idleDeadline.setRemainingTime(m_protocolSessionIdleTimeoutMs);
+    return stored->version;
 }
 
 static QByteArray requestIdKey(const QJsonValue &id) {
@@ -403,7 +414,7 @@ void McpServer::continueBatch(const std::shared_ptr<BatchRequest> &batch) {
             batch->respond(batch->responses.isEmpty() ? QJsonDocument() : QJsonDocument(batch->responses));
             break;
         }
-        if (!touchProtocolSession(batch->sessionId)) {
+        if (touchProtocolSession(batch->sessionId).isEmpty()) {
             batch->rejectUnknownSession();
             break;
         }
@@ -530,9 +541,19 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     const auto rejectUnknownSession = [refuse] {
         refuse(404, QStringLiteral("Not Found"), QStringLiteral("MCP protocol session not found"));
     };
-    if (!sessionId.isEmpty() && !touchProtocolSession(sessionId)) {
+    const QString sessionVersion = sessionId.isEmpty() ? QString() : touchProtocolSession(sessionId);
+    if (!sessionId.isEmpty() && sessionVersion.isEmpty()) {
         rejectUnknownSession();
         return;
+    }
+    const QString versionHeader = QStringLiteral("mcp-protocol-version");
+    if (req.headers.contains(versionHeader)) {
+        const QString version = req.headers.value(versionHeader);
+        if (!isSupportedProtocol(version) || (!sessionVersion.isEmpty() && version != sessionVersion)) {
+            refuse(400, QStringLiteral("Bad Request"),
+                   QStringLiteral("MCP-Protocol-Version must match a supported negotiated version"));
+            return;
+        }
     }
 
     // DELETE terminates this protocol session, independently of terminal tabs.
@@ -649,6 +670,11 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     // each member is handled in order, and the responses that are not to
     // notifications are returned as one array
     if (doc.isArray() && !doc.array().isEmpty()) {
+        if (sessionVersion != kMarchProtocol) {
+            refuse(400, QStringLiteral("Bad Request"),
+                   QStringLiteral("The negotiated MCP version requires one JSON-RPC message per request"));
+            return;
+        }
         // Each member costs a response, so a body of tiny members would
         // otherwise make the GUI thread build a response many times its size
         if (doc.array().size() > kMaxBatchSize) {
@@ -704,7 +730,10 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
             newSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         } while (m_protocolSessions.contains(newSessionId));
         // The least recently used entry is discarded when the cache is full.
-        m_protocolSessions.insert(newSessionId, new QDeadlineTimer(m_protocolSessionIdleTimeoutMs));
+        m_protocolSessions.insert(newSessionId, new ProtocolSession{
+            QDeadlineTimer(m_protocolSessionIdleTimeoutMs),
+            rpcResponse->value("result").toObject().value("protocolVersion").toString(),
+        });
         MCP_LOG("Initialized MCP protocol session");
     }
     respond(rpcResponse->isEmpty() ? QJsonDocument() : QJsonDocument(*rpcResponse), newSessionId);
@@ -746,8 +775,16 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
     }
 
     QJsonObject response;
-    if (method == "initialize")        response = jsonRpcResult(id, handleInitialize());
-    else if (method == "ping")         response = jsonRpcResult(id, handlePing());
+    if (method == "initialize") {
+        const QJsonValue requested = params.value("protocolVersion");
+        if (!requested.isUndefined() && (!requested.isString() || requested.toString().isEmpty())) {
+            response = jsonRpcError(id, -32602, QStringLiteral("Invalid protocolVersion"));
+        } else {
+            // Legacy callers that omit a version retain the March behavior.
+            const QString version = requested.toString(kMarchProtocol);
+            response = jsonRpcResult(id, handleInitialize(isSupportedProtocol(version) ? version : kJuneProtocol));
+        }
+    } else if (method == "ping")       response = jsonRpcResult(id, handlePing());
     else if (method == "tools/list")   response = jsonRpcResult(id, handleToolsList(params));
     else if (method == "tools/call") {
         // An unknown tool is a protocol error (MCP tools "Error Handling"),
@@ -831,7 +868,7 @@ void McpServer::logJsonRpcResponse(const QString &ts, const QString &method,
 
 }
 
-QJsonObject McpServer::handleInitialize() {
+QJsonObject McpServer::handleInitialize(const QString &version) {
     QJsonObject capabilities;
     QJsonObject toolsCap;
     toolsCap["listChanged"] = false;
@@ -842,7 +879,7 @@ QJsonObject McpServer::handleInitialize() {
     serverInfo["version"] = "1.0.0";
 
     QJsonObject result;
-    result["protocolVersion"] = "2025-03-26";
+    result["protocolVersion"] = version;
     result["capabilities"] = capabilities;
     result["serverInfo"] = serverInfo;
     return result;

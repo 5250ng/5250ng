@@ -57,6 +57,7 @@ class Client5250:
             raise McpError("Invalid MCP access token format")
         self._request_id = 0
         self._session_id: str | None = None  # MCP protocol session
+        self._protocol_version: str | None = None
         self._endpoint = "/mcp"
 
     # ------------------------------------------------------------------
@@ -75,6 +76,8 @@ class Client5250:
             headers["Content-Type"] = "application/json"
         if self._session_id:
             headers["Mcp-Session-Id"] = self._session_id
+        if self._protocol_version:
+            headers["MCP-Protocol-Version"] = self._protocol_version
 
         conn = http.client.HTTPConnection(self._host, self._port)
         try:
@@ -91,6 +94,7 @@ class Client5250:
                 raise McpError(f"MCP authentication failed. Set {MCP_TOKEN_ENV} to the current access token.", 401)
             if status == 404:
                 self._session_id = None
+                self._protocol_version = None
             try:
                 result = json.loads(data)
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -148,17 +152,25 @@ class Client5250:
     # MCP protocol methods
     # ------------------------------------------------------------------
 
-    def initialize(self) -> dict[str, Any]:
+    def initialize(self, *, protocol_version: str = "2025-03-26") -> dict[str, Any]:
         """Initialize the MCP protocol session. Must be called first.
 
         Returns the server capability object.
         """
+        supported_versions = ("2025-03-26", "2025-06-18")
+        if protocol_version not in supported_versions:
+            raise ValueError("Unsupported MCP protocol version")
         self.close()
         result = self._rpc("initialize", {
-            "protocolVersion": "2025-03-26",
+            "protocolVersion": protocol_version,
             "capabilities": {},
             "clientInfo": {"name": "python-5250ng-client", "version": "1.0.0"},
         })
+        negotiated = result.get("protocolVersion")
+        if negotiated not in supported_versions:
+            self.close()
+            raise McpError("The server returned an unsupported MCP protocol version")
+        self._protocol_version = negotiated
         self._rpc("notifications/initialized", notification=True)
         return result
 
@@ -171,6 +183,7 @@ class Client5250:
                 if error.code != 404:
                     raise
             self._session_id = None
+        self._protocol_version = None
 
     def ping(self) -> None:
         """Send a ping to verify the server is responsive."""
