@@ -18,6 +18,7 @@
 #include "logger/logger.h"
 #include <QActionGroup>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -52,7 +53,13 @@ void MainWindow::setupMenuBar() {
     m_mcpEnableAction->setChecked(false); // Updated in MainWindow constructor after config load
     mcpMenu->addAction("Show &Logs...", this, &MainWindow::onMcpShowLogs);
     fileMenu->addSeparator();
-    m_exitAction = fileMenu->addAction("E&xit", this, &QWidget::close);
+    m_exitAction = fileMenu->addAction("E&xit", this, [this] {
+        // Prompt for connected sessions and unsaved scripts before Qt closes
+        // remaining windows. A declined close keeps the whole app open.
+        if (close()) {
+            QCoreApplication::quit();
+        }
+    });
     m_exitAction->setMenuRole(QAction::QuitRole);
     m_exitAction->setShortcut(QKeySequence::Quit);
 

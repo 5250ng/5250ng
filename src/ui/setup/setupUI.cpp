@@ -65,10 +65,10 @@
 void MainWindow::setupUI() {
     // Load built-in themes before applying one (must come first)
     ui::themes::ThemeManager::instance().loadBuiltinThemes();
-    // Set the UI theme to dark via ThemeManager
+    // Apply the stored theme selection or follow the system appearance.
     // A stored theme that no longer exists falls back to the default
     if (!ui::themes::ThemeManager::instance().setCurrentTheme(ui::themes::savedAppTheme()))
-        ui::themes::ThemeManager::instance().setCurrentTheme(QStringLiteral("dark"));
+        ui::themes::ThemeManager::instance().setCurrentTheme(ui::themes::automaticAppTheme());
 
     // Use BaseFramelessWindow content area
     QVBoxLayout *content = contentLayout();
