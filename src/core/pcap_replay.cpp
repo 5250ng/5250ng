@@ -17,6 +17,7 @@
 #include "pcap_replay.h"
 #include "network/tn5250_qt/telnet/options.h"
 #include "network/tn5250_qt/telnet/stream_reader.h"
+#include "tn5250/protocol_constants.h"
 #include <QFile>
 #include <QHash>
 #include <QHostAddress>
@@ -588,6 +589,129 @@ bool isTelnetServerPort(quint16 port) {
     return port == 23 || port == 992;
 }
 
+enum class GdsSender { Unknown, Server, Terminal };
+
+bool isDisplayCommand(quint8 code) {
+    using namespace tn5250::protocol;
+    switch (code) {
+    case CC_CLEAR_UNIT:
+    case CC_CLEAR_UNIT_ALTERNATE:
+    case CC_WRITE_TO_DISPLAY:
+    case CC_WRITE_ERROR_CODE:
+    case CC_WRITE_ERROR_CODE_TO_WINDOW:
+    case CC_ROLL:
+    case CC_CLEAR_FORMAT_TABLE:
+    case CC_READ_INPUT_FIELDS:
+    case CC_READ_MDT_FIELDS:
+    case CC_READ_IMMEDIATE:
+    case CC_READ_SCREEN:
+    case CC_READ_SCREEN_ALT:
+    case CC_WRITE_STRUCTURED_FIELD:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool looksLikeAidResponse(const uchar *payload, qsizetype size) {
+    using namespace tn5250::protocol;
+    if (size < 3 || payload[0] == 0 || payload[1] == 0)
+        return false;
+
+    // Cursor row/column and AID, optionally followed by an SBA field address.
+    const quint8 aid = payload[2];
+    const bool knownAid = (aid >= 0x31 && aid <= 0x3C) || (aid >= 0xB1 && aid <= 0xBD) ||
+                          aid == 0xF1 || (aid >= 0xF3 && aid <= 0xF6) || aid == 0xF8 || aid == 0x3F;
+    return knownAid && (size == 3 || (size >= 6 && payload[3] == ORDER_SBA && payload[4] && payload[5]));
+}
+
+GdsSender gdsSender(const uchar *record, qsizetype length) {
+    using namespace tn5250::protocol;
+    constexpr qsizetype fixedHeaderSize = GDS_HEADER_SIZE - GDS_VAR_HDR_LEN;
+    const qsizetype varHeaderSize = record[fixedHeaderSize];
+    if (varHeaderSize < GDS_VAR_HDR_LEN || fixedHeaderSize + varHeaderSize > length ||
+        record[fixedHeaderSize + 2] != 0)
+        return GdsSender::Unknown;
+
+    const quint8 opcode = record[fixedHeaderSize + 3];
+    const quint8 flags = record[fixedHeaderSize + 1];
+    if (opcode == 0 && (flags == GDS_FLAG_ATN || flags == GDS_FLAG_SRQ))
+        return GdsSender::Terminal;
+    if (flags != 0)
+        return GdsSender::Unknown;
+
+    switch (opcode) {
+    case GDS_OPCODE_INVITE:
+    case GDS_OPCODE_OUTPUT_ONLY:
+    case GDS_OPCODE_RESTORE:
+    case GDS_OPCODE_READ_SCREEN:
+    case GDS_OPCODE_MSG_LIGHT_ON:
+    case GDS_OPCODE_MSG_LIGHT_OFF:
+        return GdsSender::Server;
+    default:
+        break;
+    }
+    if (opcode != GDS_OPCODE_PUT_GET)
+        return GdsSender::Unknown;
+
+    // PUT_GET is shared. In particular, cursor row 4 matches ESC and some
+    // column numbers match a command byte. Treat overlapping layouts as
+    // unknown instead of assuming every ESC prefix is a host command.
+    const uchar *payload = record + fixedHeaderSize + varHeaderSize;
+    const qsizetype size = length - fixedHeaderSize - varHeaderSize;
+    const bool hostCommand = size >= 2 && payload[0] == ESC && isDisplayCommand(payload[1]);
+    const bool terminalInput = looksLikeAidResponse(payload, size);
+    if (hostCommand == terminalInput)
+        return GdsSender::Unknown;
+    return hostCommand ? GdsSender::Server : GdsSender::Terminal;
+}
+
+GdsSender inferDirectionFromRecords(const FlowDirection &direction) {
+    using namespace tn5250::protocol;
+    // Sample at most one maximally escaped record's worth of wire bytes.
+    constexpr qsizetype probeLimit = 2 * GDS_MAX_RECORD_LEN + 2;
+    QVector<ReplayGap> gaps;
+    const auto frames = extractRecords(reassembleDirection(direction, probeLimit), true, gaps);
+    GdsSender detected = GdsSender::Unknown;
+    for (const ReplayRecord &frame : frames) {
+        qsizetype offset = 0;
+        while (frame.data.size() - offset >= GDS_HEADER_SIZE) {
+            const auto *record = reinterpret_cast<const uchar *>(frame.data.constData() + offset);
+            const qsizetype length = readBE16(record);
+            if (length < GDS_HEADER_SIZE || length > frame.data.size() - offset ||
+                record[2] != GDS_RECORD_TYPE_HI || record[3] != GDS_RECORD_TYPE_LO)
+                break;
+
+            const GdsSender sender = gdsSender(record, length);
+            if (sender != GdsSender::Unknown) {
+                if (detected != GdsSender::Unknown && detected != sender)
+                    return GdsSender::Unknown;
+                detected = sender;
+            }
+            offset += length;
+        }
+    }
+    return detected;
+}
+
+bool serverIsEndpointA(const Flow &flow) {
+    if (flow.ab.sawSynAck || flow.ba.sawSynAck)
+        return flow.ab.sawSynAck;
+    if (flow.ab.sawSyn || flow.ba.sawSyn)
+        return flow.ba.sawSyn;
+    if (isTelnetServerPort(flow.a.port) != isTelnetServerPort(flow.b.port))
+        return isTelnetServerPort(flow.a.port);
+
+    const GdsSender ab = inferDirectionFromRecords(flow.ab);
+    const GdsSender ba = inferDirectionFromRecords(flow.ba);
+    if (ab != ba)
+        return ab == GdsSender::Server || ba == GdsSender::Terminal;
+
+    // When the available records do not distinguish either role, retain the
+    // previous byte-volume fallback.
+    return flow.ab.payloadBytes >= flow.ba.payloadBytes;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -685,23 +809,7 @@ bool PcapReplayLoader::loadData(const QByteArray &data, ReplaySession *out, QStr
         return false;
     }
 
-    // Identify the server→client direction:
-    // 1. The direction that sent SYN+ACK is from the server.
-    // 2. A plain SYN identifies the client side.
-    // 3. A well-known telnet port (23/992) identifies the server endpoint.
-    // 4. Fall back to the direction with more payload (the host sends far
-    //    more data than the terminal).
-    bool serverIsA;
-    if (selected->ab.sawSynAck || selected->ba.sawSynAck) {
-        serverIsA = selected->ab.sawSynAck;
-    } else if (selected->ab.sawSyn || selected->ba.sawSyn) {
-        serverIsA = selected->ba.sawSyn;
-    } else if (isTelnetServerPort(selected->a.port) != isTelnetServerPort(selected->b.port)) {
-        serverIsA = isTelnetServerPort(selected->a.port);
-    } else {
-        serverIsA = selected->ab.payloadBytes >= selected->ba.payloadBytes;
-    }
-
+    const bool serverIsA = serverIsEndpointA(*selected);
     const FlowDirection &hostToClient = serverIsA ? selected->ab : selected->ba;
     out->serverEndpoint = (serverIsA ? selected->a : selected->b).toString();
     out->clientEndpoint = (serverIsA ? selected->b : selected->a).toString();

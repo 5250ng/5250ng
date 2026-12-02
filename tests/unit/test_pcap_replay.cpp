@@ -239,7 +239,7 @@ const char OPT_TERMINAL_TYPE = char(0x18);
 const char OPT_EOR = char(0x19);
 
 // A minimal GDS record: length prefix, type 0x12A0, header, payload
-QByteArray gdsRecord(const QByteArray &payload) {
+QByteArray gdsRecord(const QByteArray &payload, quint8 opcode = 0x03) {
     QByteArray rec;
     appendBE16(rec, quint16(10 + payload.size()));
     rec.append(char(0x12));
@@ -248,7 +248,7 @@ QByteArray gdsRecord(const QByteArray &payload) {
     rec.append(char(0x04)); // variable header length
     rec.append(char(0x00)); // flags
     rec.append(char(0x00));
-    rec.append(char(0x03)); // opcode
+    rec.append(static_cast<char>(opcode));
     rec.append(payload);
     return rec;
 }
@@ -294,11 +294,12 @@ struct ConversationBuilder {
     quint32 serverSeq = 1000;
     quint32 clientSeq = 5000;
     qint64 ts = 1700000000000000LL; // µs
+    quint16 serverPort = SERVER_PORT;
 
     void handshake() {
         TcpParams syn;
         syn.srcIp = CLIENT_IP; syn.dstIp = SERVER_IP;
-        syn.srcPort = CLIENT_PORT; syn.dstPort = SERVER_PORT;
+        syn.srcPort = CLIENT_PORT; syn.dstPort = serverPort;
         syn.seq = clientSeq; syn.flags = TCP_SYN;
         syn.ipv6 = ipv6;
         packets.append({ts, buildFrame(syn)});
@@ -306,7 +307,7 @@ struct ConversationBuilder {
 
         TcpParams synAck;
         synAck.srcIp = SERVER_IP; synAck.dstIp = CLIENT_IP;
-        synAck.srcPort = SERVER_PORT; synAck.dstPort = CLIENT_PORT;
+        synAck.srcPort = serverPort; synAck.dstPort = CLIENT_PORT;
         synAck.seq = serverSeq; synAck.ack = clientSeq + 1;
         synAck.flags = TCP_SYN | TCP_ACK;
         synAck.ipv6 = ipv6;
@@ -325,7 +326,7 @@ struct ConversationBuilder {
         p.tsoZeroLength = tso;
         p.ipv6 = ipv6;
         p.srcIp = SERVER_IP; p.dstIp = CLIENT_IP;
-        p.srcPort = SERVER_PORT; p.dstPort = CLIENT_PORT;
+        p.srcPort = serverPort; p.dstPort = CLIENT_PORT;
         p.seq = serverSeq; p.payload = data;
         p.etherPadding = etherPadding;
         packets.append({ts, buildFrame(p)});
@@ -336,7 +337,7 @@ struct ConversationBuilder {
     void clientSends(const QByteArray &data) {
         TcpParams p;
         p.srcIp = CLIENT_IP; p.dstIp = SERVER_IP;
-        p.srcPort = CLIENT_PORT; p.dstPort = SERVER_PORT;
+        p.srcPort = CLIENT_PORT; p.dstPort = serverPort;
         p.seq = clientSeq; p.payload = data;
         p.ipv6 = ipv6;
         packets.append({ts, buildFrame(p)});
@@ -855,6 +856,41 @@ class TestPcapReplay : public QObject {
         QCOMPARE(session.serverEndpoint, QStringLiteral("10.0.0.1:23"));
         QCOMPARE(session.records.size(), 1);
         QCOMPARE(session.records[0].data, rec);
+    }
+
+    void testServerInferredFromTn5250DataWithoutHandshake_data() {
+        QTest::addColumn<QByteArray>("hostRecord");
+        QTest::addColumn<QByteArray>("terminalCursor");
+        QTest::newRow("Output Only") << gdsRecord(QByteArray::fromHex("0420"), 0x02)
+                                      << QByteArray::fromHex("0101");
+        QTest::newRow("Put/Get") << gdsRecord(QByteArray::fromHex("0411000840"))
+                                  << QByteArray::fromHex("0411");
+        QTest::newRow("terminal input evidence") << gdsRecord(QByteArray(), 0x00)
+                                                  << QByteArray::fromHex("0101");
+    }
+
+    void testServerInferredFromTn5250DataWithoutHandshake() {
+        QFETCH(QByteArray, hostRecord);
+        QFETCH(QByteArray, terminalCursor);
+        ConversationBuilder conv;
+        conv.serverPort = 2023;
+        // A terminal Enter reply with a modified field is larger than the
+        // entire host record. Row 4, column 17 also resembles ESC + WTD.
+        const QByteArray input = gdsRecord(terminalCursor + QByteArray::fromHex("F1110201")
+                                           + QByteArray(40, char(0xC1)));
+        const QByteArray wire = withEor(hostRecord);
+        conv.serverSends(wire.left(3));
+        conv.serverSends(wire.mid(3));
+        conv.clientSends(withEor(input));
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.serverEndpoint, QStringLiteral("10.0.0.1:2023"));
+        QCOMPARE(session.clientEndpoint, QStringLiteral("10.0.0.2:51000"));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records[0].data, hostRecord);
     }
 
     void testMidSessionWithSplitRecordHeader() {
