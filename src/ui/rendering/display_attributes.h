@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include <cstdint>
 
 namespace ui::rendering {
@@ -74,5 +75,25 @@ constexpr AttrEntry kAttributeTable[32] = {
     /* 0x3E */ { 9, false, false,  true, false, false}, // Blue, underline
     /* 0x3F */ { 9, false, false, false,  true, false}, // Non-display
 };
+
+inline ui::widgets::CellAttributes displayAttributes(uint8_t byte) {
+    const auto &entry = kAttributeTable[byte & 0x1F];
+    ui::widgets::CellAttributes attributes;
+    attributes.color = entry.color;
+    attributes.reverse = entry.reverse;
+    attributes.blink = entry.blink;
+    attributes.underline = entry.underline;
+    attributes.nonDisplay = entry.nonDisplay;
+    attributes.colSep = entry.colSep;
+    return attributes;
+}
+
+inline ui::widgets::CellAttributes markerAttributes(uint8_t byte) {
+    auto attributes = displayAttributes(byte);
+    attributes.protected_field = true;
+    attributes.nonDisplay = true;
+    attributes.markerByte = byte;
+    return attributes;
+}
 
 } // namespace ui::rendering

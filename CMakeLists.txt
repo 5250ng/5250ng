@@ -284,6 +284,7 @@ set(UTILS_SOURCES
 )
 
 set(DISPLAY_SOURCES
+    src/ui/rendering/write_display_structured_field.cpp
     src/ui/rendering/gddm_5292_decoder.cpp
     src/ui/rendering/gddm_5292_decoder.h
     src/ui/widgets/Q5250ScreenWidget/screen_buffer.cpp
@@ -684,6 +685,16 @@ if(BUILD_TESTS)
     target_link_libraries(test_extended_attributes PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_extended_attributes COMMAND test_extended_attributes)
+
+    add_executable(test_write_display_structured_fields
+        tests/unit/test_write_display_structured_fields.cpp
+        src/ui/rendering/tn5250_command_handler.cpp
+        src/ui/rendering/tn5250_stream_renderer.cpp
+        src/ui/dialogs/pc_command_confirm_dialog.cpp
+    )
+    target_link_libraries(test_write_display_structured_fields PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_write_display_structured_fields COMMAND test_write_display_structured_fields)
 
     # STRPCCMD on unattended (read-only) sessions (issue #251)
     add_executable(test_strpccmd_unattended

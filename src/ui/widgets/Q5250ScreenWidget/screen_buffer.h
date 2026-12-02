@@ -19,6 +19,7 @@
 #include <QByteArray>
 #include <QObject>
 #include <QPoint>
+#include <QRect>
 #include <QVector>
 #include <cstdint>
 
@@ -108,6 +109,7 @@ class ScreenBuffer : public QObject {
         bool mandatoryEnter = false;// FFW2 bit 4: mandatory enter
         uint8_t rightAdjust = 0;    // FFW2 bits 5-7: right-adjust type
         bool hasFormatWord = true; // Output-only fields omit the FFW
+        uint64_t guiConstructId = 0;
     };
 
     void setField(int row, int col, int length, bool protected_field, bool hasFormatWord = true);
@@ -115,9 +117,8 @@ class ScreenBuffer : public QObject {
     Field getField(int row, int col) const;
     bool isInField(int row, int col) const;
     bool isProtected(int row, int col) const;
-    const QVector<Field> &fields() const { return m_fields; }
-    QVector<Field> &mutableFields() { return m_fields; }
-    void resetAllMDTFlags();
+    QVector<Field> fields() const;
+    void resetAllMDTFlags(bool includeBypass = true);
     QVector<Field> getModifiedFields() const;
     QByteArray getFieldData(const Field &field) const;
     // A field's data as sent to the host: trailing nulls stripped, other
@@ -142,6 +143,14 @@ class ScreenBuffer : public QObject {
     void scrollDown(int lines = 1);
     void scrollRegion(int topRow, int botRow, int lines, bool up);
     void clearFields();
+    enum class GuiConstructKind { Window, SelectionField, ScrollBar };
+    bool saveGuiConstruct(GuiConstructKind kind, QPoint origin, const QRect &area, bool pullDown = false);
+    bool removeGuiConstruct(GuiConstructKind kind, QPoint origin, bool pullDown = false);
+    bool removeAllGuiConstructs();
+    uint64_t guiConstructAt(int row, int col) const;
+    const QVector<Field> &logicalFields() const { return m_fields; }
+    bool fieldIsActive(const Field &field) const;
+    uint8_t fieldMarkerByte(const Field &field) const;
 
     // Save/restore entire screen state
     struct SavedState {
@@ -183,6 +192,17 @@ class ScreenBuffer : public QObject {
     QPoint m_cursorPos;
     bool m_cursorVisible;
     QVector<Field> m_fields;
+    struct GuiConstruct {
+        GuiConstructKind kind;
+        uint64_t id;
+        QPoint origin;
+        QRect area;
+        bool pullDown;
+        QVector<ScreenCell> underneath;
+    };
+    QVector<GuiConstruct> m_guiConstructs;
+    uint64_t m_guiConstructSerial = 0;
+    void removeGuiConstructAt(qsizetype position);
 
     int index(int row, int col) const;
     bool isValidPosition(int row, int col) const;

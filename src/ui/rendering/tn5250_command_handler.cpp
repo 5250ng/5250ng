@@ -440,16 +440,8 @@ void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2)
         }
     }
 
-    if (resetAllMdt) {
-        screen->resetAllMDTFlags();
-    } else if (resetNonBypassMdt) {
-        // Reset MDT only on non-bypass fields
-        for (auto &field : screen->mutableFields()) {
-            if (!field.bypass) {
-                field.modified = false;
-            }
-        }
-    }
+    if (resetAllMdt || resetNonBypassMdt)
+        screen->resetAllMDTFlags(resetAllMdt);
 
     if (lockKbd) {
         m_displayWidget->setKeyboardState(ui::widgets::KeyboardState::Locked);
@@ -704,9 +696,21 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
 
     // 4) Index fields by their attribute position.
     QVector<const ui::widgets::ScreenBuffer::Field *> fieldAt(rows * cols, nullptr);
-    for (const auto &field : screen->fields()) {
-        const int address = qMax(0, field.startRow * cols + field.startCol - 1);
-        fieldAt[address] = &field;
+    QVector<bool> redact(rows * cols, false);
+    for (const auto &field : screen->logicalFields()) {
+        const int start = field.startRow * cols + field.startCol;
+        if (!screen->fieldIsActive(field)) {
+            // Save Screen flattens GUI layers. An occluded field will no
+            // longer have its original concealment attribute on Restore.
+            for (int address = start; address < start + field.length && address < rows * cols; ++address) {
+                const int row = address / cols;
+                const int col = address % cols;
+                if (screen->guiConstructAt(row, col) == field.guiConstructId)
+                    redact[address] = screen->attributes(row, col).nonDisplay;
+            }
+            continue;
+        }
+        fieldAt[qMax(0, start - 1)] = &field;
     }
 
     // 5) Emit fields, positional attributes, and data in screen order so
@@ -733,7 +737,8 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
                 out.append(static_cast<char>(marker));
             } else {
                 // Null is valid display data; other control-range bytes would be orders.
-                out.append(static_cast<char>(cell.character && cell.character < 0x40 ? 0x40 : cell.character));
+                const bool blank = redact[r * cols + c] || (cell.character && cell.character < 0x40);
+                out.append(static_cast<char>(blank ? 0x40 : cell.character));
             }
         }
     }
@@ -1044,10 +1049,9 @@ QByteArray TN5250CommandHandler::buildQueryResponse() {
     // The layout and length follow lib5250's non-enhanced reply
     // (tn5250_session_query_reply); the device type 5251-011, serial
     // number, field count and capability bytes 49-50 are tn5250j's
-    // (sendQueryResponse). Bytes 53-54 announce no enhanced user interface
-    // level (lib5250's non-enhanced value; tn5250j sends 0x08, level 3, at
-    // 54): 5250ng does not support the windows and selection-field WDSFs
-    // those levels imply (#250).
+    // (sendQueryResponse). Keep the enhanced UI level bits off: IBM's
+    // levels also require partial screen save/restore, programmable mouse
+    // buttons, and FCWs beyond the supported WDSF display operations.
     QByteArray resp(kQueryReplySize, '\0');
 
     resp[0] = 0x00;                           // Cursor row

@@ -17,6 +17,7 @@
 #include "screen_buffer.h"
 #include "logger/logger.h"
 #include <QDebug>
+#include <algorithm>
 
 namespace ui::widgets {
 
@@ -132,11 +133,12 @@ void ScreenBuffer::setField(int row, int col, int length, bool protected_field, 
     // Remove any existing field that overlaps this position
     int newStart = row * m_cols + col;
     int newEnd = newStart + length; // one past end
+    const auto owner = guiConstructAt(row, col);
     for (int i = m_fields.size() - 1; i >= 0; --i) {
         Field &f = m_fields[i];
         int fStart = f.startRow * m_cols + f.startCol;
         int fEnd = fStart + f.length;
-        if (fStart < newEnd && fEnd > newStart) {
+        if (f.guiConstructId == owner && fStart < newEnd && fEnd > newStart) {
             m_fields.removeAt(i);
         }
     }
@@ -149,6 +151,7 @@ void ScreenBuffer::setField(int row, int col, int length, bool protected_field, 
     field.protected_field = protected_field;
     field.modified = false;
     field.hasFormatWord = hasFormatWord;
+    field.guiConstructId = owner;
     m_fields.append(field);
     LOG_DEBUG(QString("[ScreenBuffer] setField: row=%1 col=%2 len=%3 protected=%4 (total fields=%5)")
         .arg(row).arg(col).arg(length).arg(protected_field).arg(m_fields.size()));
@@ -159,7 +162,8 @@ void ScreenBuffer::setField(int row, int col, int length, bool protected_field, 
     for (int i = 0; i < length && addr + i < totalCells; ++i) {
         int r = (addr + i) / m_cols;
         int c = (addr + i) % m_cols;
-        m_buffer[index(r, c)].attributes.protected_field = protected_field;
+        if (guiConstructAt(r, c) == owner)
+            m_buffer[index(r, c)].attributes.protected_field = protected_field;
     }
 
     emit fieldChanged(row, col);
@@ -169,9 +173,10 @@ void ScreenBuffer::setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2, con
     LOG_DEBUG(QString("[ScreenBuffer] setFieldFFW: row=%1 col=%2 ffw1=0x%3 ffw2=0x%4")
         .arg(row).arg(col).arg(ffw1, 2, 16, QChar('0')).arg(ffw2, 2, 16, QChar('0')));
     int addr = row * m_cols + col;
+    const auto owner = guiConstructAt(row, col);
     for (Field &field : m_fields) {
         int fStart = field.startRow * m_cols + field.startCol;
-        if (fStart == addr) {
+        if (fStart == addr && field.guiConstructId == owner) {
             field.ffw1 = ffw1;
             field.ffw2 = ffw2;
             field.controlWords = controlWords;
@@ -201,15 +206,28 @@ void ScreenBuffer::setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2, con
 }
 
 ScreenBuffer::Field ScreenBuffer::getField(int row, int col) const {
+    if (!isValidPosition(row, col))
+        return {};
     int addr = row * m_cols + col;
     for (const Field &field : m_fields) {
         int fStart = field.startRow * m_cols + field.startCol;
         int fEnd = fStart + field.length;
-        if (addr >= fStart && addr < fEnd) {
+        if (addr >= fStart && addr < fEnd && fieldIsActive(field)) {
             return field;
         }
     }
     return Field(); // Empty field
+}
+
+QVector<ScreenBuffer::Field> ScreenBuffer::fields() const {
+    if (m_guiConstructs.isEmpty())
+        return m_fields;
+    QVector<Field> active;
+    for (const auto &field : m_fields) {
+        if (fieldIsActive(field))
+            active.append(field);
+    }
+    return active;
 }
 
 bool ScreenBuffer::isInField(int row, int col) const {
@@ -231,6 +249,7 @@ void ScreenBuffer::clear() {
     for (ScreenCell &cell : m_buffer)
         cell = ScreenCell();
     m_fields.clear();
+    m_guiConstructs.clear();
     // Reset cursor to top-left (row 0, col 0)
     setCursorPosition(0, 0);
     emit screenChanged();
@@ -427,7 +446,8 @@ void ScreenBuffer::updateField(int row, int col) {
         field.modified = true;
         for (int i = 0; i < m_fields.size(); ++i) {
             if (m_fields[i].startRow == field.startRow &&
-                m_fields[i].startCol == field.startCol) {
+                m_fields[i].startCol == field.startCol &&
+                m_fields[i].guiConstructId == field.guiConstructId) {
                 m_fields[i] = field;
                 break;
             }
@@ -440,7 +460,7 @@ void ScreenBuffer::markFieldModified(int row, int col) {
         int fStart = m_fields[i].startRow * m_cols + m_fields[i].startCol;
         int fEnd = fStart + m_fields[i].length;
         int addr = row * m_cols + col;
-        if (addr >= fStart && addr < fEnd) {
+        if (addr >= fStart && addr < fEnd && fieldIsActive(m_fields[i])) {
             if (!m_fields[i].modified) {
                 LOG_DEBUG(QString("[ScreenBuffer] markFieldModified: field at (%1,%2) len=%3 marked MDT")
                     .arg(m_fields[i].startRow).arg(m_fields[i].startCol).arg(m_fields[i].length));
@@ -454,7 +474,7 @@ void ScreenBuffer::markFieldModified(int row, int col) {
 QVector<ScreenBuffer::Field> ScreenBuffer::getModifiedFields() const {
     QVector<Field> result;
     for (const Field &f : m_fields) {
-        if (f.modified && !f.protected_field) {
+        if (f.modified && !f.protected_field && fieldIsActive(f)) {
             result.append(f);
         }
     }
@@ -543,11 +563,13 @@ void ScreenBuffer::scrollRegion(int topRow, int botRow, int lines, bool up) {
     emit screenChanged();
 }
 
-void ScreenBuffer::resetAllMDTFlags() {
+void ScreenBuffer::resetAllMDTFlags(bool includeBypass) {
     int count = 0;
     for (auto &field : m_fields) {
-        if (field.modified) count++;
-        field.modified = false;
+        if (field.modified && (includeBypass || !field.bypass) && fieldIsActive(field)) {
+            ++count;
+            field.modified = false;
+        }
     }
     LOG_DEBUG(QString("[ScreenBuffer] resetAllMDTFlags: cleared %1 modified flags out of %2 fields")
         .arg(count).arg(m_fields.size()));
@@ -556,6 +578,131 @@ void ScreenBuffer::resetAllMDTFlags() {
 void ScreenBuffer::clearFields() {
     LOG_DEBUG(QString("[ScreenBuffer] clearFields: removing %1 fields").arg(m_fields.size()));
     m_fields.clear();
+}
+
+bool ScreenBuffer::saveGuiConstruct(GuiConstructKind kind, QPoint origin, const QRect &area, bool pullDown) {
+    if (area.isEmpty() || !QRect(0, 0, m_cols, m_rows).contains(area))
+        return false;
+    // IBM permits 128 windows and at most 256 formatted fields per screen.
+    // Bound the saved screen cells even when a host repeatedly defines GUI.
+    const bool window = kind == GuiConstructKind::Window;
+    for (qsizetype i = m_guiConstructs.size(); i-- > 0;) {
+        const auto &current = m_guiConstructs[i];
+        if (current.kind == kind && current.pullDown == pullDown &&
+            current.origin == origin && (!window || current.area == area)) {
+            removeGuiConstructAt(i);
+            break;
+        }
+    }
+    const auto count = std::count_if(m_guiConstructs.cbegin(), m_guiConstructs.cend(), [window](const auto &item) {
+        return (item.kind == GuiConstructKind::Window) == window;
+    });
+    if (count >= (window ? 128 : 256))
+        return false;
+
+    GuiConstruct construct{kind, ++m_guiConstructSerial, origin, area, pullDown, {}};
+    construct.underneath.reserve(area.width() * area.height());
+    for (int row = area.top(); row <= area.bottom(); ++row)
+        for (int col = area.left(); col <= area.right(); ++col)
+            construct.underneath.append(cell(row, col));
+    m_guiConstructs.append(std::move(construct));
+    return true;
+}
+
+bool ScreenBuffer::removeGuiConstruct(GuiConstructKind kind, QPoint origin, bool pullDown) {
+    for (qsizetype i = m_guiConstructs.size(); i-- > 0;) {
+        const auto &construct = m_guiConstructs[i];
+        if (construct.kind != kind || construct.origin != origin || construct.pullDown != pullDown)
+            continue;
+        if (kind == GuiConstructKind::Window) {
+            // Removing a window also removes its selection and scroll fields.
+            const QRect window = construct.area;
+            for (qsizetype child = m_guiConstructs.size(); --child > i;) {
+                const auto &candidate = m_guiConstructs[child];
+                if (candidate.kind == GuiConstructKind::Window || !window.contains(candidate.area))
+                    continue;
+                // The newest earlier window that contains the field owns it.
+                qsizetype owner = child - 1;
+                while (owner > i && (m_guiConstructs[owner].kind != GuiConstructKind::Window ||
+                                     !m_guiConstructs[owner].area.contains(candidate.area)))
+                    --owner;
+                if (owner == i)
+                    removeGuiConstructAt(child);
+            }
+        }
+        removeGuiConstructAt(i);
+        return true;
+    }
+    return false;
+}
+
+bool ScreenBuffer::removeAllGuiConstructs() {
+    const bool removed = !m_guiConstructs.isEmpty();
+    while (!m_guiConstructs.isEmpty())
+        removeGuiConstructAt(m_guiConstructs.size() - 1);
+    return removed;
+}
+
+uint64_t ScreenBuffer::guiConstructAt(int row, int col) const {
+    for (auto item = m_guiConstructs.crbegin(); item != m_guiConstructs.crend(); ++item) {
+        if (item->area.contains(col, row))
+            return item->id;
+    }
+    return 0;
+}
+
+bool ScreenBuffer::fieldIsActive(const Field &field) const {
+    if (m_guiConstructs.isEmpty())
+        return true;
+    // Field edits and outbound reads work on a complete contiguous field.
+    // Retain occluded format entries for when their covering layer is removed.
+    const int start = field.startRow * m_cols + field.startCol;
+    for (int address = qMax(0, start - 1); address < start + field.length && address < m_buffer.size(); ++address) {
+        if (guiConstructAt(address / m_cols, address % m_cols) != field.guiConstructId)
+            return false;
+    }
+    return true;
+}
+
+uint8_t ScreenBuffer::fieldMarkerByte(const Field &field) const {
+    const int address = (field.startRow * m_cols + field.startCol + m_buffer.size() - 1) % m_buffer.size();
+    const int row = address / m_cols;
+    const int col = address % m_cols;
+    // The first covering layer above the field saves its original cell,
+    // including any ordinary attribute write performed after Start Field.
+    bool aboveField = field.guiConstructId == 0;
+    for (const auto &construct : m_guiConstructs) {
+        if (!aboveField) {
+            aboveField = construct.id == field.guiConstructId;
+        } else if (construct.area.contains(col, row)) {
+            const int offset = (row - construct.area.top()) * construct.area.width() + col - construct.area.left();
+            return construct.underneath[offset].attributes.markerByte;
+        }
+    }
+    return cell(row, col).attributes.markerByte;
+}
+
+void ScreenBuffer::removeGuiConstructAt(qsizetype position) {
+    const GuiConstruct removed = m_guiConstructs.takeAt(position);
+    m_fields.removeIf([&removed](const Field &field) { return field.guiConstructId == removed.id; });
+    for (int row = removed.area.top(); row <= removed.area.bottom(); ++row) {
+        for (int col = removed.area.left(); col <= removed.area.right(); ++col) {
+            const int offset = (row - removed.area.top()) * removed.area.width() + col - removed.area.left();
+            const auto &saved = removed.underneath[offset];
+            bool covered = false;
+            for (qsizetype above = position; above < m_guiConstructs.size(); ++above) {
+                auto &construct = m_guiConstructs[above];
+                if (!construct.area.contains(col, row))
+                    continue;
+                const int nextOffset = (row - construct.area.top()) * construct.area.width() + col - construct.area.left();
+                construct.underneath[nextOffset] = saved;
+                covered = true;
+                break;
+            }
+            if (!covered)
+                cell(row, col) = saved;
+        }
+    }
 }
 
 ScreenBuffer::SavedState ScreenBuffer::saveState() const {
@@ -577,6 +724,7 @@ void ScreenBuffer::restoreState(const SavedState &state) {
     }
     m_buffer = state.buffer;
     m_fields = state.fields;
+    m_guiConstructs.clear();
     m_cursorPos = state.cursorPos;
     emit screenChanged();
     emit cursorMoved(m_cursorPos);
