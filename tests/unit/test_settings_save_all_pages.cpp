@@ -14,22 +14,36 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "agent/auth/oauth_auth.h"
+#include "agent/auth/token_storage.h"
+#include "agent/config.h"
+#include "agent/provider.h"
+#include "agent/tool_definitions.h"
 #include "core/macro_config.h"
 #include "core/script_config.h"
 #include "ui/dialogs/settings_dialog.h"
+#include "ui/dialogs/connect_dialog.h"
 #include "ui/themes/app_theme_setting.h"
 #include "ui/themes/manager.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextEdit>
+#include <QTextLayout>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QtTest/QtTest>
@@ -43,8 +57,10 @@ class TestSettingsSaveAllPages : public QObject {
     void initTestCase() {
         QStandardPaths::setTestModeEnabled(true);
         QVERIFY(m_dir.isValid());
+        QCoreApplication::setOrganizationName("5250ng Tests");
         QSettings::setDefaultFormat(QSettings::IniFormat);
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.filePath("user"));
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_dir.filePath("system"));
         ui::themes::ThemeManager::instance().loadBuiltinThemes();
     }
 
@@ -59,47 +75,424 @@ class TestSettingsSaveAllPages : public QObject {
         QVERIFY(timingsCheck);
         timingsCheck->setChecked(!timings);
 
-        // Scripts page: change the EXPECT timeout
-        QVERIFY(select(dialog, "Scripts", "General"));
+        const bool confirmDelete = core::ScriptConfig::instance().confirmDelete();
+        QVERIFY(select(dialog, "Scripts", "Editor & Library"));
+        auto *confirmDeleteCheck = currentPage(dialog)->findChild<QCheckBox *>();
+        QVERIFY(confirmDeleteCheck);
+        confirmDeleteCheck->setChecked(!confirmDelete);
+
+        // Change the EXPECT timeout on the separate Execution page
+        QVERIFY(select(dialog, "Scripts", "Execution"));
         QSpinBox *timeout = currentPage(dialog)->findChildren<QSpinBox *>().value(0);
         QVERIFY(timeout);
         timeout->setValue(12345);
 
         // Looking at the 5250 Theme page must not re-theme the sessions
         QSignalSpy applied(findTerminalThemePage(dialog), SIGNAL(applyToAllRequested(ui::themes::TerminalTheme)));
-        QVERIFY(select(dialog, "Themes", "5250 Theme"));
+        QVERIFY(select(dialog, "Appearance", "Terminal"));
 
         // Application theme page: pick a theme other than the current one
-        QVERIFY(select(dialog, "Themes", "Application Theme"));
+        QVERIFY(select(dialog, "Appearance", "Application"));
         QComboBox *themes = currentPage(dialog)->findChildren<QComboBox *>().value(0);
         QVERIFY(themes && themes->count() > 1);
         themes->setCurrentIndex(themes->currentIndex() == 0 ? 1 : 0);
         const QString theme = themes->currentData().toString();
 
-        // Save while the theme page is on screen; dismiss the confirmation
-        QTimer dismiss;
-        connect(&dismiss, &QTimer::timeout, this, []() {
-            if (QWidget *modal = QApplication::activeModalWidget())
-                for (QPushButton *b : modal->findChildren<QPushButton *>())
-                    if (b->text() == "OK") { b->click(); return; }
-        });
-        dismiss.start(20);
-        QPushButton *save = nullptr;
-        for (QPushButton *b : dialog.findChildren<QPushButton *>())
-            if (b->text() == "Save") save = b;
-        QVERIFY(save);
-        save->click();
-        dismiss.stop();
+        QVERIFY(save(dialog));
 
         core::MacroConfig::instance().load();
         core::ScriptConfig::instance().load();
         QCOMPARE(core::MacroConfig::instance().recordTimings(), !timings);
         QCOMPARE(core::ScriptConfig::instance().expectTimeoutMs(), 12345);
+        QCOMPARE(core::ScriptConfig::instance().confirmDelete(), !confirmDelete);
         QCOMPARE(ui::themes::savedAppTheme(), theme);
         QCOMPARE(applied.size(), 0);
     }
 
+    void panelInstructionsApprovalsAndMcpSettingsSaveTogether() {
+        QSettings settings;
+        settings.setValue("AI/autoAcceptFileEdits", true);
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Agent Panel"));
+        auto *showPanel = currentPage(dialog)->findChild<QCheckBox *>();
+        QVERIFY(showPanel);
+        QVERIFY(!showPanel->isChecked());
+        showPanel->setChecked(true);
+
+        QVERIFY(select(dialog, "AI", "Instructions"));
+        auto *prompt = currentPage(dialog)->findChild<QTextEdit *>();
+        QVERIFY(prompt);
+        prompt->setPlainText("Explain each terminal action.");
+
+        QVERIFY(select(dialog, "AI", "Approvals"));
+        QCheckBox *fileEdits = nullptr;
+        for (auto *check : currentPage(dialog)->findChildren<QCheckBox *>())
+            if (check->text() == "File edits")
+                fileEdits = check;
+        QVERIFY(fileEdits && fileEdits->isChecked());
+        fileEdits->setChecked(false);
+
+        QVERIFY(select(dialog, "Integrations", "MCP Server"));
+        auto *port = currentPage(dialog)->findChild<QSpinBox *>();
+        QVERIFY(port);
+        port->setValue(19250);
+        QVERIFY(save(dialog));
+
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.load();
+        QVERIFY(cfg.showPanelForNewSessions());
+        QCOMPARE(cfg.systemPrompt(), QString("Explain each terminal action."));
+        QVERIFY(!cfg.autoAcceptFileEdits());
+        QCOMPARE(cfg.mcpServerPort(), quint16(19250));
+    }
+
+    void providerEditsSurviveSwitchingAndSave() {
+        QSettings settings;
+        settings.setValue("AI/activeProvider", "openai");
+        settings.setValue("AI/openaiAuthType", "apikey");
+        settings.setValue("AI/anthropicAuthType", "apikey");
+        settings.setValue("AI/openaiModel", "previously-configured-model");
+
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *page = currentPage(dialog);
+        auto *provider = providerSelector(page);
+        QLineEdit *apiKey = nullptr;
+        for (auto *field : page->findChildren<QLineEdit *>())
+            if (field->echoMode() == QLineEdit::Password)
+                apiKey = field;
+        QVERIFY(provider && apiKey);
+        for (auto *combo : page->findChildren<QComboBox *>())
+            if (combo != provider && combo->findText("previously-configured-model") >= 0)
+                QCOMPARE(combo->currentText(), QString("previously-configured-model"));
+
+        apiKey->setText("test-openai-key");
+        provider->setCurrentIndex(provider->findData(QString("anthropic")));
+        apiKey->setText("test-anthropic-key");
+        provider->setCurrentIndex(provider->findData(QString("openai")));
+        QCOMPARE(apiKey->text(), QString("test-openai-key"));
+        QVERIFY(save(dialog));
+
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.load();
+        QCOMPARE(cfg.activeProviderId(), QString("openai"));
+        QCOMPARE(cfg.openaiApiKey(), QString("test-openai-key"));
+        QCOMPARE(cfg.anthropicApiKey(), QString("test-anthropic-key"));
+        QCOMPARE(cfg.openaiModel(), QString("previously-configured-model"));
+    }
+
+    void localProviderSavesFreeFormModelAndKeepsSeparateDrafts() {
+        QSettings settings;
+        settings.setValue("AI/activeProvider", "openai");
+        settings.setValue("AI/openaiApiKey", "cloud-key");
+        SettingsDialog dialog;
+        QSignalSpy configChanged(&dialog, &SettingsDialog::agentConfigChanged);
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *page = currentPage(dialog);
+        auto *provider = page->findChild<QComboBox *>("agentProvider");
+        auto *model = page->findChild<QComboBox *>("agentModel");
+        auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
+        auto *key = page->findChild<QLineEdit *>("agentApiKey");
+        auto *error = page->findChild<QLabel *>("localAgentProviderError");
+        QVERIFY(provider && model && url && key && error);
+        const int localIndex = provider->findData(agent::kLocalProviderId);
+        QVERIFY(localIndex >= 0);
+        provider->setCurrentIndex(localIndex);
+        QVERIFY(model->isEditable());
+        QVERIFY(!url->isHidden());
+        QVERIFY(key->text().isEmpty());
+
+        model->setEditText("lan-model:latest");
+        url->setText("ftp://127.0.0.1");
+        QVERIFY(select(dialog, "AI", "Agent Panel"));
+        auto *saveButton = dialog.findChild<QPushButton *>("settingsSaveButton");
+        QVERIFY(saveButton);
+        saveButton->click();
+        QCOMPARE(currentPage(dialog), page);
+        QVERIFY(!error->isHidden());
+        QCOMPARE(settings.value("AI/activeProvider").toString(), QString("openai"));
+        QCOMPARE(configChanged.size(), 0);
+
+        url->setText("http://127.0.0.1:8888/");
+        provider->setCurrentIndex(provider->findData(QString("openai")));
+        QVERIFY(url->isHidden());
+        QVERIFY(!model->isEditable());
+        QCOMPARE(key->text(), QString("cloud-key"));
+        provider->setCurrentIndex(localIndex);
+        QCOMPARE(model->currentText(), QString("lan-model:latest"));
+        QCOMPARE(url->text(), QString("http://127.0.0.1:8888/"));
+        QVERIFY(key->text().isEmpty());
+        QVERIFY(save(dialog));
+        QCOMPARE(configChanged.size(), 1);
+        QVERIFY(save(dialog));
+        QCOMPARE(configChanged.size(), 1);
+
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.load();
+        QCOMPARE(cfg.activeProviderId(), agent::kLocalProviderId);
+        QCOMPARE(cfg.localProvider().serverUrl, QString("http://127.0.0.1:8888/"));
+        QCOMPARE(cfg.localProvider().model, QString("lan-model:latest"));
+        QVERIFY(cfg.localProvider().apiKey.isEmpty());
+        QCOMPARE(cfg.openaiApiKey(), QString("cloud-key"));
+
+        SettingsDialog reopened;
+        QVERIFY(select(reopened, "AI", "Provider"));
+        QCOMPARE(currentPage(reopened)->findChild<QComboBox *>("agentModel")->currentText(),
+                 QString("lan-model:latest"));
+        QCOMPARE(currentPage(reopened)->findChild<QLineEdit *>("localAgentServerUrl")->text(),
+                 QString("http://127.0.0.1:8888/"));
+    }
+
+    void switchingProvidersCancelsOnlyThePendingSignIn() {
+        QSettings settings;
+        settings.setValue("AI/activeProvider", "openai");
+        settings.setValue("AI/openaiAuthType", "oauth");
+        settings.setValue("AI/anthropicAuthType", "oauth");
+        settings.setValue("AI/openaiOAuthClientId", "test-client");
+        settings.setValue("AI/openaiOAuthAuthEndpoint", "https://oauth.example.test/authorize");
+        settings.setValue("AI/openaiOAuthTokenEndpoint", "https://oauth.example.test/token");
+
+        auto &tokens = agent::TokenStorage::instance();
+        const auto expiry = QDateTime::currentDateTimeUtc().addSecs(3600);
+        tokens.saveTokens("openai", "openai-test-token", {}, expiry);
+        tokens.saveTokens("anthropic", "anthropic-test-token", {}, expiry);
+        const auto tokenCleanup = qScopeGuard([&tokens] {
+            tokens.clearTokens("openai");
+            tokens.clearTokens("anthropic");
+        });
+        m_browserUrl = QUrl();
+        QDesktopServices::setUrlHandler("https", this, "recordOAuthUrl");
+        const auto handlerCleanup = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *page = currentPage(dialog);
+        auto *provider = providerSelector(page);
+        QPushButton *signIn = nullptr;
+        QPushButton *signOut = nullptr;
+        for (auto *button : page->findChildren<QPushButton *>()) {
+            if (button->text() == "Sign In with Browser")
+                signIn = button;
+            else if (button->text() == "Sign Out")
+                signOut = button;
+        }
+        QVERIFY(provider && signIn && signOut);
+        signIn->click();
+        QCOMPARE(m_browserUrl.host(), QString("oauth.example.test"));
+        QVERIFY(dialog.findChild<agent::OAuthAuth *>());
+
+        provider->setCurrentIndex(provider->findData(QString("anthropic")));
+        QVERIFY(!dialog.findChild<agent::OAuthAuth *>());
+        QVERIFY(signIn->isEnabled());
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &dismiss, [] {
+            auto *modal = QApplication::activeModalWidget();
+            if (modal && modal->windowTitle() == "OAuth")
+                modal->close();
+        });
+        dismiss.start(20);
+        signOut->click();
+
+        QString accessToken, refreshToken;
+        QDateTime expiresAt;
+        QVERIFY(tokens.loadTokens("openai", accessToken, refreshToken, expiresAt));
+        QCOMPARE(accessToken, QString("openai-test-token"));
+        QVERIFY(!tokens.loadTokens("anthropic", accessToken, refreshToken, expiresAt));
+    }
+
+    void toolDescriptionsSurviveRowChangesAndSave() {
+        SettingsDialog dialog;
+        QSignalSpy configChanged(&dialog, &SettingsDialog::agentConfigChanged);
+        QVERIFY(select(dialog, "AI", "Tools"));
+        auto *tools = currentPage(dialog)->findChild<QTableWidget *>();
+        auto *description = currentPage(dialog)->findChild<QTextEdit *>();
+        QVERIFY(tools && tools->rowCount() >= 2 && description);
+
+        tools->setCurrentCell(0, 1);
+        description->setPlainText(" First description ");
+        tools->setCurrentCell(1, 1);
+        description->setPlainText("Second description");
+        tools->item(1, 0)->setCheckState(Qt::Unchecked);
+        tools->setCurrentCell(0, 1);
+        QCOMPARE(description->toPlainText(), QString(" First description "));
+        QVERIFY(select(dialog, "Scripts", "Recording"));
+        QVERIFY(save(dialog));
+        QCOMPARE(configChanged.size(), 0);
+
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.load();
+        QCOMPARE(cfg.toolConfig(tools->item(0, 1)->text()).customDescription, QString("First description"));
+        QCOMPARE(cfg.toolConfig(tools->item(1, 1)->text()).customDescription, QString("Second description"));
+
+        QVERIFY(select(dialog, "AI", "Tools"));
+        description->clear();
+        tools->setCurrentCell(1, 1);
+        tools->setCurrentCell(0, 1);
+        QVERIFY(description->toPlainText().isEmpty());
+        QVERIFY(save(dialog));
+
+        cfg.load();
+        QVERIFY(cfg.toolConfig(tools->item(0, 1)->text()).customDescription.isEmpty());
+        const auto secondTool = cfg.toolConfig(tools->item(1, 1)->text());
+        QCOMPARE(secondTool.customDescription, QString("Second description"));
+        QVERIFY(!secondTool.enabled);
+    }
+
+    void toolSettingsIncludeEveryProviderTool() {
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Tools"));
+        auto *table = currentPage(dialog)->findChild<QTableWidget *>();
+        QVERIFY(table);
+        const auto &definitions = agent::providerToolDefinitions();
+        QCOMPARE(table->rowCount(), definitions.size());
+        for (int row = 0; row < table->rowCount(); ++row)
+            QCOMPARE(table->item(row, 1)->text(), definitions.at(row).name);
+
+        const auto typeText = table->findItems(agent::kToolTypeText, Qt::MatchExactly);
+        QCOMPARE(typeText.size(), 1);
+        auto *enabled = table->item(typeText.first()->row(), 0);
+        const auto previousState = enabled->checkState();
+        const auto newState = previousState == Qt::Checked ? Qt::Unchecked : Qt::Checked;
+        enabled->setCheckState(newState);
+        QVERIFY(save(dialog));
+
+        auto &cfg = agent::AgentConfig::instance();
+        cfg.load();
+        QCOMPARE(cfg.toolConfig(agent::kToolTypeText).enabled, newState == Qt::Checked);
+        const auto containsTypeText = [](const QJsonArray &tools, bool wrapped) {
+            for (const auto &item : tools) {
+                const auto tool = item.toObject();
+                const auto definition = wrapped ? tool.value("function").toObject() : tool;
+                if (definition.value("name").toString() == agent::kToolTypeText)
+                    return true;
+            }
+            return false;
+        };
+        QCOMPARE(containsTypeText(agent::anthropicToolsArray(), false), newState == Qt::Checked);
+        QCOMPARE(containsTypeText(agent::openaiToolsArray(), true), newState == Qt::Checked);
+    }
+
+    void testConnectionRequiresSignInWhenOAuthIsSelected() {
+        QSettings settings;
+        settings.setValue("AI/activeProvider", "openai");
+        settings.setValue("AI/openaiAuthType", "oauth");
+        SettingsDialog dialog;
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QVERIFY(select(dialog, "AI", "Provider"));
+        QComboBox *authTypeCombo = nullptr;
+        for (auto *combo : dialog.findChildren<QComboBox *>()) {
+            if (combo->findText("OAuth (Browser Sign-in)") >= 0)
+                authTypeCombo = combo;
+        }
+        QVERIFY(authTypeCombo);
+        QCOMPARE(authTypeCombo->currentData().toInt(), int(agent::AuthType::OAuth));
+
+        QPushButton *oauthSignIn = nullptr;
+        QPushButton *test = nullptr;
+        for (auto *button : currentPage(dialog)->findChildren<QPushButton *>()) {
+            if (button->text() == "Test Connection")
+                test = button;
+            else if (button->text() == "Sign In with Browser")
+                oauthSignIn = button;
+        }
+        QVERIFY(oauthSignIn && oauthSignIn->isVisible());
+        QVERIFY(test && test->isVisible());
+
+        authTypeCombo->setCurrentIndex(authTypeCombo->findData(int(agent::AuthType::ApiKey)));
+        QVERIFY(!oauthSignIn->isVisible());
+        QVERIFY(test->isVisible());
+        authTypeCombo->setCurrentIndex(authTypeCombo->findData(int(agent::AuthType::OAuth)));
+
+        QString message;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &dismiss, [&] {
+            auto *modal = QApplication::activeModalWidget();
+            if (!modal || modal->windowTitle() != "Test Connection")
+                return;
+            for (auto *label : modal->findChildren<QLabel *>())
+                message += label->text();
+            modal->close();
+        });
+        dismiss.start(20);
+        test->click();
+        QVERIFY(message.contains("Please sign in with OAuth first."));
+    }
+
+    void changingOAuthEndpointInvalidatesUnboundCredentials() {
+        QSettings settings;
+        settings.setValue("AI/activeProvider", "openai");
+        settings.setValue("AI/openaiAuthType", "oauth");
+        settings.setValue("AI/openaiOAuthClientId", "test-client");
+        settings.setValue("AI/openaiOAuthTokenEndpoint", "https://issuer.example.test/token");
+
+        auto &storage = agent::TokenStorage::instance();
+        storage.saveTokens("openai", "access", "refresh", QDateTime::currentDateTimeUtc().addSecs(3600));
+        const auto cleanup = qScopeGuard([&] { storage.clearTokens("openai"); });
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *status = currentPage(dialog)->findChild<QLabel *>("oauthStatus");
+        auto *endpoint = currentPage(dialog)->findChild<QLineEdit *>("oauthTokenEndpoint");
+        QVERIFY(status && endpoint);
+        QVERIFY(status->text().startsWith("Signed in"));
+
+        endpoint->setText("https://different.example.test/token");
+        QCOMPARE(status->text(), QString("Not signed in"));
+        QVERIFY(save(dialog));
+        QString access, refresh;
+        QDateTime expiry;
+        QVERIFY(!storage.loadTokens("openai", access, refresh, expiry));
+    }
+
+    void startupScriptPreviewUsesEditorTokenColors() {
+        ConnectDialog dialog;
+        session::SessionConfig config;
+        config.setStartupScriptSource("SET $VALUE \"Safe\"\nTYPE \"$VALUE\"\nPRESS ENTER");
+        dialog.setSessionConfig(config);
+        auto *preview = dialog.findChild<QPlainTextEdit *>("startupScriptPreview");
+        QVERIFY(preview);
+        QCOMPARE(preview->toPlainText(), config.startupScriptSource());
+        const auto colorAt = [preview](int block, int position) {
+            for (const auto &range : preview->document()->findBlockByNumber(block).layout()->formats()) {
+                if (position >= range.start && position < range.start + range.length)
+                    return range.format.foreground().color();
+            }
+            return QColor();
+        };
+
+        const bool dark = preview->palette().color(QPalette::Base).lightness() < 128;
+        const QColor command(dark ? "#4CAF50" : "#2E7D32");
+        const QColor variable(dark ? "#F44336" : "#C62828");
+        QTRY_COMPARE(colorAt(0, 0), command);
+        QCOMPARE(colorAt(0, 4), variable);
+        QCOMPARE(colorAt(1, 6), variable);
+        QCOMPARE(colorAt(2, 6), variable);
+    }
+
+    void recordOAuthUrl(const QUrl &url) { m_browserUrl = url; }
+
   private:
+    static QComboBox *providerSelector(QWidget *page) {
+        for (auto *combo : page->findChildren<QComboBox *>())
+            if (combo->findData(QString("anthropic")) >= 0)
+                return combo;
+        return nullptr;
+    }
+
+    static bool save(SettingsDialog &dialog) {
+        auto *button = dialog.findChild<QPushButton *>("settingsSaveButton");
+        if (!button)
+            return false;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &dismiss, [] {
+            if (auto *modal = QApplication::activeModalWidget())
+                modal->close();
+        });
+        dismiss.start(20);
+        button->click();
+        return true;
+    }
+
     static bool select(SettingsDialog &dialog, const QString &parent, const QString &child) {
         auto *tree = dialog.findChild<QTreeWidget *>();
         for (QTreeWidgetItem *item : tree->findItems(child, Qt::MatchExactly | Qt::MatchRecursive)) {
@@ -123,6 +516,7 @@ class TestSettingsSaveAllPages : public QObject {
         return stack ? stack->currentWidget() : nullptr;
     }
 
+    QUrl m_browserUrl;
     QTemporaryDir m_dir;
 };
 

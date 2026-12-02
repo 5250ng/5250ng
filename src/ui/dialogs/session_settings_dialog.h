@@ -76,6 +76,7 @@ class SessionSettingsDialog : public QDialog {
     void onMonochromeToggled(bool checked);
 
   private:
+    bool saveThemeOrShowError(const ui::themes::TerminalTheme &theme);
     void setupUI();
     QWidget *buildThemeSection();
     QWidget *buildBackgroundSection();

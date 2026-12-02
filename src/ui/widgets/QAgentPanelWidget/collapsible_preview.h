@@ -59,7 +59,7 @@ inline QString collapsedBlockPreviewHtml(const QString &fullHtml, const QString 
         int remaining = totalLines - visibleLines - fadeCount;
         if (remaining > 0) {
             content += QStringLiteral(
-                "<br/><a href='toggle://%1' style='color:%2; font-size:11px;'>"
+                "<br/><a href='toggle:%1' style='color:%2; font-size:11px;'>"
                 "... %3 more lines</a>")
                 .arg(blockId).arg(linkColor).arg(remaining);
         }

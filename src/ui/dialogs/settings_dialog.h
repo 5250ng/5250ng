@@ -16,18 +16,21 @@
 
 #pragma once
 
+#include "agent/auth/auth_method.h"
+#include "agent/auth/oauth_config.h"
 #include "session_settings_dialog.h"
 #include "ui/themes/manager.h"
 #include "ui/themes/terminal_theme.h"
 #include <QtUiStyle/BaseFramelessDialog.h>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
-#include <QSet>
 #include <QPushButton>
+#include <QSet>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -36,7 +39,10 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
-namespace agent { class OAuthAuth; }
+namespace agent {
+class OAuthAuth;
+class Provider;
+}
 
 class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     Q_OBJECT
@@ -59,33 +65,45 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     void onCategoryChanged(QTreeWidgetItem *current, QTreeWidgetItem *previous);
     void onCloseClicked();
     void onSaveClicked();
-    // Writes one page's settings (no confirmation)
-    void savePage(QWidget *page);
 
   private:
+    void savePage(QWidget *page);
     void setupUI();
     QWidget *buildThemePage();
-    QWidget *buildScriptsGeneralPage();
+    QWidget *buildScriptsEditorPage();
+    QWidget *buildScriptsExecutionPage();
     QWidget *buildMacrosPage();
-    QWidget *buildAgentPage();
+    QWidget *buildAgentPanelPage();
+    QWidget *buildProviderPage();
+    QWidget *buildInstructionsPage();
+    QWidget *buildApprovalsPage();
     QWidget *buildMcpServerPage();
     QWidget *buildToolsPage();
     void onToolsTableSelectionChanged();
+    void updateToolDescription(int row, const QString &description);
     void ensureThemesLoaded();
     void onAgentProviderChanged(int index);
     void onAgentAuthTypeChanged(int index);
     void onAgentTestClicked();
-    void onAgentSaveClicked();
+    void finishAgentTest();
+    bool validateLocalProvider();
+    void saveProviderSettings();
+    void saveApprovals();
     void onOAuthSignInClicked();
     void onOAuthSignOutClicked();
+    void finishOAuthSignIn(bool deferDeletion = false);
     void updateOAuthStatus();
+    agent::OAuthConfig oauthFields() const;
+    bool savedTokenMatchesOAuthFields(const QString &providerId, QDateTime &expiresAt) const;
     void onMacrosSaveClicked();
-    void onScriptsSaveClicked();
+    void saveScriptEditorSettings();
+    void saveScriptExecutionSettings();
     void onMcpSaveClicked();
 
     QSplitter *m_splitter;
     QTreeWidget *m_categoryTree;
     QStackedWidget *m_pages;
+    QLabel *m_pageTitle;
 
     // Application Theme page widgets
     QWidget *m_themePage;
@@ -97,9 +115,9 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     // Bottom bar
     QPushButton *m_saveBtn;
 
-    // Scripts General page widgets
-    QWidget *m_scriptsGeneralPage;
-    QLineEdit *m_scriptsDirEdit;
+    // Script editor and execution pages
+    QWidget *m_scriptsEditorPage;
+    QWidget *m_scriptsExecutionPage;
     QSpinBox *m_defaultTimeoutSpin;
     QSpinBox *m_defaultDelaySpin;
     QSpinBox *m_defaultJitterMinSpin;
@@ -111,17 +129,28 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QWidget *m_macrosPage;
     QCheckBox *m_recordTimingsCheck;
 
-    // Agent page widgets
-    QWidget *m_agentPage;
+    // Agent Panel
+    QWidget *m_agentPanelPage;
+    QCheckBox *m_showAgentPanelCheck;
+
+    // Provider
+    QWidget *m_providerPage;
+    QTreeWidgetItem *m_providerItem;
     QComboBox *m_agentProviderCombo;
-    QComboBox *m_agentAuthTypeCombo;
-    QStackedWidget *m_authStack;
-
-    // API Key auth widgets (stack index 0)
-    QLineEdit *m_agentApiKeyEdit;
+    QComboBox *m_agentModelCombo;
+    QLabel *m_localServerUrlLabel;
+    QLineEdit *m_localServerUrlEdit;
+    QLabel *m_localProviderError;
     QPushButton *m_agentTestBtn;
+    agent::Provider *m_agentTestProvider = nullptr;
+    QComboBox *m_agentAuthTypeCombo;
+    QWidget *m_agentAuthLabel;
+    QWidget *m_apiKeyPage;
+    QWidget *m_oauthPage;
 
-    // OAuth auth widgets (stack index 1)
+    QLineEdit *m_agentApiKeyEdit;
+    QLabel *m_agentApiKeyLabel;
+
     QLineEdit *m_oauthClientIdEdit;
     QLineEdit *m_oauthAuthEndpointEdit;
     QLineEdit *m_oauthTokenEndpointEdit;
@@ -129,9 +158,30 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QPushButton *m_oauthSignInBtn;
     QPushButton *m_oauthSignOutBtn;
     QLabel *m_oauthStatusLabel;
+    QLabel *m_oauthNote;
+    agent::OAuthAuth *m_activeOAuth = nullptr;
+    QSet<QString> m_oauthTokenChanges;
 
-    QComboBox *m_agentModelCombo;
+    struct ProviderDraft {
+        QString apiKey;
+        QString model;
+        agent::AuthType authType = agent::AuthType::ApiKey;
+        agent::OAuthConfig oauth;
+        QString serverUrl;
+
+        bool operator==(const ProviderDraft &other) const;
+    };
+    ProviderDraft savedProviderDraft(const QString &providerId) const;
+    void rememberProviderDraft();
+    QMap<QString, ProviderDraft> m_providerDrafts;
+    QString m_currentProviderId;
+
+    // Instructions
+    QWidget *m_instructionsPage;
     QTextEdit *m_agentSystemPromptEdit;
+
+    // Approvals
+    QWidget *m_approvalsPage;
     QCheckBox *m_autoAcceptAllCheck;
     QCheckBox *m_autoAcceptToolCallsCheck;
     QCheckBox *m_autoAcceptFileEditsCheck;
@@ -147,8 +197,6 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QLabel *m_toolDetailDefaultDesc;
     QTextEdit *m_toolDetailCustomDesc;
     QLabel *m_toolDetailParams;
-    QStringList m_toolNames;
 
-    agent::OAuthAuth *m_activeOAuth = nullptr;
     QSet<QWidget *> m_visitedPages; // pages shown since the dialog opened
 };

@@ -41,6 +41,9 @@ class TestGddm5292 : public QObject {
     void rejectsMarkerAboveEight();
     void markerOutsideDisplayIsRecoverable();
     void styleOffsetSelectsStartingSegment();
+    void diagonalHatchRepeatsBelowDiagonal_data();
+    void diagonalHatchRepeatsBelowDiagonal();
+    void styleOverrideLengthKeepsPattern();
     void warnsOnBlockBelowMinimumLength();
     void warnsOnBlockBeyondDeviceLimit();
     void reportsSuppressedPacingDistinctly();
@@ -51,6 +54,8 @@ class TestGddm5292 : public QObject {
     void retainsPrinterDataAndTimeout();
     void reportsScreenCopyRequest();
     void resumesOrderSplitBeforeAnyDataArrives();
+    void pendingDataIsCapped();
+    void polylineErrorReportsBlockOffset();
 };
 
 namespace {
@@ -469,6 +474,57 @@ void TestGddm5292::styleOffsetSelectsStartingSegment() {
     QCOMPARE(shifted.graphicsPlane().pixelColor(8, y), QColor(0, 0, 0));
 }
 
+// Issue #466. A diagonal fill's style phase is x - y (Plus45) or x + y
+// (Minus45). Below the diagonal x - y is negative, which used to count as
+// "draw", so the hatch turned solid there. The same square as above, hatched
+// 1/3/1/3, must show the 8-period hatch on every interior pixel.
+void TestGddm5292::diagonalHatchRepeatsBelowDiagonal_data() {
+    QTest::addColumn<QByteArray>("fillMode");
+    QTest::addColumn<int>("sign");
+    QTest::newRow("Plus45") << QByteArray::fromHex("b76240") << -1;
+    QTest::newRow("Minus45") << QByteArray::fromHex("b77240") << 1;
+}
+
+void TestGddm5292::diagonalHatchRepeatsBelowDiagonal() {
+    QFETCH(QByteArray, fillMode);
+    QFETCH(int, sign);
+    const QByteArray block = QByteArray::fromHex("ff93b1" "41434143" "b047") + fillMode
+        + QByteArray::fromHex("a5") + QByteArray::fromHex("4048404a405e404a405e405e4048405e")
+        + QByteArray::fromHex("9295");
+    Gddm5292Decoder decoder;
+    QVERIFY(!decoder.process(block).error);
+
+    int painted = 0, wrong = 0;
+    for (int y = 11; y <= 29; ++y) {
+        for (int x = 9; x <= 29; ++x) {
+            const int phase = ((x + sign * y) % 8 + 8) % 8;
+            const bool expected = phase == 0 || phase == 4;
+            const bool actual = decoder.graphicsPlane().pixelColor(x, planeY(y)) == QColor(255, 255, 255);
+            painted += actual;
+            if (actual != expected) ++wrong;
+        }
+    }
+    QVERIFY2(wrong == 0, qPrintable(QString("%1 pixels off the hatch, %2 painted").arg(wrong).arg(painted)));
+}
+
+// Set Style Offset with an override length: the first run takes the
+// override, then the four runs repeat. Segment 0 overridden to 2 on style
+// 1/3/1/3 paints phases 0-1, then every 4th phase from 5: in the square's
+// columns 8..30 (vertical reference, phase = x), columns 9, 13, ..., 29.
+void TestGddm5292::styleOverrideLengthKeepsPattern() {
+    const QByteArray block = QByteArray::fromHex("ff93b1" "41434143" "b047" "b242" "b74240")
+        + QByteArray::fromHex("a5") + QByteArray::fromHex("4048404a405e404a405e405e4048405e")
+        + QByteArray::fromHex("9295");
+    Gddm5292Decoder decoder;
+    QVERIFY(!decoder.process(block).error);
+    const int y = planeY(20);
+    QList<int> paintedColumns;
+    for (int x = 9; x <= 29; ++x)
+        if (decoder.graphicsPlane().pixelColor(x, y) == QColor(255, 255, 255))
+            paintedColumns.append(x);
+    QCOMPARE(paintedColumns, (QList<int>{9, 13, 17, 21, 25, 29}));
+}
+
 // Diagnostics report; they never reject a block.
 
 void TestGddm5292::warnsOnBlockBelowMinimumLength() {
@@ -606,6 +662,42 @@ void TestGddm5292::resumesOrderSplitBeforeAnyDataArrives() {
     QVERIFY(!second.error);
     QVERIFY(second.changed);
     QCOMPARE(decoder.graphicsPlane().pixelColor(12, planeY(10)), QColor(255, 0, 0));
+}
+
+// Issue #467: an order that keeps ending its blocks with More Data to Come
+// used to buffer its data without limit. Past kMaxPendingBytes the order is
+// dropped as a recoverable error, its remaining data is skipped up to its
+// End of Data, and the next order decodes normally.
+void TestGddm5292::pendingDataIsCapped() {
+    Gddm5292Decoder decoder;
+    QVERIFY(!decoder.process(QByteArray::fromHex("ff93a091")).error);
+    const QByteArray chunk = QByteArray(1920, static_cast<char>(0x40)) + QByteArray::fromHex("91");
+    const int blocks = Gddm5292Decoder::kMaxPendingBytes / 1920 + 2;
+    int errors = 0;
+    for (int i = 0; i < blocks; ++i) {
+        const auto result = decoder.process(chunk);
+        if (result.error) {
+            ++errors;
+            QVERIFY2(result.errorMessage.contains("limit"), qPrintable(result.errorMessage));
+            QCOMPARE(result.completion, Gddm5292Decoder::Completion::RecoverableError);
+        }
+        QVERIFY(decoder.graphicsMode());
+    }
+    QCOMPARE(errors, 1);
+
+    // The dropped order's End of Data draws nothing; a new polyline does
+    const auto end = decoder.process(QByteArray::fromHex("4040" "92" "a04040404a41644072425640599295"));
+    QVERIFY2(!end.error, qPrintable(end.errorMessage));
+    QCOMPARE(decoder.graphicsPlane().pixelColor(0, 277), QColor(255, 255, 255));
+}
+
+// A polyline error reports its place in the block, like the other orders:
+// here the End of Data at offset 5, not the 2 bytes buffered
+void TestGddm5292::polylineErrorReportsBlockOffset() {
+    Gddm5292Decoder decoder;
+    const auto result = decoder.process(QByteArray::fromHex("ff93a0404092"));
+    QVERIFY(result.error);
+    QVERIFY2(result.errorMessage.startsWith("G1 at offset 5:"), qPrintable(result.errorMessage));
 }
 
 QTEST_MAIN(TestGddm5292)

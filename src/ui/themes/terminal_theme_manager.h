@@ -17,6 +17,7 @@
 #pragma once
 
 #include "terminal_theme.h"
+#include "theme_ids.h"
 #include <QMap>
 #include <QMutex>
 #include <QObject>
@@ -57,7 +58,7 @@ class TerminalThemeManager : public QObject {
     bool exportTheme(const TerminalTheme &theme, const QString &filePath) const;
 
     // Default theme
-    static QString defaultThemeId() { return QStringLiteral("classic_green"); }
+    static QString defaultThemeId() { return defaultTerminalThemeId(); }
 
   signals:
     void themeRegistered(const QString &id);

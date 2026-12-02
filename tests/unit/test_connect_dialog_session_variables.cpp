@@ -19,6 +19,8 @@
 #include <QApplication>
 #include <QLineEdit>
 #include <QStandardPaths>
+#include <QTextBlock>
+#include <QTextLayout>
 #include <QtTest/QtTest>
 
 
@@ -52,6 +54,30 @@ class TestConnectDialogSessionVariables : public QObject {
                  "blank field saved as a defined variable");
         QCOMPARE(vars.value(QStringLiteral("$SESSION_PASSWORD")), QStringLiteral("pw"));
     }
+    void startupPreviewFollowsItsPalette() {
+        ConnectDialog dialog;
+        session::SessionConfig config;
+        config.setStartupScriptSource("PRESS ENTER");
+        dialog.setSessionConfig(config);
+        auto *preview = dialog.findChild<QPlainTextEdit *>("startupScriptPreview");
+        QVERIFY(preview);
+        const auto commandColor = [preview] {
+            for (const auto &range : preview->document()->firstBlock().layout()->formats()) {
+                if (range.start == 0)
+                    return range.format.foreground().color();
+            }
+            return QColor();
+        };
+
+        QPalette colors = preview->palette();
+        colors.setColor(QPalette::Base, Qt::black);
+        preview->setPalette(colors);
+        QTRY_COMPARE(commandColor(), QColor("#4caf50"));
+        colors.setColor(QPalette::Base, Qt::white);
+        preview->setPalette(colors);
+        QTRY_COMPARE(commandColor(), QColor("#2e7d32"));
+    }
+
 };
 
 QTEST_MAIN(TestConnectDialogSessionVariables)

@@ -399,14 +399,11 @@ void MainWindow::onRunScript(const QString &path) {
                 QString("Line %1: %2").arg(line).arg(msg));
         });
 
-    // Log
+    QPointer<core::SessionLogger> loggerGuard = s->sessionLogger;
     *connLog = connect(s->scriptExecutor, &core::scripting::ScriptExecutor::logMessage, this,
-        [this](const QString &msg) {
-            if (m_activeIndex >= 0 && m_activeIndex < m_sessions.size()) {
-                auto *s = m_sessions[m_activeIndex];
-                if (s->sessionLogger)
-                    s->sessionLogger->logEvent(QString("[SCRIPT] %1").arg(msg));
-            }
+        [loggerGuard](const QString &msg) {
+            if (loggerGuard)
+                loggerGuard->logEvent(QString("[SCRIPT] %1").arg(msg));
         });
 
     // Pause

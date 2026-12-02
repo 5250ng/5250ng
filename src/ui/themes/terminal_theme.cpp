@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "terminal_theme.h"
+#include "theme_ids.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <cmath>
@@ -316,7 +317,7 @@ TerminalTheme TerminalTheme::fromJson(const QJsonObject &json) {
     t.displayName = json["displayName"].toString(t.id);
     t.description = json["description"].toString();
     t.builtin     = json["builtin"].toBool(false);
-    t.parentThemeId = json["parentThemeId"].toString();
+    t.parentThemeId = canonicalTerminalThemeId(json["parentThemeId"].toString());
 
     // Background
     if (json.contains("background") && json["background"].isObject()) {

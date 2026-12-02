@@ -182,7 +182,7 @@ void TestSaveSessionProfileEdits::editBeforeQuickThemeStillAsks() {
     // copy still lacks the edit, so Save must still ask
     editProfile();
     QAction theme;
-    theme.setData(QStringLiteral("classic_green"));
+    theme.setData(QStringLiteral("ibm_infowindow_ii"));
     QVERIFY(QMetaObject::invokeMethod(m_window, "onQuickThemeChosen", Q_ARG(QAction *, &theme)));
     save();
     QCOMPARE(m_questions.size(), 1);

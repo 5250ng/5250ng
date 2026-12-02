@@ -46,7 +46,7 @@ class TestEditedBuiltinTheme : public QObject {
 void TestEditedBuiltinTheme::initTestCase() {
     QStandardPaths::setTestModeEnabled(true);
     TerminalThemeManager::instance().loadBuiltinThemes();
-    QVERIFY(TerminalThemeManager::instance().theme(QStringLiteral("classic_green")).builtin);
+    QVERIFY(TerminalThemeManager::instance().theme(QStringLiteral("ibm_infowindow_ii")).builtin);
 }
 
 TerminalTheme TestEditedBuiltinTheme::fromEditor(const QString &id) {
@@ -59,7 +59,7 @@ TerminalTheme TestEditedBuiltinTheme::fromEditor(const QString &id) {
 
 void TestEditedBuiltinTheme::testEditedBuiltinBecomesDerivedTheme() {
     auto &mgr = TerminalThemeManager::instance();
-    const QString builtinId = QStringLiteral("classic_green");
+    const QString builtinId = QStringLiteral("ibm_infowindow_ii");
     const QColor original = mgr.resolvedTheme(builtinId).colorGreen;
 
     TerminalTheme edited = fromEditor(builtinId);
@@ -81,15 +81,15 @@ void TestEditedBuiltinTheme::testEditedBuiltinBecomesDerivedTheme() {
 void TestEditedBuiltinTheme::testUnchangedBuiltinKeepsItsId() {
     auto &mgr = TerminalThemeManager::instance();
     const int before = mgr.availableThemes().size();
-    QCOMPARE(mgr.applyEditedTheme(fromEditor(QStringLiteral("classic_green")), false),
-             QStringLiteral("classic_green"));
+    QCOMPARE(mgr.applyEditedTheme(fromEditor(QStringLiteral("ibm_infowindow_ii")), false),
+             QStringLiteral("ibm_infowindow_ii"));
     QCOMPARE(mgr.availableThemes().size(), before);
-    QVERIFY(mgr.theme(QStringLiteral("classic_green")).builtin);
+    QVERIFY(mgr.theme(QStringLiteral("ibm_infowindow_ii")).builtin);
 }
 
 void TestEditedBuiltinTheme::testEditedUserThemeKeepsIdentity() {
     auto &mgr = TerminalThemeManager::instance();
-    TerminalTheme user = mgr.duplicateTheme(QStringLiteral("classic_green"), QStringLiteral("Mine"));
+    TerminalTheme user = mgr.duplicateTheme(QStringLiteral("ibm_infowindow_ii"), QStringLiteral("Mine"));
     user.description = QStringLiteral("my theme");
     QVERIFY(mgr.saveUserTheme(user));
 
@@ -103,12 +103,12 @@ void TestEditedBuiltinTheme::testEditedUserThemeKeepsIdentity() {
 
 void TestEditedBuiltinTheme::testExportDoesNotRegister() {
     auto &mgr = TerminalThemeManager::instance();
-    TerminalTheme edited = fromEditor(QStringLiteral("classic_green"));
+    TerminalTheme edited = fromEditor(QStringLiteral("ibm_infowindow_ii"));
     edited.colorGreen = QColor(4, 5, 6);
     QVERIFY(m_dir.isValid());
     QVERIFY(mgr.exportTheme(edited, m_dir.filePath(QStringLiteral("x.5250theme"))));
-    QVERIFY(mgr.theme(QStringLiteral("classic_green")).builtin);
-    QVERIFY(mgr.resolvedTheme(QStringLiteral("classic_green")).colorGreen != QColor(4, 5, 6));
+    QVERIFY(mgr.theme(QStringLiteral("ibm_infowindow_ii")).builtin);
+    QVERIFY(mgr.resolvedTheme(QStringLiteral("ibm_infowindow_ii")).colorGreen != QColor(4, 5, 6));
 }
 
 QTEST_MAIN(TestEditedBuiltinTheme)

@@ -35,6 +35,7 @@ class TestHistoryNonDisplay : public QObject {
         auto *history = widget.screenHistory();
         history->clear();
         auto *buf = widget.screenBuffer();
+        widget.beginHostScreenUpdate();
         const QString label = QStringLiteral("Password");
         for (int i = 0; i < label.size(); ++i)
             buf->writeChar(0, i, core::EBCDIC::charToEBCDIC(label[i]));
@@ -43,7 +44,8 @@ class TestHistoryNonDisplay : public QObject {
         const QString secret = QStringLiteral("SECRET");
         for (int i = 0; i < secret.size(); ++i)
             buf->writeChar(0, 20 + i, core::EBCDIC::charToEBCDIC(secret[i]), hidden);
-        QTRY_COMPARE_WITH_TIMEOUT(history->count(), 1, 2000);
+        widget.endHostScreenUpdate();
+        QCOMPARE(history->count(), 1);
 
         const auto &snap = history->at(0);
         const QString text = QString::fromUtf8(snap.cellData);

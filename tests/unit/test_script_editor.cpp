@@ -73,6 +73,7 @@ class TestScriptEditor : public QObject {
     void testDiagnosticsUnderlineAndKeepColour();
     void testCompletionPopupAndAccept();
     void testCompletionSelectsFirstParameter();
+    void testCompletionReplacesFullToken();
     void testNoCompletionWhileIndenting();
     void testAutoIndentAfterBlockOpener();
     void testClosingKeywordDedents();
@@ -194,6 +195,31 @@ void TestScriptEditor::testCompletionSelectsFirstParameter() {
     QTest::keyClick(popup, Qt::Key_Return);
     QCOMPARE(editor.document()->lastBlock().text(), QString("CALL login($user, $pass)"));
     QCOMPARE(editor.textCursor().selectedText(), QString("$user"));
+}
+
+void TestScriptEditor::testCompletionReplacesFullToken() {
+    ScriptCodeEditor editor;
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+
+    editor.setPlainText("PRESS ENTER  # keep");
+    editor.goToLine(1, 9); // PRESS EN|TER
+    editor.triggerCompletion();
+    auto *popup = editor.completer()->popup();
+    QTRY_VERIFY(popup->isVisible());
+    const int enterRow = popupLabels(editor).indexOf("ENTER");
+    QVERIFY(enterRow >= 0);
+    popup->setCurrentIndex(popup->model()->index(enterRow, 0));
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(editor.toPlainText(), QString("PRESS ENTER  # keep"));
+
+    editor.setPlainText("DEF login($user)\nENDDEF\nCALL login(\"test\")");
+    editor.goToLine(3, 8); // CALL lo|gin(...)
+    editor.triggerCompletion();
+    QTRY_VERIFY(popup->isVisible());
+    QCOMPARE(popupLabels(editor), QStringList{"login"});
+    QTest::keyClick(popup, Qt::Key_Return);
+    QCOMPARE(editor.document()->lastBlock().text(), QString("CALL login(\"test\")"));
 }
 
 void TestScriptEditor::testNoCompletionWhileIndenting() {

@@ -21,6 +21,8 @@
 
 namespace agent {
 
+struct OAuthConfig;
+
 /// Persists OAuth tokens in QSettings.
 ///
 /// Note: For production use with sensitive tokens, consider integrating
@@ -31,10 +33,12 @@ class TokenStorage {
     static TokenStorage &instance();
 
     void saveTokens(const QString &providerId, const QString &accessToken,
-                    const QString &refreshToken, const QDateTime &expiresAt);
+                    const QString &refreshToken, const QDateTime &expiresAt,
+                    const OAuthConfig *binding = nullptr);
 
     bool loadTokens(const QString &providerId, QString &accessToken,
-                    QString &refreshToken, QDateTime &expiresAt) const;
+                    QString &refreshToken, QDateTime &expiresAt,
+                    OAuthConfig *binding = nullptr) const;
 
     void clearTokens(const QString &providerId);
 

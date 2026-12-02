@@ -127,6 +127,7 @@ set(CORE_SOURCES
     src/core/hotspot_detector.cpp
     src/core/hotspot_detector.h
     src/core/screen_history.cpp
+    src/core/screen_history_json.cpp
     src/core/screen_history.h
     src/core/macro_recorder.cpp
     src/core/macro_recorder.h
@@ -345,6 +346,7 @@ set(UI_SOURCES
     src/ui/themes/terminal_theme.h
     src/ui/themes/terminal_theme_manager.cpp
     src/ui/themes/terminal_theme_manager.h
+    src/ui/themes/theme_ids.h
     src/ui/themes/themes.qrc
     # actions
     src/ui/actions/onAbout.cpp
@@ -528,6 +530,7 @@ if(BUILD_TESTS)
     add_tn5250_test(test_screen_buffer tests/unit/test_screen_buffer.cpp)
     add_tn5250_test(test_screen_history_snapshots tests/unit/test_screen_history_snapshots.cpp)
     add_tn5250_test(test_history_view tests/unit/test_history_view.cpp)
+    add_tn5250_test(test_history_json tests/unit/test_history_json.cpp)
 
     add_tn5250_test(test_system_name tests/unit/test_system_name.cpp)
     add_tn5250_test(test_keyboard_encoder tests/unit/test_keyboard_encoder.cpp)
@@ -568,6 +571,8 @@ if(BUILD_TESTS)
     add_tn5250_test(test_pcap_replay tests/unit/test_pcap_replay.cpp)
     add_tn5250_test(test_match_replace tests/unit/test_match_replace.cpp)
     add_tn5250_test(test_match_replace_hidden_cells tests/unit/test_match_replace_hidden_cells.cpp)
+    add_tn5250_test(test_background_session_code_page tests/unit/test_background_session_code_page.cpp)
+    add_tn5250_test(test_match_replace_rebuild tests/unit/test_match_replace_rebuild.cpp)
     add_tn5250_test(test_gddm_5292 tests/unit/test_gddm_5292.cpp)
     add_tn5250_test(test_gddm_5292_fuzz tests/unit/test_gddm_5292_fuzz.cpp)
 
@@ -653,6 +658,18 @@ if(BUILD_TESTS)
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_mcp_login COMMAND test_mcp_login)
 
+    # MCP reads use the session's own code page (issue #481)
+    add_executable(test_mcp_session_code_page
+        tests/unit/test_mcp_session_code_page.cpp
+        src/mcp/McpToolHandler.cpp
+        src/mcp/McpSessionRegistry.cpp
+        src/agent/agent_script_runner.cpp
+        src/ui/dialogs/mcp_password_prompt_dialog.cpp
+    )
+    target_link_libraries(test_mcp_session_code_page PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_mcp_session_code_page COMMAND test_mcp_session_code_page)
+
     # read_region bounds without overflow (issue #406)
     add_executable(test_read_region_bounds
         tests/unit/test_read_region_bounds.cpp
@@ -691,6 +708,7 @@ if(BUILD_TESTS)
         target_compile_definitions(test_menu_check_state PRIVATE HAVE_QT6_SSL)
     endif()
     add_test(NAME test_menu_check_state COMMAND test_menu_check_state)
+    set_tests_properties(test_menu_check_state PROPERTIES TIMEOUT 60)
 
     # Settings dialog Save (application sources)
     add_executable(test_settings_save_all_pages
@@ -762,6 +780,13 @@ if(BUILD_TESTS)
     target_link_libraries(test_mcp_unknown_tool PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_mcp_unknown_tool COMMAND test_mcp_unknown_tool)
+
+    add_executable(test_agent_markdown
+        tests/unit/test_agent_markdown.cpp
+        src/agent/markdown_converter.cpp)
+    target_include_directories(test_agent_markdown PRIVATE src)
+    target_link_libraries(test_agent_markdown PRIVATE Qt6::Gui Qt6::Test)
+    add_test(NAME test_agent_markdown COMMAND test_agent_markdown)
 
     # Agent panel script generation handlers (issue #260). Built without the
     # agent prompt resources, so the generator fails at once instead of
@@ -952,6 +977,14 @@ if(BUILD_TESTS)
     add_test(NAME test_connect_dialog_device_size
              COMMAND test_connect_dialog_device_size)
 
+    # Match & Replace dialog refuses invalid regexes (issue #461)
+    add_executable(test_match_replace_dialog
+        tests/unit/test_match_replace_dialog.cpp
+        src/ui/dialogs/match_replace_dialog.cpp)
+    target_link_libraries(test_match_replace_dialog PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_match_replace_dialog COMMAND test_match_replace_dialog)
+
     # Quit confirmation with connected sessions (issue #409)
     add_executable(test_quit_confirmation tests/unit/test_quit_confirmation.cpp)
     target_link_libraries(test_quit_confirmation PRIVATE tn5250_core Qt6::Test QtUiStyle::Dialogs)
@@ -1009,6 +1042,7 @@ if(BUILD_TESTS)
     add_executable(test_secret_settings_permissions
         tests/unit/test_secret_settings_permissions.cpp
         src/agent/config.cpp
+        src/agent/tool_definitions.cpp
         src/agent/auth/token_storage.cpp)
     target_link_libraries(test_secret_settings_permissions PRIVATE tn5250_core Qt6::Test)
     add_test(NAME test_secret_settings_permissions COMMAND test_secret_settings_permissions)
@@ -1017,6 +1051,24 @@ if(BUILD_TESTS)
     add_tn5250_test(test_script_escape tests/unit/test_script_escape.cpp)
     add_tn5250_test(test_script_timeout tests/unit/test_script_timeout.cpp)
     add_tn5250_test(test_script_parser tests/unit/test_script_parser.cpp)
+
+    # OpenAI-compatible requests against a loopback-only test server
+    add_executable(test_local_ai_provider
+        tests/unit/test_local_ai_provider.cpp
+        src/agent/auth/auth_method.h
+        src/agent/auth/oauth_auth.cpp
+        src/agent/auth/oauth_flow.cpp
+        src/agent/auth/token_storage.cpp
+        src/agent/config.cpp
+        src/agent/provider.cpp
+        src/agent/providers/anthropic_provider.cpp
+        src/agent/providers/openai_provider.cpp
+        src/agent/script_generator.cpp
+        src/agent/tool_definitions.cpp
+        src/agent/prompts/prompts.qrc
+        src/mcp/McpHttpParser.cpp)
+    target_link_libraries(test_local_ai_provider PRIVATE tn5250_core Qt6::Test)
+    add_test(NAME test_local_ai_provider COMMAND test_local_ai_provider)
 
     # OAuth redirect listener (AgentSources live in the application target)
     add_executable(test_oauth_callback
@@ -1109,6 +1161,21 @@ if(BUILD_TESTS)
     endif()
     add_test(NAME test_save_session_profile_edits COMMAND test_save_session_profile_edits)
 
+    # Reconnect keeps the tab's place and label (issue #470)
+    add_executable(test_reconnect_keeps_tab
+        tests/integration/test_reconnect_keeps_tab.cpp
+        resources/resources.qrc
+        ${UI_SOURCES}
+        ${AGENT_SOURCES}
+    )
+    target_link_libraries(test_reconnect_keeps_tab PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    target_include_directories(test_reconnect_keeps_tab PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    if(HAVE_QT6_SSL)
+        target_compile_definitions(test_reconnect_keeps_tab PRIVATE HAVE_QT6_SSL)
+    endif()
+    add_test(NAME test_reconnect_keeps_tab COMMAND test_reconnect_keeps_tab)
+
     # Edited built-in terminal themes (issue #287)
     add_executable(test_edited_builtin_theme
         tests/unit/test_edited_builtin_theme.cpp
@@ -1117,6 +1184,15 @@ if(BUILD_TESTS)
     )
     target_link_libraries(test_edited_builtin_theme PRIVATE tn5250_core Qt6::Test)
     add_test(NAME test_edited_builtin_theme COMMAND test_edited_builtin_theme)
+
+    # Single IBM InfoWindow II built-in theme, legacy classic_green ids (issue #489)
+    add_executable(test_infowindow_theme
+        tests/unit/test_infowindow_theme.cpp
+        src/ui/themes/terminal_theme_manager.cpp
+        src/ui/themes/themes.qrc
+    )
+    target_link_libraries(test_infowindow_theme PRIVATE tn5250_core Qt6::Test)
+    add_test(NAME test_infowindow_theme COMMAND test_infowindow_theme)
 
     # Settings 5250 Theme page Apply of built-in themes (issue #390)
     add_executable(test_theme_editor_apply

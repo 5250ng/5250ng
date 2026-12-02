@@ -39,6 +39,11 @@ class SessionManager : public QObject {
     QStringList listSessions() const;
     bool sessionExists(const QString &name) const;
 
+    // Portable profiles keep connection settings and report local file dependencies.
+    bool exportSession(const QString &name, const QString &path, QString &error);
+    static bool readImportedSession(const QString &path, SessionConfig &config,
+                                    QStringList &dependencies, QString &error);
+
     // Default session
     SessionConfig defaultSession() const;
     void setDefaultSession(const SessionConfig &config);

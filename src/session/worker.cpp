@@ -17,8 +17,12 @@
 #include "worker.h"
 #include "logger/logger.h"
 #include "tn5250/message/message.h"
+#include <QDateTime>
+#include <QTimeZone>
 #include <QThread>
 #include <QTimer>
+#include <QtNumeric>
+#include <limits>
 #include <sstream>
 #include <vector>
 
@@ -242,6 +246,16 @@ void Worker::startReplay() {
         emit stateChanged(tn5250::client::TN5250Client::ConnectionState::Disconnected);
         return;
     }
+    // Lost packets: tell the user where the replay skips a record
+    for (const core::pcap::ReplayGap &gap : replay.gaps) {
+        logger::Logger::instance()->warning(
+            QString("[Worker] PCAP replay: %1 bytes missing from the capture at %2; "
+                    "replay resumes at the next record boundary, and one screen "
+                    "record is lost")
+                .arg(gap.missingBytes)
+                .arg(QDateTime::fromMSecsSinceEpoch(gap.timestampUsec / 1000, QTimeZone::utc())
+                         .toString(Qt::ISODateWithMs)));
+    }
     logger::Logger::instance()->debug(
         QString("[Worker] Replaying %1 records from %2 (server %3, client %4)")
             .arg(replay.records.size())
@@ -269,8 +283,12 @@ void Worker::onReplayTick() {
     m_replayIndex++;
 
     if (m_replayIndex < m_replayRecords.size()) {
-        const qint64 deltaMs =
-            (m_replayRecords[m_replayIndex].timestampUsec - tsUsec) / 1000;
+        // Capture timestamps are not trusted: the step is bounded by qBound
+        // below, so an overflowing difference only needs to stay defined
+        qint64 deltaUsec = 0;
+        if (qSubOverflow(m_replayRecords[m_replayIndex].timestampUsec, tsUsec, &deltaUsec))
+            deltaUsec = std::numeric_limits<qint64>::max();
+        const qint64 deltaMs = deltaUsec / 1000;
         m_replayTimer->start(
             static_cast<int>(qBound(kReplayMinStepMs, deltaMs, kReplayMaxStepMs)));
     }
