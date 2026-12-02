@@ -89,9 +89,7 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
                 (next < static_cast<uint8_t>(TelnetCommand::EOR) ||
                  (midRecord && next != static_cast<uint8_t>(TelnetCommand::EOR)))) {
                 logger::Logger::instance()->warning(
-                    QString("[TN5250->Client]: Unescaped 0xFF followed by 0x%1 in data "
-                            "stream, treating it as data")
-                        .arg(next, 2, 16, QChar('0'))
+                    "[TN5250->Client]: Unescaped IAC byte in the stream, treating it as data"
                 );
                 appendData(static_cast<uint8_t>(TelnetCommand::IAC));
                 i += 1;
@@ -171,18 +169,14 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
     if (!processed.isEmpty()) {
         if (m_handshakeComplete) {
             logger::Logger::instance()->debug(
-                QString("[TN5250->Client]: Received %1 bytes of application data, first "
-                        "bytes hex=%2")
+                QString("[TN5250->Client]: Received %1 bytes of application data")
                     .arg(processed.size())
-                    .arg(QString::fromLatin1(processed.left(32).toHex()))
             );
             emit dataReceived(processed);
         } else {
             logger::Logger::instance()->debug(
-                QString("[TN5250->Client]: Received %1 bytes during handshake, first "
-                        "bytes hex=%2")
+                QString("[TN5250->Client]: Received %1 bytes during handshake")
                     .arg(processed.size())
-                    .arg(QString::fromLatin1(processed.left(32).toHex()))
             );
             m_handshakeBuffer.append(processed);
             processHandshakeData(processed);
@@ -197,10 +191,8 @@ void TN5250Client::flushRecord() {
     QByteArray record = repairGdsRecordLength(m_recordBuffer);
     m_recordBuffer.clear();
     logger::Logger::instance()->debug(
-        QString("[TN5250->Client]: Received %1 bytes of application data, first "
-                "bytes hex=%2")
+        QString("[TN5250->Client]: Received %1 bytes of application data")
             .arg(record.size())
-            .arg(QString::fromLatin1(record.left(32).toHex()))
     );
     emit dataReceived(record);
 }
@@ -428,8 +420,8 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
             sendDeviceName();
         } else {
             logger::Logger::instance()->debug(
-                QString("[TN5250->Client]: Terminal type subnegotiation (data: %1)")
-                    .arg(QString::fromLatin1(data.toHex()))
+                QString("[TN5250->Client]: Terminal type subnegotiation (%1 bytes)")
+                    .arg(data.size())
             );
             // Still respond with terminal type even if format is unexpected
             sendDeviceName();
@@ -448,12 +440,12 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
                 // Parse requested variable names and extract IBMRSEED server seed.
                 // RFC 4777: server embeds the 8-byte seed after the "IBMRSEED" name
                 // in the SEND request.
-                QString reqVars;
+                int requestedVariables = 0;
                 m_serverSeed.clear();
                 for (int si = 1; si < data.size(); ++si) {
                     uint8_t sb = static_cast<uint8_t>(data[si]);
                     if (sb == 0x00 || sb == 0x03) { // VAR or USERVAR
-                        if (!reqVars.isEmpty()) reqVars += ", ";
+                        ++requestedVariables;
                         // Read variable name + any trailing data until next
                         // marker, un-escaping RFC 1572 ESC (0x02) sequences.
                         // The IBMRSEED seed is 8 raw binary bytes embedded in
@@ -481,41 +473,29 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
                         if (rawName.startsWith(ibmrseedTag) &&
                             rawName.size() > ibmrseedTag.size()) {
                             m_serverSeed = rawName.mid(ibmrseedTag.size());
-                            reqVars += "USERVAR IBMRSEED + seed(" +
-                                       QString::number(m_serverSeed.size()) +
-                                       " bytes, hex=" +
-                                       QString::fromLatin1(m_serverSeed.toHex()) + ")";
-                        } else {
-                            QString varName = QString::fromLatin1(rawName);
-                            reqVars += (sb == 0x03 ? "USERVAR " : "VAR ") + varName;
                         }
                         si = nameEnd - 1; // loop will increment
                     }
                 }
                 logger::Logger::instance()->debug(
-                    QString("[TN5250->Client]: NEW_ENVIRON requested by server (SEND): %1"
-                            " (raw hex: %2)")
-                        .arg(reqVars.isEmpty() ? "(all)" : reqVars)
-                        .arg(QString::fromLatin1(data.toHex()))
+                    QString("[TN5250->Client]: NEW_ENVIRON requested by server (SEND, "
+                            "%1 bytes, %2 variable names, %3 seed bytes)")
+                        .arg(data.size()).arg(requestedVariables).arg(m_serverSeed.size())
                 );
             } else if (firstByte == 0x00) { // IS = 0x00 (server sending)
                 logger::Logger::instance()->debug(
-                    QString("[TN5250->Client]: NEW_ENVIRON IS from server (data: %1)")
-                        .arg(QString::fromLatin1(data.mid(1).toHex()))
+                    QString("[TN5250->Client]: NEW_ENVIRON IS from server (%1 bytes)")
+                        .arg(data.size())
                 );
             } else if (firstByte == 0x02) { // INFO = 0x02 (server sending, alt)
                 logger::Logger::instance()->debug(
-                    QString("[TN5250->Client]: NEW_ENVIRON INFO from server (data: %1)")
-                        .arg(QString::fromLatin1(data.mid(1).toHex()))
+                    QString("[TN5250->Client]: NEW_ENVIRON INFO from server (%1 bytes)")
+                        .arg(data.size())
                 );
             } else {
                 logger::Logger::instance()->debug(
-                    QString(
-                        "[TN5250->Client]: NEW_ENVIRON subnegotiation (first byte=0x%1, "
-                        "data: %2)"
-                    )
-                        .arg(firstByte, 2, 16, QChar('0'))
-                        .arg(QString::fromLatin1(data.toHex()))
+                    QString("[TN5250->Client]: Unrecognized NEW_ENVIRON subnegotiation (%1 bytes)")
+                        .arg(data.size())
                 );
             }
         } else if (data.isEmpty()) {
