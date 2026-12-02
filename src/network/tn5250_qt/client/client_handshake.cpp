@@ -81,13 +81,21 @@ void TN5250Client::sendDeviceName() {
 
 void TN5250Client::sendNewEnviron() {
     // NEW_ENVIRON subnegotiation per RFC 1572 / RFC 4777
-    // Format: IAC SB NEW_ENVIRON IS [USERVAR name VALUE value]... IAC SE
-    // Type codes: IS=0x00, USERVAR=0x03, VALUE=0x01
+    // A reply can include the well-known USER variable and IBM user variables.
     QByteArray negotiation;
     negotiation.append(static_cast<uint8_t>(TelnetCommand::IAC));
     negotiation.append(static_cast<uint8_t>(TelnetCommand::SB));
     negotiation.append(static_cast<uint8_t>(TelnetOption::NEW_ENVIRON));
     negotiation.append(static_cast<uint8_t>(0x00)); // IS
+
+    const QString user = m_username.toUpper();
+    if (!user.isEmpty()) {
+        // RFC 4777 defines USER as a well-known RFC 1572 variable.
+        negotiation.append(static_cast<uint8_t>(0x00)); // VAR
+        negotiation.append("USER");
+        negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
+        negotiation.append(IBMRSeed::escapeNewEnviron(user.toUtf8()));
+    }
 
     // DEVNAME - virtual device name (empty = server auto-assigns)
     // If the server re-requests DEVNAME after we already sent it, the name is
@@ -113,10 +121,10 @@ void TN5250Client::sendNewEnviron() {
     bool encrypted = false;
     QByteArray clientSeed;
     core::CodePage cp(m_codePage);
-    if (m_serverSeed.size() == 8 && !m_username.isEmpty() && !m_password.isEmpty()) {
+    if (m_serverSeed.size() == 8 && !user.isEmpty() && !m_password.isEmpty()) {
         clientSeed = IBMRSeed::generateClientSeed();
         QByteArray pwSub = IBMRSeed::encryptPassword(
-            m_username, m_password, m_serverSeed, clientSeed, cp);
+            user, m_password, m_serverSeed, clientSeed, cp);
         if (!pwSub.isEmpty()) {
             encrypted = true;
             // IBMRSEED VALUE <escaped client seed>
@@ -146,8 +154,7 @@ void TN5250Client::sendNewEnviron() {
 
         if (m_serverSeed.size() == 8) {
             logger::Logger::instance()->warning(
-                "[TN5250->Client]: Server sent IBMRSEED seed but credentials not "
-                "provided - sending empty seed (password will be sent in cleartext)");
+                "[TN5250->Client]: Password substitute unavailable; continuing with manual sign-on");
         }
     }
 

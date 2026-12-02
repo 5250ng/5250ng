@@ -157,6 +157,23 @@ class TestTelnetOptionState : public QObject {
         QVERIFY2(reply.contains("DEVNAME") && reply.contains("QPADEV9999"), reply.toHex().constData());
     }
 
+    void autoSignOnSendsUserAsWellKnownVariable() {
+        m_client->setCredentials(QStringLiteral("testuser"), QStringLiteral("mockpass"));
+        m_peer->write(cmd(DO, NEW_ENVIRON));
+        QCOMPARE(readBytes(3), cmd(WILL, NEW_ENVIRON));
+        const QByteArray serverSeed = QByteArray::fromHex("4142434445464748");
+        const QByteArray request = QByteArray() + IAC + SB + NEW_ENVIRON + '\x01'
+            + '\x03' + "IBMRSEED" + serverSeed + '\x03' + "IBMSUBSPW" + '\x00' + '\x03' + IAC + SE;
+        m_peer->write(request);
+        const QByteArray reply = readUntil(QByteArray() + IAC + SE);
+        const QByteArray user = QByteArray() + '\x00' + "USER" + '\x01' + "TESTUSER";
+        const qsizetype profile = reply.indexOf(user);
+        const qsizetype substitute = reply.indexOf(QByteArray() + '\x03' + "IBMSUBSPW" + '\x01');
+        QVERIFY(profile >= 0);
+        QVERIFY(substitute > profile);
+        QVERIFY(!reply.contains("mockpass"));
+    }
+
     // Issue #446: START_TLS (option 46) is refused both ways. The server's
     // WILL used to get no reply at all, leaving it waiting
     void startTlsIsRefused() {
