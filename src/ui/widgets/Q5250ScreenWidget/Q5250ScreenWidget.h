@@ -184,15 +184,17 @@ class Q5250ScreenWidget : public QWidget {
     }
     void clearICAddress() { m_hasICAddress = false; }
     int errorLineRow() const { return m_errorLineRow; }
-    void setErrorLineRow(int row) { m_errorLineRow = row; }
+    void setErrorLineRow(int row);
     const uint8_t *cmdKeyMask() const { return m_cmdKeyMask; }
     void setCmdKeyMask(uint8_t m1, uint8_t m2, uint8_t m3) { m_cmdKeyMask[0]=m1; m_cmdKeyMask[1]=m2; m_cmdKeyMask[2]=m3; }
-    // True when the SOH command key switches mark this PF key's AID as one
-    // sent without field data (a command attention key). The three mask
-    // bytes cover PF24-PF17, PF16-PF9 and PF8-PF1, low bit first: PF1 is
-    // bit 0x01 of the third byte (lib5250 tn5250_dbuffer_send_data_for_aid_key).
+    // Clear, Help and Print return only the cursor and AID. The SOH mask
+    // also marks PF keys as command-attention keys: three bytes cover PF24
+    // through PF1, low bit first within each group of eight.
     static bool aidSendsNoFieldData(const uint8_t mask[3], uint8_t aidByte);
-    void setSavedErrorLine(const QVector<ScreenCell> &line) { m_savedErrorLine = line; }
+    void saveErrorLine();
+    void hideOperatorErrorLine();
+    void showOperatorErrorLine();
+    int operatorErrorCode() const { return m_operatorErrorCode; }
 
   public slots:
     void updateScreen();
@@ -234,6 +236,7 @@ class Q5250ScreenWidget : public QWidget {
   signals:
     void screenSizeChanged(int rows, int cols);
     void inputReady(const QByteArray &data);
+    void operatorHelpRequested(const QByteArray &packedErrorCode);
     void attentionRequested();
     void systemRequestRequested();
     void terminalStateChanged();
@@ -300,6 +303,7 @@ class Q5250ScreenWidget : public QWidget {
     ScreenBuffer::Field findPreviousField(int startRow, int startCol) const;
     bool isValidEditPosition(int row, int col) const;
     QByteArray buildAIDResponse(uint8_t aidByte);
+    bool checkMandatoryEnter(uint8_t aidByte);
     // True for keys the encoder turns into an AID (F-keys, Enter, Roll, ...)
     bool isEncoderAidChord(int key, Qt::KeyboardModifiers mods) const;
     // The chord whose binding an unbound modifier variant of such a key follows
@@ -310,6 +314,26 @@ class Q5250ScreenWidget : public QWidget {
     void handleEraseInput();
     void clearToFieldEnd(const ScreenBuffer::Field &field, int row, int col);
     void writeSign(const ScreenBuffer::Field &field, uint8_t sign);
+    enum class OperatorError {
+        Protected = 5,
+        MandatoryEnter = 7,
+        AlphabeticOnly = 8,
+        NumericOnly = 9,
+        SignedDigitsOnly = 10,
+        SignPosition = 11,
+        InsertFull = 12,
+        MandatoryFillExit = 17,
+        FieldExitRequired = 18,
+        DupDisallowed = 19,
+        MandatoryEnterExit = 21,
+        DigitsOnly = 24
+    };
+    void raiseOperatorError(OperatorError error);
+    void captureErrorLine();
+    void restoreErrorLine();
+    void clearLocalOperatorError();
+    void resetOperatorError();
+    bool finishFieldInput(const ScreenBuffer::Field &field, const QPoint &cursor);
     void handleFieldExit();
     void handleEraseEOF();
     void handleEraseField();
@@ -391,6 +415,10 @@ class Q5250ScreenWidget : public QWidget {
     int m_errorLineRow;                // Error line row from SOH (default: last row)
     uint8_t m_cmdKeyMask[3];           // SOH command key masks
     QVector<ScreenCell> m_savedErrorLine; // Saved error line contents for Error Reset
+    int m_savedErrorLineRow = -1;
+    int m_operatorErrorCode = 0;
+    bool m_operatorHelpPending = false;
+    QPoint m_pendingFieldExit{-1, -1};
     uint8_t m_readType = 0x52; // 0x52=READ_MDT (default), 0x42=READ_INPUT
 
     // Hotspot detection
