@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "manager.h"
+#include "app_theme_setting.h"
 #include <QtUiStyle/StyleManager.h>
 #include <QColor>
 #include <QFile>
@@ -22,6 +23,8 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QPalette>
+#include <QStyle>
+#include <QStyleHints>
 
 namespace ui {
 namespace themes {
@@ -153,6 +156,19 @@ Theme ThemeManager::theme(const QString &name) const {
     return m_themes.value(name, Theme{});
 }
 
+static QString systemAppTheme() {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    const auto scheme = QGuiApplication::styleHints()->colorScheme();
+    if (scheme == Qt::ColorScheme::Dark) return QStringLiteral("dark");
+    if (scheme == Qt::ColorScheme::Light) return QStringLiteral("light");
+#endif
+    // Older Qt and platform plugins that do not report a scheme can still
+    // supply a default style palette independent of the app's custom palette.
+    const auto *style = QApplication::style();
+    return style && style->standardPalette().color(QPalette::Window).lightness() > 127
+        ? QStringLiteral("light") : QStringLiteral("dark");
+}
+
 /**
  * Set and apply the current theme by name.
  *
@@ -164,20 +180,39 @@ Theme ThemeManager::theme(const QString &name) const {
  * @return True on success (or if already current), false if theme not found.
  */
 bool ThemeManager::setCurrentTheme(const QString &name) {
+    const bool followsSystem = name == automaticAppTheme();
+    const QString effective = followsSystem ? systemAppTheme() : name;
     QMutexLocker locker(&m_mutex);
-    if (!m_themes.contains(name)) {
+    if (!m_themes.contains(effective)) {
         return false;
     }
-    const bool changed = (m_current != name);
-    m_current = name;
-    Theme th = m_themes.value(name);
+    const bool changed = (m_current != effective);
+    m_current = effective;
+    m_followsSystem = followsSystem;
+    const Theme th = m_themes.value(effective);
     locker.unlock();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    if (followsSystem) {
+        connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged,
+                this, &ThemeManager::refreshAutomaticTheme,
+                static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+    }
+#endif
     // Always (re-)apply so the palette is set even on first call at startup.
     applyToApplication(qApp);
     if (changed) {
         emit themeChanged(th);
     }
     return true;
+}
+
+void ThemeManager::refreshAutomaticTheme() {
+    QMutexLocker locker(&m_mutex);
+    const bool followsSystem = m_followsSystem;
+    locker.unlock();
+    if (followsSystem) {
+        setCurrentTheme(automaticAppTheme());
+    }
 }
 
 /**
