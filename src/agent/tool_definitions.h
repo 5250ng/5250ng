@@ -18,6 +18,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 
 namespace agent {
@@ -59,6 +60,7 @@ inline const QString kToolGenerateScriptDescription = QStringLiteral(
     "A specialized subagent with full knowledge of the 5250script language "
     "will generate the script code. The generated script is returned as text "
     "which you can then pass to run_5250script to execute it. "
+    "Ask the user for any missing values before calling this tool and include those values in the task. "
     "Use this for any terminal automation task.");
 
 inline QJsonObject toolGenerateScriptSchema() {
@@ -841,6 +843,13 @@ inline QJsonObject toolReadRegionSchema() {
 // Provider-specific tool array builders (defined in tool_definitions.cpp)
 // ---------------------------------------------------------------------------
 
+struct ToolDefinition {
+    QString name;
+    QString defaultDescription;
+    QJsonObject (*schema)();
+};
+
+const QList<ToolDefinition> &providerToolDefinitions();
 QJsonArray anthropicToolsArray();
 QJsonArray openaiToolsArray();
 

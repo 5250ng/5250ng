@@ -18,6 +18,7 @@
 
 #include <QByteArray>
 #include <QObject>
+#include <QQueue>
 #include <QString>
 #include <cstdint>
 
@@ -38,6 +39,8 @@ class DecoderAdapter : public QObject {
     ParserState state() const { return m_decoder.state(); }
 
   signals:
+    void parsingStarted();
+    void parsingFinished();
     void commandReceived(TN5250Command cmd, const QByteArray &data);
     void structuredFieldReceived(StructuredFieldType type, const QByteArray &data);
     void rawScreenDataReceived(const QByteArray &data);
@@ -66,6 +69,8 @@ class DecoderAdapter : public QObject {
 
   private:
     Decoder m_decoder;
+    QQueue<QByteArray> m_pendingData;
+    bool m_parsing = false;
 };
 
 } // namespace tn5250::client

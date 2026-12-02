@@ -17,15 +17,22 @@
 #include "agent/provider.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
+#include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QClipboard>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QTextBrowser>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest/QtTest>
+#include <filesystem>
 
 // Records the tool results the panel sends; nothing goes on the network
 class FakeProvider : public agent::Provider {
@@ -60,8 +67,15 @@ class TestAgentToolEscaping : public QObject {
     void cleanup();
 
     void typeTextIsTypedLiterally();
+    void inputBecomingErrorLockedFailsTheScript_data();
+    void inputBecomingErrorLockedFailsTheScript();
     void sendKeysQuotedTextAndArrowKeys();
     void writeFileIsByteExact();
+    void fileApprovalShowsAbsoluteTargetAndFullContent();
+    void danglingFileDestinationIsRefused();
+    void scriptPreviewPreservesWhitespace();
+    void scriptPreviewUsesEditorTokenColors();
+    void keyboardCanCopyExactScriptText();
     void writeFileWithoutContentIsRefused();
     void typeTextNewlineDoesNotInjectStatements();
     void waitForTextMatchesLiterally();
@@ -89,6 +103,7 @@ void TestAgentToolEscaping::init() {
     m_provider = new FakeProvider();
     m_panel->setProvider(m_provider);
     m_panel->setDisplayWidget(m_screen);
+    m_panel->setTerminalConnected(true);
 }
 
 void TestAgentToolEscaping::cleanup() {
@@ -133,6 +148,26 @@ void TestAgentToolEscaping::typeTextIsTypedLiterally() {
     QCOMPARE(fieldText(), text);
 }
 
+void TestAgentToolEscaping::inputBecomingErrorLockedFailsTheScript_data() {
+    QTest::addColumn<QString>("action");
+    QTest::newRow("type") << QString("TYPE \"should not be typed\"");
+    QTest::newRow("aid") << QString("PRESS ENTER");
+}
+
+void TestAgentToolEscaping::inputBecomingErrorLockedFailsTheScript() {
+    QFETCH(QString, action);
+    QTimer::singleShot(20, m_screen, [this] {
+        m_screen->setKeyboardState(KeyboardState::ErrorLocked);
+    });
+    QSignalSpy sent(m_screen, &ui::widgets::Q5250ScreenWidget::inputReady);
+    const auto result = runTool(agent::kToolRunScript,
+        {{"script", "WAIT 80\n" + action + "\n"}});
+    QVERIFY(!result.success);
+    QVERIFY(result.output.contains("keyboard is in an error state"));
+    QVERIFY(fieldText().isEmpty());
+    QCOMPARE(sent.count(), 0);
+}
+
 void TestAgentToolEscaping::sendKeysQuotedTextAndArrowKeys() {
     // The keys string is "x\y" UP: the quoted text holds two backslashes
     const agent::ToolResult r = runTool(agent::kToolSendKeys, {{"keys", "\"x\\\\y\" UP"}});
@@ -144,12 +179,168 @@ void TestAgentToolEscaping::sendKeysQuotedTextAndArrowKeys() {
 void TestAgentToolEscaping::writeFileIsByteExact() {
     QTemporaryDir dir;
     const QString path = dir.filePath(QStringLiteral("out.txt"));
-    const QString content = QStringLiteral("line1\nline2\n");
+    const QString content = QStringLiteral("line1\n  line  two\n");
     const agent::ToolResult r = runTool(agent::kToolWriteFile, {{"path", path}, {"content", content}});
     QVERIFY2(r.success, qPrintable(r.output));
     QFile f(path);
     QVERIFY(f.open(QIODevice::ReadOnly));
     QCOMPARE(f.readAll(), content.toUtf8()); // no CRLF translation on Windows
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(content.chopped(1)));
+}
+
+void TestAgentToolEscaping::fileApprovalShowsAbsoluteTargetAndFullContent() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString earlierDirectory = QDir::currentPath();
+    QVERIFY(QDir::setCurrent(directory.path()));
+    const auto restoreDirectory = qScopeGuard([&] { QDir::setCurrent(earlierDirectory); });
+    const QDir approvedDirectory = QDir::current();
+    QFile existing("existing  notes.txt");
+    QVERIFY(existing.open(QIODevice::WriteOnly));
+    QCOMPARE(existing.write("original"), qint64(8));
+    existing.close();
+
+    const QString content = QString("a detailed line of content with  two spaces\n").repeated(20)
+        + "full-content-marker";
+    agent::ToolCall call;
+    call.id = "preview";
+    call.name = agent::kToolWriteFile;
+    call.arguments = QString::fromUtf8(QJsonDocument(
+        QJsonObject{{"path", "existing  notes.txt"}, {"content", content}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(approvedDirectory.filePath("existing  notes.txt")));
+    QVERIFY(transcript->toPlainText().contains("Overwrite existing file (8 bytes)."));
+    QVERIFY(!transcript->toPlainText().contains("full-content-marker"));
+    emit transcript->anchorClicked(QUrl("toggle:0"));
+    QVERIFY(transcript->toPlainText().contains(content));
+    QVERIFY(m_provider->results.isEmpty());
+    QTemporaryDir other;
+    QVERIFY(other.isValid() && QDir::setCurrent(other.path()));
+    for (auto *button : m_panel->findChildren<QPushButton *>()) {
+        if (button->text() == "Write File")
+            button->click();
+    }
+    QCOMPARE(m_provider->results.size(), 1);
+    QVERIFY(m_provider->results.first().success);
+    QVERIFY(!QFileInfo::exists(other.filePath("existing  notes.txt")));
+    QFile written(approvedDirectory.filePath("existing  notes.txt"));
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    QCOMPARE(written.readAll(), content.toUtf8());
+    QVERIFY(QDir::setCurrent(approvedDirectory.path()));
+
+    call.arguments = QString::fromUtf8(QJsonDocument(
+        QJsonObject{{"path", "new/nested/file.txt"}, {"content", "new"}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    const QString preview = transcript->toPlainText();
+    QVERIFY(preview.contains("Create directory: " + approvedDirectory.filePath("new")));
+    QVERIFY(preview.contains("Create directory: " + approvedDirectory.filePath("new/nested")));
+    QVERIFY(!QFileInfo::exists(approvedDirectory.filePath("new")));
+}
+
+void TestAgentToolEscaping::danglingFileDestinationIsRefused() {
+#ifdef Q_OS_WIN
+    QSKIP("Creating Windows symbolic links requires developer mode or elevated privileges.");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString absentTarget = directory.filePath("missing.txt");
+    const QString link = directory.filePath("alias.txt");
+    std::error_code error;
+    std::filesystem::create_symlink(QFile::encodeName(absentTarget).constData(),
+                                    QFile::encodeName(link).constData(), error);
+    QVERIFY(!error);
+
+    agent::ToolCall call;
+    call.id = "unresolved-link";
+    call.name = agent::kToolWriteFile;
+    call.arguments = QString::fromUtf8(QJsonDocument(
+        QJsonObject{{"path", link}, {"content", "new"}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    QCOMPARE(m_provider->results.size(), 1);
+    QVERIFY(!m_provider->results.first().success);
+    QVERIFY(m_provider->results.first().output.contains("unresolved symbolic link"));
+    QVERIFY(!QFileInfo::exists(absentTarget));
+#endif
+}
+
+void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
+    const QString script = QStringLiteral("IF 1 == 1\n    ABORT \"x  y\"\nENDIF");
+    agent::ToolCall call;
+    call.id = "script-preview";
+    call.name = agent::kToolRunScript;
+    call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{"script", script}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(script));
+    QVERIFY(m_provider->results.isEmpty());
+}
+
+void TestAgentToolEscaping::scriptPreviewUsesEditorTokenColors() {
+    const QString script = QStringLiteral("SET $VALUE \"Safe <tag>\"\nTYPE \"$VALUE\"\nPRESS ENTER");
+    agent::ToolCall call;
+    call.id = "script-highlight";
+    call.name = agent::kToolRunScript;
+    call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{"script", script}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(script));
+    const auto *doc = transcript->document();
+    const auto bg = ui::themes::ThemeManager::instance().color("agent.code.background", "#1a1a2e");
+    const bool dark = QColor(bg).lightness() < 128;
+    const auto command = doc->find("TYPE");
+    const auto aid = doc->find("ENTER");
+    const auto variable = doc->find("$VALUE");
+    const auto interpolated = doc->find("$VALUE", variable);
+    QVERIFY(!command.isNull() && !aid.isNull() && !variable.isNull() && !interpolated.isNull());
+    QCOMPARE(command.charFormat().foreground().color(), QColor(dark ? "#4CAF50" : "#2E7D32"));
+    QCOMPARE(aid.charFormat().foreground().color(), QColor(dark ? "#F44336" : "#C62828"));
+    QCOMPARE(variable.charFormat().foreground().color(), aid.charFormat().foreground().color());
+    QCOMPARE(interpolated.charFormat().foreground().color(), aid.charFormat().foreground().color());
+}
+
+void TestAgentToolEscaping::keyboardCanCopyExactScriptText() {
+    QWidget window;
+    QVBoxLayout layout(&window);
+    QLineEdit terminal;
+    layout.addWidget(&terminal);
+    layout.addWidget(m_panel);
+    const auto releasePanel = qScopeGuard([&] { m_panel->setParent(nullptr); });
+    window.resize(520, 360);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QCOMPARE(transcript->focusPolicy(), Qt::StrongFocus);
+    QVERIFY(transcript->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard));
+
+    const QString script = QStringLiteral("IF 1 == 1\n    ABORT \"x  y\"\nENDIF");
+    agent::ToolCall call;
+    call.id = "script-copy";
+    call.name = agent::kToolRunScript;
+    call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{"script", script}}).toJson());
+    emit m_provider->toolCallReceived(call);
+    auto *clipboard = QApplication::clipboard();
+    const QString previous = clipboard->text();
+    const auto restoreClipboard = qScopeGuard([&] { clipboard->setText(previous); });
+    clipboard->setText("old clipboard");
+    terminal.setFocus();
+    QTRY_VERIFY(terminal.hasFocus());
+    for (int i = 0; i < 4 && !transcript->hasFocus(); ++i)
+        QTest::keyClick(window.focusWidget(), Qt::Key_Tab);
+    QVERIFY(transcript->hasFocus());
+    QTest::keyClick(transcript, Qt::Key_Return);
+    if (clipboard->text() != script) {
+        QTest::keyClick(transcript, Qt::Key_Tab);
+        QTest::keyClick(transcript, Qt::Key_Return);
+    }
+    QCOMPARE(clipboard->text(), script);
+    QVERIFY(m_provider->results.isEmpty());
 }
 
 void TestAgentToolEscaping::writeFileWithoutContentIsRefused() {
@@ -185,11 +376,15 @@ void TestAgentToolEscaping::typeTextNewlineDoesNotInjectStatements() {
 void TestAgentToolEscaping::waitForTextMatchesLiterally() {
     // Screen text with $ and \: EXPECT TEXT compares verbatim
     auto *buf = m_screen->screenBuffer();
-    const QString shown = QStringLiteral("Total $5 C:\\X");
+    const QString shown = QStringLiteral("Total $5 C:\\X %1 %2");
     for (int i = 0; i < shown.size(); ++i)
         buf->writeChar(10, 2 + i, core::EBCDIC::charToEBCDIC(shown[i]));
     const agent::ToolResult r = runTool(agent::kToolWaitForText, {{"text", shown}, {"timeout", 2000}});
     QVERIFY2(r.success, qPrintable(r.output));
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains(
+        QStringLiteral("Waiting for text: \"%1\" (timeout: 2000ms)").arg(shown)));
 }
 
 QTEST_MAIN(TestAgentToolEscaping)

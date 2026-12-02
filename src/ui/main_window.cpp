@@ -18,12 +18,9 @@
 
 #include <utility>
 #include "agent/config.h"
+#include "agent/provider.h"
 #include "ui/dialogs/mcp_log_viewer.h"
 #include "ui/dialogs/mcp_password_prompt_dialog.h"
-#include "agent/auth/api_key_auth.h"
-#include "agent/auth/oauth_auth.h"
-#include "agent/providers/anthropic_provider.h"
-#include "agent/providers/openai_provider.h"
 #include "core/ebcdic.h"
 #include "core/system_name.h"
 #include "logger/logger.h"
@@ -559,41 +556,22 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         session->displayWidget->setReadOnly(true);
     }
 
-    // Agent panel (hidden by default, second child of splitter)
-    // Skipped for MCP-controlled sessions
+    // MCP-controlled sessions do not expose the built-in agent panel.
     if (!session->mcpControlled) {
-        session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
-        session->agentPanel->setVisible(false);
-
-        // Wire provider to agent panel
-        {
+        if (reopened && reopened->agentPanel) {
+            session->agentPanel = reopened->agentPanel;
+            session->splitter->addWidget(session->agentPanel);
+            setAgentPanelVisible(session, reopened->agentPanelVisible);
+        } else {
             auto &cfg = agent::AgentConfig::instance();
             cfg.load();
-            agent::Provider *provider = nullptr;
-            if (cfg.activeProviderId() == "anthropic") {
-                auto *p = new agent::AnthropicProvider(session->agentPanel);
-                p->setModel(cfg.anthropicModel());
-                if (cfg.anthropicAuthType() == agent::AuthType::OAuth) {
-                    auto *auth = new agent::OAuthAuth(cfg.anthropicOAuthConfig(), "anthropic", p);
-                    auth->loadFromStorage();
-                    p->setAuthMethod(auth);
-                } else {
-                    p->setApiKey(cfg.anthropicApiKey());
-                }
-                provider = p;
-            } else {
-                auto *p = new agent::OpenAiProvider(session->agentPanel);
-                p->setModel(cfg.openaiModel());
-                if (cfg.openaiAuthType() == agent::AuthType::OAuth) {
-                    auto *auth = new agent::OAuthAuth(cfg.openaiOAuthConfig(), "openai", p);
-                    auth->loadFromStorage();
-                    p->setAuthMethod(auth);
-                } else {
-                    p->setApiKey(cfg.openaiApiKey());
-                }
-                provider = p;
-            }
-            session->agentPanel->setProvider(provider);
+            session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
+            setAgentPanelVisible(session, !config.isReplay() && cfg.showPanelForNewSessions());
+            session->agentPanel->setProvider(
+                agent::createConfiguredProvider(cfg, session->agentPanel));
+        }
+
+        {
             session->agentPanel->setDisplayWidget(session->displayWidget);
 
             // Feed screen content to agent panel on screen changes
@@ -635,6 +613,11 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     m_skipStartupScriptOnce = false;
     connect(session->worker, &tn5250::session::Worker::stateChanged, this,
         [this, session, startupScriptRan](tn5250::client::TN5250Client::ConnectionState state) {
+            if (session->agentPanel) {
+                session->agentPanel->setTerminalConnected(
+                    !session->config.isReplay() &&
+                    state == tn5250::client::TN5250Client::ConnectionState::Connected);
+            }
             if (session->connectionStatus) {
                 session->connectionStatus->setState(state);
                 switch (state) {
@@ -663,6 +646,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     if (session->displayWidget && session->displayWidget->screenBuffer()) {
                         session->displayWidget->screenBuffer()->clear();
                         session->displayWidget->screenBuffer()->clearFields();
+                        session->displayWidget->invalidateLiveHistorySnapshot();
                         session->displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
                         session->displayWidget->updateScreen();
                     }
@@ -1024,6 +1008,9 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->thread->start();
     // Status indicator will be updated via worker stateChanged signal
     updateEmptyState();
+    // Opening the optional agent panel must leave keyboard input with the terminal.
+    if (m_activeIndex == newIndex && session->agentPanel && !session->agentPanel->isHidden())
+        session->displayWidget->setFocus();
 }
 
 void MainWindow::refreshAgentProviders() {
@@ -1031,32 +1018,7 @@ void MainWindow::refreshAgentProviders() {
     cfg.load();
     for (Session *session : m_sessions) {
         if (!session->agentPanel) continue;
-        agent::Provider *provider = nullptr;
-        if (cfg.activeProviderId() == "anthropic") {
-            auto *p = new agent::AnthropicProvider(session->agentPanel);
-            p->setModel(cfg.anthropicModel());
-            if (cfg.anthropicAuthType() == agent::AuthType::OAuth) {
-                auto *auth = new agent::OAuthAuth(cfg.anthropicOAuthConfig(), "anthropic", p);
-                auth->loadFromStorage();
-                p->setAuthMethod(auth);
-            } else {
-                p->setApiKey(cfg.anthropicApiKey());
-            }
-            provider = p;
-        } else {
-            auto *p = new agent::OpenAiProvider(session->agentPanel);
-            p->setModel(cfg.openaiModel());
-            if (cfg.openaiAuthType() == agent::AuthType::OAuth) {
-                auto *auth = new agent::OAuthAuth(cfg.openaiOAuthConfig(), "openai", p);
-                auth->loadFromStorage();
-                p->setAuthMethod(auth);
-            } else {
-                p->setApiKey(cfg.openaiApiKey());
-            }
-            provider = p;
-        }
-        session->agentPanel->setProvider(provider);
-        session->agentPanel->setDisplayWidget(session->displayWidget);
+        session->agentPanel->refreshProviderSettings();
     }
 }
 
@@ -1177,6 +1139,8 @@ void MainWindow::syncSessionActions(Session *s) {
         action->setChecked(enabled && checked);
     };
     set(m_hotspotsAction, display, display && display->hotspotsEnabled());
+    set(m_historyExportAction, display, false);
+    set(m_historyImportAction, display, false);
     set(m_cursorRulesAction, display, display && display->showCursorRules());
     set(m_showFieldProtectionAction, display, display && display->showFieldProtection());
     set(m_showInputFieldsAction, display, display && display->showInputFields());
@@ -1185,7 +1149,7 @@ void MainWindow::syncSessionActions(Session *s) {
     set(m_matchReplaceEnableAction, s, s && s->matchReplace && s->matchReplace->isEnabled());
     set(m_scriptRecordAction, s, s && s->macroRecorder && s->macroRecorder->isRecording());
     // MCP-controlled sessions have no agent panel
-    set(m_agentPanelAction, s && s->agentPanel, s && s->agentPanel && s->agentPanel->isVisible());
+    set(m_agentPanelAction, s && s->agentPanel, s && s->agentPanel && !s->agentPanel->isHidden());
     if (m_scriptStopAction) {
         // Stop applies while recording, playing a macro or running a script
         m_scriptStopAction->setEnabled(

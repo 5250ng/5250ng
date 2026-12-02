@@ -11,6 +11,8 @@
 
   Operators: Comparison: ==, !=, <, >, <=, >=, CONTAINS. Logical: AND, OR, NOT. Parenthesized grouping allowed: IF ($A == "1" AND $B == "2") OR NOT $C == "3".                                                                               
 
+  Do not use PAUSE or INPUT in an agent script. Use the values supplied in the task description.
+
   Commands:                                                                                                                                                                                                                                  
   - SET $var "value" — assign variable
   - INC $var / DEC $var — increment/decrement by 1                                                                                                                                                                                           
@@ -32,8 +34,6 @@
   - EXTRACT $var LINE row 
   - WAIT ms — pause execution                                                                                                                                                                                                                
   - LOG "message" — log with interpolation                                                                                                                                                                                                   
-  - PAUSE — pause for manual resume                                                                                                                                                                                                          
-  - INPUT "prompt" $var — request user input (batched)                                                                                                                                                                                       
   - ABORT ["message"] — terminate script                                                                                                                                                                                                       
                                                                                                                                                                                                                                              
   Globals: GLOBAL DELAY ms, GLOBAL JITTER min max, GLOBAL EXPECT_TIMEOUT ms (default 30000).                                                                                                                                                 

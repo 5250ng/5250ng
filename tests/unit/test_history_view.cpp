@@ -36,6 +36,8 @@ class TestHistoryView : public QObject {
     void cleanup();
 
     void testHistoryViewPaintsSnapshot();
+    void testHistoryNavigationSkipsTheLiveScreen();
+    void testClearedLiveScreenKeepsNewestHistoryBrowsable();
     void testExitPaintsLiveScreenAgain();
     void testKeyReturnsToLiveScreen();
     void testNewSnapshotKeepsViewedScreen();
@@ -68,16 +70,17 @@ void TestHistoryView::cleanup() {
     m_widget = nullptr;
 }
 
-// Writes the text cell by cell, as the host data stream does, and waits for
-// the screen to be recorded in history
+// Render one host presentation without a network connection.
 void TestHistoryView::drawScreen(const QString &text) {
     auto *buf = m_widget->screenBuffer();
     const int before = m_widget->screenHistory()->count();
+    m_widget->beginHostScreenUpdate();
     buf->clear();
     buf->setCursorVisible(false);
     for (int i = 0; i < text.size(); ++i)
         buf->writeChar(0, i, core::EBCDIC::charToEBCDIC(text[i]));
-    QTRY_COMPARE_WITH_TIMEOUT(m_widget->screenHistory()->count(), before + 1, 2000);
+    m_widget->endHostScreenUpdate();
+    QCOMPARE(m_widget->screenHistory()->count(), before + 1);
 }
 
 QImage TestHistoryView::paint() {
@@ -93,6 +96,48 @@ void TestHistoryView::testHistoryViewPaintsSnapshot() {
 
     m_widget->viewHistoryScreen(1); // index 0 is the newest snapshot
     QCOMPARE(paint(), first);
+}
+
+void TestHistoryView::testHistoryNavigationSkipsTheLiveScreen() {
+    drawScreen("FIRST SCREEN");
+    const auto first = paint();
+    m_widget->historyBack();
+    QVERIFY(!m_widget->isViewingHistory());
+
+    drawScreen("SECOND SCREEN");
+    const auto second = paint();
+    drawScreen("THIRD SCREEN");
+    const auto live = paint();
+    QSignalSpy footer(m_widget, &Q5250ScreenWidget::historyViewChanged);
+
+    m_widget->historyBack();
+    QCOMPARE(paint(), second);
+    QCOMPARE(footer.last().at(0).toInt(), 0);
+    QCOMPARE(footer.last().at(1).toInt(), 2);
+
+    m_widget->historyBack();
+    QCOMPARE(paint(), first);
+    m_widget->historyBack();
+    QCOMPARE(paint(), first);
+    m_widget->historyForward();
+    QCOMPARE(paint(), second);
+    m_widget->historyForward();
+    QVERIFY(!m_widget->isViewingHistory());
+    QCOMPARE(paint(), live);
+}
+
+void TestHistoryView::testClearedLiveScreenKeepsNewestHistoryBrowsable() {
+    drawScreen("LAST HOST SCREEN");
+    const auto lastHostScreen = paint();
+    m_widget->screenBuffer()->clear();
+    m_widget->invalidateLiveHistorySnapshot();
+    const auto cleared = paint();
+
+    m_widget->historyBack();
+    QCOMPARE(paint(), lastHostScreen);
+    m_widget->historyForward();
+    QVERIFY(!m_widget->isViewingHistory());
+    QCOMPARE(paint(), cleared);
 }
 
 void TestHistoryView::testExitPaintsLiveScreenAgain() {
@@ -156,14 +201,18 @@ void TestHistoryView::testHistoryKeepsItsOwnGraphicsPlane() {
 
     QImage plane(64, 32, QImage::Format_RGB32);
     plane.fill(Qt::red);
+    m_widget->beginHostScreenUpdate();
     m_widget->setGddmGraphicsPlane(plane, true);
-    QTRY_COMPARE_WITH_TIMEOUT(history->count(), 2, 2000);
+    m_widget->endHostScreenUpdate();
+    QCOMPARE(history->count(), 2);
     const auto red = paint();
     QVERIFY(red != textOnly);
 
     plane.fill(Qt::blue);
+    m_widget->beginHostScreenUpdate();
     m_widget->setGddmGraphicsPlane(plane, true);
-    QTRY_COMPARE_WITH_TIMEOUT(history->count(), 3, 2000);
+    m_widget->endHostScreenUpdate();
+    QCOMPARE(history->count(), 3);
     const auto blue = paint();
     QVERIFY(blue != red);
 
@@ -255,11 +304,13 @@ void TestHistoryView::testDroppedSnapshotReturnsToLiveScreen() {
     drawScreen(QStringLiteral("SECOND SCREEN"));
     m_widget->viewHistoryScreen(1); // the oldest, dropped by the next push
     auto *buf = m_widget->screenBuffer();
+    m_widget->beginHostScreenUpdate();
     buf->clear();
     const QString third = QStringLiteral("THIRD SCREEN");
     for (int i = 0; i < third.size(); ++i)
         buf->writeChar(0, i, core::EBCDIC::charToEBCDIC(third[i]));
-    QTRY_VERIFY_WITH_TIMEOUT(!m_widget->isViewingHistory(), 2000);
+    m_widget->endHostScreenUpdate();
+    QVERIFY(!m_widget->isViewingHistory());
 }
 
 QTEST_MAIN(TestHistoryView)

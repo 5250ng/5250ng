@@ -14,11 +14,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "agent/config.h"
 #include "agent/provider.h"
+#include "agent/providers/openai_provider.h"
 #include "agent/tool_definitions.h"
+#include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QLineEdit>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
 
@@ -26,20 +32,34 @@
 class FakeProvider : public agent::Provider {
   public:
     QStringList resultIds;
+    QList<agent::ToolResult> results;
     int cancels = 0;
+    int cleared = 0;
+    QString currentModel;
+    QString currentKey;
+    QString lastSystemContext;
+    bool useOpenAiIdentity = false;
 
-    QString id() const override { return QStringLiteral("fake"); }
+    QString id() const override { return useOpenAiIdentity ? QString("openai") : QString("fake"); }
+    QUrl inferenceEndpoint() const override {
+        return useOpenAiIdentity ? agent::OpenAiProvider::defaultChatEndpoint() : QUrl();
+    }
     QString displayName() const override { return QStringLiteral("Fake"); }
     QStringList availableModels() const override { return {}; }
-    void sendMessage(const QString &, const QString &) override {}
-    void sendToolResult(const agent::ToolResult &result) override { resultIds << result.toolCallId; }
-    void clearHistory() override {}
+    void sendMessage(const QString &, const QString &systemContext) override {
+        lastSystemContext = systemContext;
+    }
+    void sendToolResult(const agent::ToolResult &result) override {
+        resultIds << result.toolCallId;
+        results << result;
+    }
+    void clearHistory() override { ++cleared; }
     void cancel() override { ++cancels; }
     bool isConfigured() const override { return true; }
-    void setApiKey(const QString &) override {}
-    void setModel(const QString &) override {}
-    QString apiKey() const override { return {}; }
-    QString model() const override { return {}; }
+    void setApiKey(const QString &key) override { currentKey = key; }
+    void setModel(const QString &model) override { currentModel = model; }
+    QString apiKey() const override { return currentKey; }
+    QString model() const override { return currentModel; }
 };
 
 // Regression test for issue #261: Clear did not cancel the provider's
@@ -59,6 +79,7 @@ class TestAgentClear : public QObject {
         FakeProvider provider;
         panel.setProvider(&provider);
         panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
 
         agent::ToolCall call;
         call.id = QStringLiteral("toolu_1");
@@ -76,6 +97,264 @@ class TestAgentClear : public QObject {
         QTest::qWait(2500);
         QVERIFY2(provider.resultIds.isEmpty(), qPrintable(provider.resultIds.join(',')));
         QVERIFY(provider.cancels >= 1);
+    }
+
+    void refreshingCredentialsRetainsTheExistingConversation() {
+        auto &config = agent::AgentConfig::instance();
+        config.setActiveProviderId("openai");
+        config.setOpenaiModel("new-model");
+        config.setOpenaiApiKey("new-key");
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        provider.useOpenAiIdentity = true;
+        panel.setProvider(&provider);
+        emit provider.responseReceived("Previous reply");
+
+        panel.refreshProviderSettings();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(provider.model(), QString("new-model"));
+        QCOMPARE(provider.apiKey(), QString("new-key"));
+        QCOMPARE(provider.cancels, 0);
+        QCOMPARE(provider.cleared, 0);
+        QVERIFY(panel.findChild<QTextBrowser *>()->toPlainText().contains("Previous reply"));
+    }
+
+    void switchingProviderWaitsForPendingToolAndReply() {
+        auto &config = agent::AgentConfig::instance();
+        config.setActiveProviderId(agent::kLocalProviderId);
+        config.setLocalProvider({"http://127.0.0.1:8888", "local-model", {}});
+
+        ui::widgets::QAgentPanelWidget panel;
+        auto *provider = new FakeProvider();
+        provider->setParent(&panel);
+        panel.setProvider(provider);
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(!input->isEnabled());
+
+        agent::ToolCall call;
+        call.id = "pending";
+        call.name = agent::kToolRunScript;
+        call.arguments = R"({"script":"WAIT 1"})";
+        emit provider->toolCallReceived(call);
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(cancel && cancel->isEnabled());
+
+        panel.refreshProviderSettings();
+        QCOMPARE(provider->cancels, 0);
+        QVERIFY(!panel.findChild<agent::OpenAiProvider *>());
+        cancel->click();
+        QCOMPARE(provider->resultIds, QStringList{"pending"});
+        QVERIFY(!input->isEnabled());
+
+        emit provider->responseReceived("Partial original reply.");
+        emit provider->responseError("The original reply was cut off.");
+        QVERIFY(!input->isEnabled());
+        QVERIFY(!panel.findChild<agent::OpenAiProvider *>());
+        QTRY_VERIFY(input->isEnabled());
+        auto *local = panel.findChild<agent::OpenAiProvider *>();
+        QVERIFY(local);
+        QCOMPARE(local->id(), agent::kLocalProviderId);
+        const auto transcript = panel.findChild<QTextBrowser *>()->toPlainText();
+        const auto partial = transcript.indexOf("Partial original reply.");
+        const auto error = transcript.indexOf("The original reply was cut off.");
+        const auto boundary = transcript.indexOf("Started a new conversation with Local AI server.");
+        QVERIFY(partial >= 0);
+        QVERIFY(error > partial);
+        QVERIFY(boundary > error);
+    }
+
+    void aReplyKeepsFocusOnTheTerminal() {
+        QWidget window;
+        QVBoxLayout layout(&window);
+        QLineEdit terminal;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        layout.addWidget(&terminal);
+        layout.addWidget(&panel);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        terminal.setFocus();
+        QTRY_COMPARE(window.focusWidget(), &terminal);
+
+        emit provider.responseReceived("A reply");
+        QCOMPARE(window.focusWidget(), &terminal);
+        emit provider.responseError("An error");
+        QCOMPARE(window.focusWidget(), &terminal);
+    }
+
+    void submittedScreenIsLabelledAsASnapshot() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setScreenContext("Sample sign-on screen");
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        input->setPlainText("Explain the terminal");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(provider.lastSystemContext.contains("5250 screen when the user sent their message"));
+        QVERIFY(provider.lastSystemContext.contains("Sample sign-on screen"));
+        QVERIFY(!provider.lastSystemContext.contains("--- Current 5250 Screen ---"));
+    }
+
+    void thinkingIndicatorSurvivesEarlierTranscriptEdits() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(input && transcript);
+        panel.appendAssistantMessage("Keep this earlier reply.");
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(transcript->toPlainText().contains("Assistant is thinking."));
+
+        QTextCursor earlier(transcript->document());
+        earlier.insertText(QString(160, QChar('x')));
+        earlier.insertBlock();
+        QTRY_VERIFY(transcript->toPlainText().contains("Assistant is thinking.."));
+        QVERIFY(transcript->toPlainText().contains("Keep this earlier reply."));
+        QCOMPARE(transcript->toPlainText().count("Assistant is thinking"), 1);
+
+        emit provider.responseReceived("New reply");
+        QVERIFY(!transcript->toPlainText().contains("Assistant is thinking"));
+        QVERIFY(transcript->toPlainText().contains("Keep this earlier reply."));
+        QVERIFY(transcript->toPlainText().contains("New reply"));
+    }
+
+    void newTranscriptContentOnlyFollowsTheBottom() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.resize(420, 260);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(transcript && input);
+        for (int i = 0; i < 30; ++i)
+            panel.appendAssistantMessage(QString("Reply %1").arg(i));
+        auto *scrollBar = transcript->verticalScrollBar();
+        QVERIFY(scrollBar->maximum() > 0);
+        const int earlier = scrollBar->maximum() / 2;
+        scrollBar->setValue(earlier);
+
+        panel.appendAssistantMessage("Another reply");
+        QCOMPARE(scrollBar->value(), earlier);
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(scrollBar->value(), earlier);
+        emit provider.responseReceived("Finished");
+        QCOMPARE(scrollBar->value(), earlier);
+
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        const int onePixelFromBottom = scrollBar->maximum() - 1;
+        scrollBar->setValue(onePixelFromBottom);
+        emit provider.responseReceived(QString("A long reply.\n\n").repeated(40));
+        QCOMPARE(scrollBar->value(), onePixelFromBottom);
+        QVERIFY(scrollBar->value() < scrollBar->maximum());
+
+        scrollBar->setValue(scrollBar->maximum());
+        panel.appendAssistantMessage("Follow this reply");
+        QCOMPARE(scrollBar->value(), scrollBar->maximum());
+    }
+
+    void runningScriptCanBeCancelledAndReportsFailureOnce() {
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+
+        agent::ToolCall call;
+        call.id = "running";
+        call.name = agent::kToolRunScript;
+        call.arguments = R"({"script":"WAIT 1000"})";
+        emit provider.toolCallReceived(call);
+        auto *run = findButton(panel, "Run Script");
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(run && cancel);
+        run->click();
+        QVERIFY(cancel->isEnabled());
+        cancel->click();
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(!provider.results.first().success);
+        QVERIFY(provider.results.first().output.contains("cancelled"));
+        QTest::qWait(50);
+        QCOMPARE(provider.results.size(), 1);
+    }
+
+    void disconnectedTerminalRejectsScripts() {
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+
+        agent::ToolCall call;
+        call.id = "disconnected";
+        call.name = agent::kToolRunScript;
+        call.arguments = R"({"script":"PRESS ENTER"})";
+        emit provider.toolCallReceived(call);
+        auto *run = findButton(panel, "Run Script");
+        QVERIFY(run);
+        run->click();
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(!provider.results.first().success);
+        QVERIFY(provider.results.first().output.contains("not connected"));
+
+        panel.setTerminalConnected(true);
+        screen.setKeyboardState(ui::widgets::KeyboardState::ErrorLocked);
+        call.id = "error-locked";
+        emit provider.toolCallReceived(call);
+        run->click();
+        QCOMPARE(provider.results.size(), 2);
+        QVERIFY(!provider.results.last().success);
+        QVERIFY(provider.results.last().output.contains("keyboard is in an error state"));
+    }
+
+    void themeChangesRecolorExistingTranscript() {
+        auto &theme = ui::themes::ThemeManager::instance();
+        theme.loadBuiltinThemes();
+        const QString previous = theme.currentThemeName();
+        const auto restoreTheme = qScopeGuard([&] { theme.setCurrentTheme(previous); });
+        QVERIFY(theme.setCurrentTheme("dark"));
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.appendAssistantMessage("Example `DSPJOB`.");
+        panel.appendError("An existing error");
+
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *document = transcript->document();
+        QCOMPARE(document->find("An existing error").charFormat().foreground().color(), QColor("#ff6b6b"));
+        QCOMPARE(document->find("DSPJOB").charFormat().foreground().color(), QColor("#d4d4d4"));
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        input->setPlainText("New request");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(document->toPlainText().contains("Assistant is thinking."));
+        const QString before = document->toPlainText();
+
+        QVERIFY(theme.setCurrentTheme("light"));
+        QCOMPARE(document->toPlainText(), before);
+        QCOMPARE(document->find("An existing error").charFormat().foreground().color(), QColor("#c62828"));
+        QCOMPARE(document->find("DSPJOB").charFormat().foreground().color(), QColor("#1e1e1e"));
+        emit provider.responseReceived("New reply");
+        QVERIFY(!document->toPlainText().contains("Assistant is thinking"));
+        QVERIFY(document->toPlainText().contains("New reply"));
     }
 
   private:

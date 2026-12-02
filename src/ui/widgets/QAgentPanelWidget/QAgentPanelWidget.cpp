@@ -18,6 +18,7 @@
 #include "mcp/script_escape.h"
 #include "collapsible_preview.h"
 #include "agent/agent_script_runner.h"
+#include "agent/auth/oauth_auth.h"
 #include "agent/config.h"
 #include "agent/markdown_converter.h"
 #include "agent/script_generator.h"
@@ -26,6 +27,9 @@
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
+#include "ui/widgets/QScriptEditorWidget/ScriptSyntaxHighlighter.h"
+#include <QApplication>
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
@@ -34,11 +38,15 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QPointer>
+#include <QScopeGuard>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QUuid>
+#include <utility>
 
 namespace ui::widgets {
 
@@ -46,8 +54,19 @@ namespace ui::widgets {
 // Helpers
 // ---------------------------------------------------------------------------
 
+static auto preserveTranscriptScroll(QTextBrowser *browser) {
+    QPointer<QScrollBar> scrollBar(browser->verticalScrollBar());
+    const int position = scrollBar->value();
+    const bool followEnd = position == scrollBar->maximum();
+    return qScopeGuard([scrollBar, position, followEnd] {
+        if (scrollBar)
+            scrollBar->setValue(followEnd ? scrollBar->maximum() : position);
+    });
+}
+
 static void appendHtml(QTextBrowser *browser, const QString &html) {
-    QTextCursor cursor = browser->textCursor();
+    const auto scroll = preserveTranscriptScroll(browser);
+    QTextCursor cursor(browser->document());
     cursor.movePosition(QTextCursor::End);
     if (!browser->document()->isEmpty()) {
         cursor.insertBlock();
@@ -57,9 +76,6 @@ static void appendHtml(QTextBrowser *browser, const QString &html) {
         cursor.setBlockFormat(spacer);
     }
     cursor.insertHtml(html);
-    browser->setTextCursor(cursor);
-    browser->verticalScrollBar()->setValue(
-        browser->verticalScrollBar()->maximum());
 }
 
 // ---------------------------------------------------------------------------
@@ -86,19 +102,22 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     m_clearButton->setFixedHeight(22);
     m_clearButton->setStyleSheet("font-size: 11px; padding: 2px 8px;");
     connect(m_clearButton, &QPushButton::clicked, this, [this]() {
+        m_thinkingBlock = {};
+        m_transcriptEntries.clear();
         m_chatHistory->clear();
         // The visible transcript is gone, so the anchors that referenced
         // m_collapsibleBlocks entries are unreachable; release the payloads
         // so the map does not grow monotonically across Clear clicks.
         m_collapsibleBlocks.clear();
+        m_copyableContent.clear();
         m_thinkingTimer->stop();
-        m_thinkingBlockPosition = -1;
         // Nothing from the cleared conversation may answer afterwards: drop
         // the pending tool call before stopping the runner (stop() reports
         // finished synchronously, which would send its result), and abort
         // the provider's request in flight, whose reply could otherwise be
         // shown, or run as a tool call, in the new conversation
         m_pendingToolCall.reset();
+        m_pendingAuthMessage.reset();
         if (m_scriptRunner && m_scriptRunner->isRunning())
             m_scriptRunner->stop();
         disconnectScriptGeneration();
@@ -122,13 +141,16 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     // --- Chat history ---
     m_chatHistory = new QTextBrowser(this);
     m_chatHistory->setReadOnly(true);
+    m_chatHistory->setOpenLinks(false);
     m_chatHistory->setOpenExternalLinks(false);
+    m_chatHistory->setAccessibleName("Agent transcript");
     connect(m_chatHistory, &QTextBrowser::anchorClicked,
             this, &QAgentPanelWidget::onAnchorClicked);
-    m_chatHistory->setFocusPolicy(Qt::NoFocus);
-    m_chatHistory->setTextInteractionFlags(
-        Qt::TextBrowserInteraction | Qt::LinksAccessibleByMouse);
-    m_chatHistory->setStyleSheet("QTextBrowser { border: none; padding: 4px; }");
+    m_chatHistory->setFocusPolicy(Qt::StrongFocus);
+    m_chatHistory->setTextInteractionFlags(Qt::TextBrowserInteraction | Qt::TextSelectableByKeyboard);
+    m_chatHistory->setStyleSheet(
+        "QTextBrowser { border: 1px solid transparent; padding: 4px; }"
+        "QTextBrowser:focus { border-color: palette(highlight); }");
     layout->addWidget(m_chatHistory, 1);
 
     // --- Tool call action bar (hidden by default) ---
@@ -163,6 +185,9 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     m_inputField->setMaximumHeight(72);
     m_inputField->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_inputField->installEventFilter(this);
+    setFocusProxy(m_inputField);
+    m_inputField->setTabChangesFocus(true);
+    QWidget::setTabOrder(m_inputField, m_chatHistory);
     inputWrapperLayout->addWidget(m_inputField);
 
     layout->addWidget(inputWrapper);
@@ -190,9 +215,8 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
         m_thinkingDots = (m_thinkingDots % 3) + 1;
         QString dots = QString(".").repeated(m_thinkingDots);
 
-        if (m_thinkingBlockPosition >= 0) {
-            QTextCursor cursor(m_chatHistory->document());
-            cursor.setPosition(m_thinkingBlockPosition);
+        if (m_thinkingBlock.isValid()) {
+            QTextCursor cursor(m_thinkingBlock);
             cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
             cursor.removeSelectedText();
             auto &tm = ui::themes::ThemeManager::instance();
@@ -202,15 +226,8 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
                     .arg(labelColor, dots));
         }
     });
-}
-
-// ---------------------------------------------------------------------------
-// Show event — auto-focus input field
-// ---------------------------------------------------------------------------
-
-void QAgentPanelWidget::showEvent(QShowEvent *event) {
-    QWidget::showEvent(event);
-    m_inputField->setFocus();
+    connect(&ui::themes::ThemeManager::instance(), &ui::themes::ThemeManager::themeChanged,
+            this, &QAgentPanelWidget::rebuildTranscript);
 }
 
 // ---------------------------------------------------------------------------
@@ -243,16 +260,28 @@ void QAgentPanelWidget::submitMessage() {
     m_inputField->clear();
     emit messageSubmitted(text);
 
-    if (m_provider && m_provider->isConfigured()) {
-        setInputEnabled(false);
-        showThinkingIndicator();
-        QString systemContext = agent::AgentConfig::instance().systemPrompt();
-        if (!m_screenContext.isEmpty()) {
-            systemContext += "\n\n--- Current 5250 Screen ---\n" + m_screenContext;
-        }
+    auto *oauth = m_provider ? qobject_cast<agent::OAuthAuth *>(m_provider->authMethod()) : nullptr;
+    const bool ready = m_provider && m_provider->isConfigured();
+    if (!ready && !(oauth && oauth->canRefresh())) {
+        appendError(oauth
+            ? "Sign in again in Settings → AI → Provider to use this OAuth provider."
+            : "Set up an AI provider in Settings → AI → Provider.");
+        return;
+    }
+
+    setInputEnabled(false);
+    showThinkingIndicator();
+    QString systemContext = agent::AgentConfig::instance().systemPrompt();
+    if (!m_screenContext.isEmpty()) {
+        systemContext += "\n\n--- 5250 screen when the user sent their message ---\n";
+        systemContext += "This is a snapshot. Use read_screen for the current screen if available.\n";
+        systemContext += m_screenContext;
+    }
+    if (ready) {
         m_provider->sendMessage(text, systemContext);
     } else {
-        appendError("No provider configured. Go to Settings \u2192 Agent to configure one.");
+        m_pendingAuthMessage = AuthenticatedMessage{text, systemContext};
+        oauth->refreshAccessToken();
     }
 }
 
@@ -261,29 +290,160 @@ void QAgentPanelWidget::submitMessage() {
 // ---------------------------------------------------------------------------
 
 void QAgentPanelWidget::setProvider(agent::Provider *provider) {
+    if (m_provider == provider)
+        return;
     if (m_provider) {
+        // Pending work belongs to the provider that issued it.
         disconnect(m_provider, nullptr, this, nullptr);
+        m_provider->cancel();
         m_provider->deleteLater();
+        m_pendingToolCall.reset();
+        m_pendingAuthMessage.reset();
+        if (m_scriptRunner && m_scriptRunner->isRunning())
+            m_scriptRunner->stop();
+        disconnectScriptGeneration();
+        if (m_scriptGenerator)
+            m_scriptGenerator->cancel();
+        m_toolCallBar->hide();
+        removeThinkingIndicator();
+        m_inputField->setEnabled(true);
     }
     m_provider = provider;
     if (m_provider) {
         connect(m_provider, &agent::Provider::responseReceived, this, [this](const QString &text) {
+            const auto scroll = preserveTranscriptScroll(m_chatHistory);
             removeThinkingIndicator();
             appendAssistantMessage(text);
             setInputEnabled(true);
         });
         connect(m_provider, &agent::Provider::responseError, this, [this](const QString &error) {
+            const auto scroll = preserveTranscriptScroll(m_chatHistory);
             removeThinkingIndicator();
             appendError(error);
             setInputEnabled(true);
         });
         connect(m_provider, &agent::Provider::toolCallReceived, this,
                 &QAgentPanelWidget::onToolCallReceived);
+        connect(m_provider, &agent::Provider::tokenRefreshed, this, [this] {
+            auto pending = std::exchange(m_pendingAuthMessage, std::nullopt);
+            if (pending)
+                m_provider->sendMessage(pending->text, pending->context);
+        });
+        connect(m_provider, &agent::Provider::authenticationFailed, this, [this](const QString &error) {
+            const auto scroll = preserveTranscriptScroll(m_chatHistory);
+            const bool waiting = m_pendingAuthMessage.has_value();
+            if (waiting) {
+                m_pendingAuthMessage.reset();
+                removeThinkingIndicator();
+            }
+            appendError(error + " Sign in again in Settings → AI → Provider if the problem persists.");
+            if (waiting)
+                setInputEnabled(true);
+        });
+    }
+}
+
+void QAgentPanelWidget::refreshProviderSettings() {
+    bool retireOAuth = false;
+    if (m_provider) {
+        if (auto *oauth = qobject_cast<agent::OAuthAuth *>(m_provider->authMethod())) {
+            const auto &config = agent::AgentConfig::instance();
+            const bool anthropic = m_provider->id() == "anthropic";
+            const auto authType = anthropic ? config.anthropicAuthType() : config.openaiAuthType();
+            const auto desired = anthropic ? config.anthropicOAuthConfig() : config.openaiOAuthConfig();
+            retireOAuth = m_provider->id() != config.activeProviderId() ||
+                authType != agent::AuthType::OAuth || !oauth->usesStoredCredentialsFor(desired);
+            if (retireOAuth)
+                oauth->stopRefreshing();
+        }
+    }
+    if (retireOAuth && m_pendingAuthMessage) {
+        const auto scroll = preserveTranscriptScroll(m_chatHistory);
+        m_pendingAuthMessage.reset();
+        removeThinkingIndicator();
+        appendError("Authentication settings changed. Send the message again.");
+        m_inputField->setEnabled(true);
+    }
+    m_providerSettingsPending = true;
+    if (m_inputField->isEnabled() && !m_pendingToolCall)
+        applyProviderSettings();
+}
+
+void QAgentPanelWidget::applyProviderSettings() {
+    if (!m_providerSettingsPending)
+        return;
+
+    m_providerSettingsPending = false;
+    auto *configured = agent::createConfiguredProvider(agent::AgentConfig::instance(), this);
+    if (m_provider && m_provider->id() == configured->id() &&
+        m_provider->inferenceEndpoint() == configured->inferenceEndpoint()) {
+        m_provider->applySettingsFrom(*configured);
+        configured->deleteLater();
+        return;
+    }
+
+    const bool replacing = m_provider != nullptr;
+    setProvider(configured);
+    if (replacing) {
+        appendTranscript(
+            QStringLiteral("<i>Started a new conversation with %1.</i>")
+                .arg(configured->displayName().toHtmlEscaped()));
     }
 }
 
 void QAgentPanelWidget::setDisplayWidget(Q5250ScreenWidget *display) {
     m_displayWidget = display;
+}
+
+void QAgentPanelWidget::setTerminalConnected(bool connected) {
+    m_terminalConnected = connected;
+    if (!connected && m_scriptRunner && m_scriptRunner->isRunning())
+        m_scriptRunner->stop("The terminal session disconnected.");
+}
+
+void QAgentPanelWidget::prepareForReconnect() {
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
+    m_terminalConnected = false;
+    m_displayWidget = nullptr;
+    m_screenContext.clear();
+
+    std::optional<QString> pendingToolId;
+    if (m_pendingToolCall)
+        pendingToolId = m_pendingToolCall->call.id;
+    else if (m_generationConns[0])
+        pendingToolId = m_generationToolCallId;
+
+    const bool waitingForReply = !m_inputField->isEnabled();
+    m_pendingToolCall.reset();
+    m_pendingAuthMessage.reset();
+    disconnectScriptGeneration();
+    if (m_scriptGenerator)
+        m_scriptGenerator->cancel();
+    if (m_scriptRunner) {
+        m_scriptRunner->stop();
+        m_scriptRunner->deleteLater();
+        m_scriptRunner = nullptr;
+    }
+    m_toolCallBar->hide();
+    removeThinkingIndicator();
+
+    if (m_provider)
+        m_provider->cancel();
+
+    if (pendingToolId && m_provider) {
+        agent::ToolResult result;
+        result.toolCallId = *pendingToolId;
+        result.success = false;
+        result.output = "The terminal session was reconnected before the tool finished.";
+        appendError(result.output);
+        setInputEnabled(false);
+        showThinkingIndicator();
+        m_provider->sendToolResult(result);
+    } else {
+        if (waitingForReply)
+            appendError("The pending reply was cancelled when the terminal session reconnected.");
+        setInputEnabled(true);
+    }
 }
 
 void QAgentPanelWidget::setScreenContext(const QString &screenText) {
@@ -294,65 +454,113 @@ void QAgentPanelWidget::setScreenContext(const QString &screenText) {
 // Message rendering
 // ---------------------------------------------------------------------------
 
+void QAgentPanelWidget::appendTranscript(QString html) {
+    appendTranscript([html = std::move(html)] { return html; });
+}
+
+void QAgentPanelWidget::appendTranscript(std::function<QString()> render) {
+    m_transcriptEntries.append(std::move(render));
+    appendHtml(m_chatHistory, m_transcriptEntries.last()());
+}
+
+void QAgentPanelWidget::rebuildTranscript() {
+    if (m_transcriptEntries.isEmpty())
+        return;
+
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
+    const int anchor = m_chatHistory->textCursor().anchor();
+    const int position = m_chatHistory->textCursor().position();
+    const bool thinking = m_thinkingBlock.isValid();
+    m_thinkingBlock = {};
+    m_chatHistory->clear();
+    for (const auto &render : std::as_const(m_transcriptEntries))
+        appendHtml(m_chatHistory, render());
+    if (thinking)
+        showThinkingIndicator();
+
+    QTextCursor cursor(m_chatHistory->document());
+    const int last = m_chatHistory->document()->characterCount() - 1;
+    cursor.setPosition(qMin(anchor, last));
+    cursor.setPosition(qMin(position, last), QTextCursor::KeepAnchor);
+    m_chatHistory->setTextCursor(cursor);
+}
+
 void QAgentPanelWidget::appendUserMessage(const QString &text) {
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString bgColor   = tm.color("agent.user.background", "#2a2d3a");
-    QString textColor = tm.color("agent.user.text", "#e0e0e0");
+    appendTranscript([text] {
+        auto &tm = ui::themes::ThemeManager::instance();
+        QString bgColor   = tm.color("agent.user.background", "#2a2d3a");
+        QString textColor = tm.color("agent.user.text", "#e0e0e0");
 
-    QString escaped = text.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+        QString escaped = text.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
 
-    // Right-aligned outer table, inner message cell is 80% width
-    QString html = QStringLiteral(
-        "<table width='100%' cellpadding='0' cellspacing='0'>"
-        "<tr><td width='17%'></td>"
-        "<td width='83%'>"
-        "<table width='100%' cellpadding='8' cellspacing='0'>"
-        "<tr><td style='background-color:%1; color:%2; text-align:justify;'>%3"
-        "</td></tr></table>"
-        "</td></tr></table>")
-        .arg(bgColor, textColor, escaped);
+        // Right-aligned outer table, inner message cell is 80% width
+        QString html = QStringLiteral(
+            "<table width='100%' cellpadding='0' cellspacing='0'>"
+            "<tr><td width='17%'></td>"
+            "<td width='83%'>"
+            "<table width='100%' cellpadding='8' cellspacing='0'>"
+            "<tr><td style='background-color:%1; color:%2; text-align:justify;'>%3"
+            "</td></tr></table>"
+            "</td></tr></table>")
+            .arg(bgColor, textColor, escaped);
 
-    appendHtml(m_chatHistory, html);
+        return html;
+    });
 }
 
 void QAgentPanelWidget::appendAssistantMessage(const QString &text) {
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString codeBg   = tm.color("agent.code.background", "#1a1a2e");
-    QString codeText = tm.color("agent.code.text", "#d4d4d4");
-
-    QString renderedBody = agent::markdownToHtml(text, codeBg, codeText);
-
-    QString html = QStringLiteral("<div style='text-align:justify;'>%1</div>")
-                       .arg(renderedBody);
-
-    appendHtml(m_chatHistory, html);
+    appendTranscript([this, text, copyLinks = QStringList{}]() mutable {
+        auto &theme = ui::themes::ThemeManager::instance();
+        const QString bg = theme.color("agent.code.background", "#1a1a2e");
+        const QString fg = theme.color("agent.code.text", "#d4d4d4");
+        qsizetype nextCopy = 0;
+        const QString body = agent::markdownToHtml(text, bg, fg, [&](const QString &code) {
+            if (nextCopy == copyLinks.size())
+                copyLinks.append(registerCopyLink(code));
+            return copyLinks.at(nextCopy++);
+        });
+        return QStringLiteral("<div style='text-align:justify;'>%1</div>").arg(body);
+    });
 }
 
 void QAgentPanelWidget::appendError(const QString &text) {
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString errorColor = tm.color("agent.error.text", "#ff6b6b");
+    appendTranscript([text] {
+        auto &tm = ui::themes::ThemeManager::instance();
+        QString errorColor = tm.color("agent.error.text", "#ff6b6b");
 
-    QString html = QStringLiteral("<span style='color:%1;'><b>Error:</b> %2</span>")
-                       .arg(errorColor, text.toHtmlEscaped());
+        QString html = QStringLiteral("<span style='color:%1;'><b>Error:</b> %2</span>")
+                           .arg(errorColor, text.toHtmlEscaped());
 
-    appendHtml(m_chatHistory, html);
+        return html;
+    });
+}
+
+void QAgentPanelWidget::appendToolStatus(const QString &label, const QString &detailHtml) {
+    appendTranscript([label, detailHtml] {
+        const auto color = ui::themes::ThemeManager::instance().color("agent.assistant.label", "#50c878");
+        return QStringLiteral("<span style='color:%1;'><b>%2</b>%3</span>")
+            .arg(color, label.toHtmlEscaped(), detailHtml);
+    });
 }
 
 void QAgentPanelWidget::appendScriptBlock(const QString &script) {
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString codeBg   = tm.color("agent.code.background", "#1a1a2e");
-    QString codeText = tm.color("agent.code.text", "#d4d4d4");
+    appendTranscript([script, copy = registerCopyLink(script)] {
+        auto &tm = ui::themes::ThemeManager::instance();
+        QString codeBg   = tm.color("agent.code.background", "#1a1a2e");
+        QString codeText = tm.color("agent.code.text", "#d4d4d4");
 
-    QString escaped = script.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+        const QString escaped = ScriptSyntaxHighlighter::scriptToHtml(script, QColor(codeBg));
 
-    QString html = QStringLiteral(
-        "<table width='100%' cellpadding='8' cellspacing='0'>"
-        "<tr><td style='background-color:%1; color:%2; font-family:monospace;'>"
-        "<b>5250script:</b><br/>%3"
-        "</td></tr></table>")
-        .arg(codeBg, codeText, escaped);
+        QString html = QStringLiteral(
+            "<table width='100%' cellpadding='8' cellspacing='0'>"
+            "<tr><td style='background-color:%1; color:%2; font-family:monospace;'>"
+            "<b>5250script:</b> &nbsp; <a href='%4'>Copy</a><br/>"
+            "<span style='white-space:pre-wrap;'>%3</span>"
+            "</td></tr></table>")
+            .arg(codeBg, codeText, escaped, copy);
 
-    appendHtml(m_chatHistory, html);
+        return html;
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -373,40 +581,49 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         ? QStringLiteral("\xe2\x96\xb6")   // ▶
         : QStringLiteral("\xe2\x96\xbc");   // ▼
 
-    QString content = block.collapsed
-        ? collapsedBlockPreviewHtml(block.fullHtml, codeBg, codeText, labelClr, blockId)
-        : block.fullHtml;
+    const QString fullHtml = block.highlightScript
+        ? ScriptSyntaxHighlighter::scriptToHtml(block.content, QColor(codeBg))
+        : block.content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+    const QString content = block.collapsed
+        ? collapsedBlockPreviewHtml(fullHtml, codeBg, codeText, labelClr, blockId)
+        : fullHtml;
 
     return QStringLiteral(
-        "<table width='100%%' cellpadding='6' cellspacing='0'>"
+        "<table width='100%' cellpadding='6' cellspacing='0'>"
         "<tr><td style='background-color:%1; border-left: 3px solid %2;'>"
-        "<a href='toggle://%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
-        "%4 %5</a><br/>"
-        "<span style='color:%6; font-family:monospace; font-size:12px;'>%7</span>"
+        "<a href='toggle:%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
+        "%4 %5</a> &nbsp; <a href='%8' style='color:%2;'>Copy</a><br/>"
+        "<span style='color:%6; font-family:monospace; font-size:12px; white-space:pre-wrap;'>%7</span>"
         "</td></tr></table>")
-        .arg(codeBg, labelClr)
-        .arg(blockId)
-        .arg(arrow, block.title.toHtmlEscaped(), codeText, content);
+        .arg(codeBg, labelClr, QString::number(blockId), arrow,
+             block.title.toHtmlEscaped(), codeText, content, block.copyUrl);
 }
 
-void QAgentPanelWidget::appendCollapsibleBlock(const QString &title,
-                                                const QString &contentHtml) {
+QString QAgentPanelWidget::registerCopyLink(const QString &text) {
+    const QString id = QUuid::createUuid().toString(QUuid::Id128);
+    m_copyableContent.insert(id, text);
+    return QStringLiteral("agent-copy:") + id;
+}
+
+void QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content,
+                                               bool highlightScript) {
     int blockId = m_nextBlockId++;
     CollapsibleBlock block;
     block.title = title;
-    block.fullHtml = contentHtml;
+    block.content = content;
+    block.highlightScript = highlightScript;
+    block.copyUrl = registerCopyLink(content);
     block.collapsed = true;
     m_collapsibleBlocks.insert(blockId, block);
 
-    QString html = buildCollapsibleHtml(blockId);
-    appendHtml(m_chatHistory, html);
+    appendTranscript([this, blockId] { return buildCollapsibleHtml(blockId); });
 }
 
 void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
     // Find the anchor in the document, locate its enclosing table, and
     // replace the entire table with the new collapsed/expanded HTML.
     QTextDocument *doc = m_chatHistory->document();
-    QString anchorTarget = QStringLiteral("toggle://%1").arg(blockId);
+    QString anchorTarget = QStringLiteral("toggle:%1").arg(blockId);
 
     QTextBlock textBlock = doc->begin();
     while (textBlock.isValid()) {
@@ -435,9 +652,15 @@ void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
 }
 
 void QAgentPanelWidget::onAnchorClicked(const QUrl &url) {
+    if (url.scheme() == QStringLiteral("agent-copy")) {
+        const auto copy = m_copyableContent.constFind(url.path());
+        if (copy != m_copyableContent.cend())
+            QApplication::clipboard()->setText(copy.value());
+        return;
+    }
     if (url.scheme() == QStringLiteral("toggle")) {
         bool ok;
-        int blockId = url.host().toInt(&ok);
+        int blockId = url.path().toInt(&ok);
         if (ok && m_collapsibleBlocks.contains(blockId)) {
             m_collapsibleBlocks[blockId].collapsed =
                 !m_collapsibleBlocks[blockId].collapsed;
@@ -455,6 +678,7 @@ void QAgentPanelWidget::onAnchorClicked(const QUrl &url) {
 // ---------------------------------------------------------------------------
 
 void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
     removeThinkingIndicator();
 
     // Display any text the LLM emitted alongside the tool call
@@ -599,11 +823,24 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::onRunScriptClicked() {
-    if (!m_pendingToolCall || !m_displayWidget) return;
+    if (!m_pendingToolCall)
+        return;
+    if (!m_displayWidget || !m_terminalConnected) {
+        onScriptFinished(false, "The terminal session is not connected.");
+        return;
+    }
+    if (m_displayWidget->keyboardState() == KeyboardState::ErrorLocked) {
+        onScriptFinished(false, "The terminal keyboard is in an error state. Reset it and try again.");
+        return;
+    }
 
     m_acceptButton->setEnabled(false);
     m_acceptButton->setText("Running...");
-    m_cancelButton->setEnabled(false);
+    QObject::disconnect(m_cancelButton, &QAbstractButton::clicked, nullptr, nullptr);
+    connect(m_cancelButton, &QPushButton::clicked, this, &QAgentPanelWidget::onCancelScriptClicked,
+            Qt::SingleShotConnection);
+    m_cancelButton->setEnabled(true);
+    m_toolCallBar->show();
 
     // Create script runner if needed
     if (!m_scriptRunner) {
@@ -618,6 +855,10 @@ void QAgentPanelWidget::onRunScriptClicked() {
 
 void QAgentPanelWidget::onCancelScriptClicked() {
     if (!m_pendingToolCall) return;
+    if (m_scriptRunner && m_scriptRunner->isRunning()) {
+        m_scriptRunner->stop("Script cancelled by the user.");
+        return;
+    }
 
     QString toolCallId = m_pendingToolCall->call.id;
     m_pendingToolCall.reset();
@@ -644,12 +885,8 @@ void QAgentPanelWidget::onScriptFinished(bool success, const QString &log) {
     m_pendingToolCall.reset();
     m_toolCallBar->setVisible(false);
 
-    auto &tm = ui::themes::ThemeManager::instance();
     if (success) {
-        QString labelColor = tm.color("agent.assistant.label", "#50c878");
-        appendHtml(m_chatHistory,
-            QStringLiteral("<span style='color:%1;'><b>Script completed.</b></span>")
-                .arg(labelColor));
+        appendToolStatus("Script completed.");
     } else {
         appendError("Script failed: " + log);
     }
@@ -687,7 +924,7 @@ void QAgentPanelWidget::onGenerateScriptToolCall(const agent::ToolCall &call) {
         return;
     }
 
-    appendHtml(m_chatHistory,
+    appendTranscript(
         QStringLiteral("<i>Generating script for: %1...</i>")
             .arg(task.toHtmlEscaped()));
 
@@ -695,9 +932,7 @@ void QAgentPanelWidget::onGenerateScriptToolCall(const agent::ToolCall &call) {
         m_scriptGenerator = new agent::ScriptGeneratorSubagent(this);
     }
 
-    m_scriptGenerator->configure(
-        m_provider->id(), m_provider->model(),
-        m_provider->apiKey(), m_provider->authMethod());
+    m_scriptGenerator->configure(*m_provider);
 
     QString toolCallId = call.id;
 
@@ -706,6 +941,7 @@ void QAgentPanelWidget::onGenerateScriptToolCall(const agent::ToolCall &call) {
     // this call's id. It disconnects before answering: the answer can start
     // the next generation, whose handlers must survive.
     disconnectScriptGeneration();
+    m_generationToolCallId = toolCallId;
     m_generationConns[0] = connect(m_scriptGenerator, &agent::ScriptGeneratorSubagent::scriptGenerated,
             this, [this, toolCallId](const QString &script) {
                 disconnectScriptGeneration();
@@ -721,6 +957,7 @@ void QAgentPanelWidget::onGenerateScriptToolCall(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::disconnectScriptGeneration() {
+    m_generationToolCallId.clear();
     for (QMetaObject::Connection &c : m_generationConns) {
         QObject::disconnect(c);
         c = {};
@@ -730,8 +967,7 @@ void QAgentPanelWidget::disconnectScriptGeneration() {
 void QAgentPanelWidget::onScriptGenerated(const QString &toolCallId,
                                           const QString &script) {
     // Show subagent output in a collapsible block (folded by default)
-    QString escaped = script.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
-    appendCollapsibleBlock("Script generation output", escaped);
+    appendCollapsibleBlock("Script generation output", script, true);
 
     if (m_provider) {
         agent::ToolResult result;
@@ -782,11 +1018,7 @@ void QAgentPanelWidget::onReadFileToolCall(const agent::ToolCall &call) {
         return;
     }
 
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString labelColor = tm.color("agent.assistant.label", "#50c878");
-    appendHtml(m_chatHistory,
-        QStringLiteral("<span style='color:%1;'><b>Reading file:</b> %2</span>")
-            .arg(labelColor, path.toHtmlEscaped()));
+    appendToolStatus("Reading file:", QStringLiteral(" ") + path.toHtmlEscaped());
 
     QFile file(path);
     agent::ToolResult result;
@@ -810,20 +1042,27 @@ void QAgentPanelWidget::onReadFileToolCall(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
-    QString path = call.filePath();
-    QString content = call.fileContent();
+    const QString path = call.filePath();
+    const QString content = call.fileContent();
     // A call without "content" (as the MCP tool checks) would otherwise
     // truncate the file to nothing once accepted
-    const bool hasContent =
-        QJsonDocument::fromJson(call.arguments.toUtf8()).object().value("content").isString();
-    if (path.isEmpty() || !hasContent) {
-        appendError(path.isEmpty() ? "Agent requested write_file but no path was provided."
-                                   : "Agent requested write_file but no content was provided.");
+    auto arguments = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    const bool hasContent = arguments.value("content").isString();
+    const QFileInfo target(path.isEmpty() ? QString() : QFileInfo(path).absoluteFilePath());
+    QString error;
+    if (path.isEmpty())
+        error = "No file path provided.";
+    else if (!hasContent)
+        error = "No file content provided.";
+    else if (target.isSymLink() && target.canonicalFilePath().isEmpty())
+        error = "The file destination is an unresolved symbolic link.";
+    if (!error.isEmpty()) {
+        appendError(error);
         if (m_provider) {
             agent::ToolResult result;
             result.toolCallId = call.id;
             result.success = false;
-            result.output = path.isEmpty() ? "No file path provided." : "No file content provided.";
+            result.output = error;
             showThinkingIndicator();
             m_provider->sendToolResult(result);
         } else {
@@ -832,23 +1071,56 @@ void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
         return;
     }
 
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString codeBg   = tm.color("agent.code.background", "#1a1a2e");
-    QString codeText = tm.color("agent.code.text", "#d4d4d4");
+    const QString requestedPath = target.absoluteFilePath();
+    QString destination = target.canonicalFilePath();
+    if (destination.isEmpty()) {
+        // A new leaf has no canonical path. Resolve the nearest existing
+        // directory first so the approved destination does not depend on aliases.
+        QString ancestor = target.absolutePath();
+        while (!QDir(ancestor).exists()) {
+            const QString parent = QFileInfo(ancestor).absolutePath();
+            if (parent == ancestor)
+                break;
+            ancestor = parent;
+        }
+        const QString canonical = QDir(ancestor).canonicalPath();
+        destination = canonical.isEmpty() ? requestedPath
+            : QDir(canonical).filePath(QDir(ancestor).relativeFilePath(requestedPath));
+    }
 
-    QString preview = content.length() > 500
-        ? content.left(500).toHtmlEscaped().replace('\n', QStringLiteral("<br/>")) + "<br/><i>... (truncated)</i>"
-        : content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+    const auto displayPath = [](QString value) {
+        return value.replace('\r', QStringLiteral("\\r")).replace('\n', QStringLiteral("\\n"))
+                    .replace('\t', QStringLiteral("\\t")).toHtmlEscaped();
+    };
+    const QFileInfo actualTarget(destination);
+    QStringList details;
+    details << (actualTarget.exists()
+        ? QStringLiteral("Overwrite existing file (%1 bytes).").arg(actualTarget.size())
+        : QStringLiteral("Create new file."));
+    if (destination != requestedPath)
+        details << QStringLiteral("Resolved destination: %1").arg(displayPath(destination));
 
-    QString html = QStringLiteral(
-        "<table width='100%' cellpadding='8' cellspacing='0'>"
-        "<tr><td style='background-color:%1; color:%2; font-family:monospace;'>"
-        "<b>write_file:</b> %3<br/>%4"
-        "</td></tr></table>")
-        .arg(codeBg, codeText, path.toHtmlEscaped(), preview);
-    appendHtml(m_chatHistory, html);
+    QStringList missingDirectories;
+    QString directory = actualTarget.absolutePath();
+    while (!QDir(directory).exists()) {
+        missingDirectories.prepend(directory);
+        const QString parent = QFileInfo(directory).absolutePath();
+        if (parent == directory)
+            break;
+        directory = parent;
+    }
+    for (const QString &missing : missingDirectories)
+        details << QStringLiteral("Create directory: %1").arg(displayPath(missing));
 
-    m_pendingToolCall = PendingToolCall{call};
+    appendTranscript(
+        QStringLiteral("<span style='white-space:pre-wrap;'><b>Write file:</b> %1<br/>%2</span>")
+            .arg(displayPath(requestedPath), details.join(QStringLiteral("<br/>"))));
+    appendCollapsibleBlock("File content", content);
+
+    arguments["path"] = destination;
+    agent::ToolCall approvedCall = call;
+    approvedCall.arguments = QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
+    m_pendingToolCall = PendingToolCall{approvedCall};
 
     // Auto-accept if enabled in settings
     if (agent::AgentConfig::instance().autoAcceptFileEdits()) {
@@ -899,11 +1171,7 @@ void QAgentPanelWidget::onAcceptFileWriteClicked() {
         result.success = true;
         result.output = "File written successfully: " + path;
 
-        auto &tm = ui::themes::ThemeManager::instance();
-        QString labelColor = tm.color("agent.assistant.label", "#50c878");
-        appendHtml(m_chatHistory,
-            QStringLiteral("<span style='color:%1;'><b>File written:</b> %2</span>")
-                .arg(labelColor, path.toHtmlEscaped()));
+        appendToolStatus("File written:", QStringLiteral(" ") + path.toHtmlEscaped());
     } else {
         result.success = false;
         result.output = "Failed to write file: " + file.errorString();
@@ -1048,11 +1316,7 @@ void QAgentPanelWidget::onSendKeysToolCall(const agent::ToolCall &call) {
 
     QString script = scriptLines.join('\n');
 
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString labelColor = tm.color("agent.assistant.label", "#50c878");
-    appendHtml(m_chatHistory,
-        QStringLiteral("<span style='color:%1;'><b>Sending keys:</b> %2</span>")
-            .arg(labelColor, keys.toHtmlEscaped()));
+    appendToolStatus("Sending keys:", QStringLiteral(" ") + keys.toHtmlEscaped());
 
     // Store as pending and run through the script runner (same flow as run_5250script)
     agent::ToolCall scriptCall;
@@ -1118,11 +1382,7 @@ void QAgentPanelWidget::onTypeTextToolCall(const agent::ToolCall &call) {
     // breaks and $), as the MCP tool does
     QString script = QString("TYPE \"%1\"").arg(mcp::escapeInterpolatedScriptString(text));
 
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString labelColor = tm.color("agent.assistant.label", "#50c878");
-    appendHtml(m_chatHistory,
-        QStringLiteral("<span style='color:%1;'><b>Typing:</b> %2</span>")
-            .arg(labelColor, text.toHtmlEscaped()));
+    appendToolStatus("Typing:", QStringLiteral(" ") + text.toHtmlEscaped());
 
     // Store as pending and run through the script runner (same flow as run_5250script)
     agent::ToolCall scriptCall;
@@ -1257,11 +1517,7 @@ void QAgentPanelWidget::onSetCursorPositionToolCall(const agent::ToolCall &call)
     // MOVE CURSOR AT uses 1-based coordinates in 5250script
     QString script = QString("MOVE CURSOR AT (%1,%2)").arg(row + 1).arg(col + 1);
 
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString labelColor = tm.color("agent.assistant.label", "#50c878");
-    appendHtml(m_chatHistory,
-        QStringLiteral("<span style='color:%1;'><b>Moving cursor to:</b> row=%2, col=%3</span>")
-            .arg(labelColor).arg(row).arg(col));
+    appendToolStatus("Moving cursor to:", QStringLiteral(" row=%1, col=%2").arg(row).arg(col));
 
     agent::ToolCall scriptCall;
     scriptCall.id = call.id;
@@ -1350,11 +1606,7 @@ void QAgentPanelWidget::onMoveCursorToolCall(const agent::ToolCall &call) {
 
     QString script = scriptLines.join('\n');
 
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString labelColor = tm.color("agent.assistant.label", "#50c878");
-    appendHtml(m_chatHistory,
-        QStringLiteral("<span style='color:%1;'><b>Moving cursor:</b> rows=%2, cols=%3</span>")
-            .arg(labelColor).arg(rows).arg(cols));
+    appendToolStatus("Moving cursor:", QStringLiteral(" rows=%1, cols=%2").arg(rows).arg(cols));
 
     agent::ToolCall scriptCall;
     scriptCall.id = call.id;
@@ -1426,11 +1678,7 @@ void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
         "ENDIF\n"
     ).arg(timeout).arg(mcp::escapeScriptString(text), mcp::escapeInterpolatedScriptString(text));
 
-    auto &tm = ui::themes::ThemeManager::instance();
-    QString labelColor = tm.color("agent.assistant.label", "#50c878");
-    appendHtml(m_chatHistory,
-        QStringLiteral("<span style='color:%1;'><b>Waiting for text:</b> \"%2\" (timeout: %3ms)</span>")
-            .arg(labelColor, text.toHtmlEscaped()).arg(timeout));
+    appendToolStatus("Waiting for text:", QStringLiteral(" \"%1\" (timeout: %2ms)").arg(text.toHtmlEscaped(), QString::number(timeout)));
 
     agent::ToolCall scriptCall;
     scriptCall.id = call.id;
@@ -1619,17 +1867,16 @@ void QAgentPanelWidget::showThinkingIndicator() {
     auto &tm = ui::themes::ThemeManager::instance();
     QString labelColor = tm.color("agent.assistant.label", "#50c878");
 
-    QTextCursor cursor = m_chatHistory->textCursor();
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
+    QTextCursor cursor(m_chatHistory->document());
     cursor.movePosition(QTextCursor::End);
     if (!m_chatHistory->document()->isEmpty())
         cursor.insertBlock();
 
-    m_thinkingBlockPosition = cursor.position();
+    m_thinkingBlock = cursor.block();
     cursor.insertHtml(
         QStringLiteral("<i style='color:%1;'>Assistant is thinking.</i>")
             .arg(labelColor));
-    m_chatHistory->verticalScrollBar()->setValue(
-        m_chatHistory->verticalScrollBar()->maximum());
 
     m_thinkingDots = 1;
     m_thinkingTimer->start();
@@ -1637,18 +1884,16 @@ void QAgentPanelWidget::showThinkingIndicator() {
 
 void QAgentPanelWidget::removeThinkingIndicator() {
     m_thinkingTimer->stop();
-    if (m_thinkingBlockPosition < 0) return;
+    if (!m_thinkingBlock.isValid()) return;
 
-    QTextCursor cursor(m_chatHistory->document());
-    cursor.setPosition(m_thinkingBlockPosition);
-    cursor.movePosition(QTextCursor::StartOfBlock);
+    QTextCursor cursor(m_thinkingBlock);
+    m_thinkingBlock = {};
     cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     cursor.removeSelectedText();
     if (!cursor.atStart() && cursor.block().text().isEmpty()) {
         cursor.deletePreviousChar();
     }
 
-    m_thinkingBlockPosition = -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -1656,10 +1901,21 @@ void QAgentPanelWidget::removeThinkingIndicator() {
 // ---------------------------------------------------------------------------
 
 void QAgentPanelWidget::setInputEnabled(bool enabled) {
-    m_inputField->setEnabled(enabled);
-    if (enabled) {
-        m_inputField->setFocus();
+    if (enabled && m_providerSettingsPending) {
+        // A provider can report partial text and an error in the same reply.
+        // Leave it connected and keep input disabled until both are delivered.
+        if (!m_providerSettingsApplyQueued) {
+            m_providerSettingsApplyQueued = true;
+            QMetaObject::invokeMethod(this, [this] {
+                m_providerSettingsApplyQueued = false;
+                applyProviderSettings();
+                setInputEnabled(true);
+            }, Qt::QueuedConnection);
+        }
+        return;
     }
+
+    m_inputField->setEnabled(enabled);
 }
 
 void QAgentPanelWidget::adjustFontSize(int delta) {

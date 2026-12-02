@@ -42,7 +42,7 @@ class AgentScriptRunner : public QObject {
     ~AgentScriptRunner();
 
     void runScript(const QString &scriptText);
-    void stop();
+    void stop(const QString &reason = QStringLiteral("Script stopped."));
     bool isRunning() const;
 
   signals:

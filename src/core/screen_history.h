@@ -17,6 +17,8 @@
 #pragma once
 
 #include <QByteArray>
+#include "codepage.h"
+
 #include <QDateTime>
 #include <QImage>
 #include <QVector>
@@ -32,6 +34,7 @@ struct ScreenSnapshot {
     int cols = 0;
     int cursorRow = 0;
     int cursorCol = 0;
+    CodePage::ID codePage = CodePage::ID::CP037;
     QImage graphicsPlane;  // Null when no GDDM graphics were visible.
 };
 
@@ -44,6 +47,9 @@ class ScreenHistory {
 
     void push(const ScreenSnapshot &snapshot);
     void clear();
+
+    bool exportJson(const QString &path, const QString &hostname, QString &error) const;
+    bool importJson(const QString &path, QString &error);
 
     int count() const { return m_history.size(); }
     bool isEmpty() const { return m_history.isEmpty(); }

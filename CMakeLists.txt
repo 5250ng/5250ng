@@ -127,6 +127,7 @@ set(CORE_SOURCES
     src/core/hotspot_detector.cpp
     src/core/hotspot_detector.h
     src/core/screen_history.cpp
+    src/core/screen_history_json.cpp
     src/core/screen_history.h
     src/core/macro_recorder.cpp
     src/core/macro_recorder.h
@@ -529,6 +530,7 @@ if(BUILD_TESTS)
     add_tn5250_test(test_screen_buffer tests/unit/test_screen_buffer.cpp)
     add_tn5250_test(test_screen_history_snapshots tests/unit/test_screen_history_snapshots.cpp)
     add_tn5250_test(test_history_view tests/unit/test_history_view.cpp)
+    add_tn5250_test(test_history_json tests/unit/test_history_json.cpp)
 
     add_tn5250_test(test_system_name tests/unit/test_system_name.cpp)
     add_tn5250_test(test_keyboard_encoder tests/unit/test_keyboard_encoder.cpp)
@@ -706,6 +708,7 @@ if(BUILD_TESTS)
         target_compile_definitions(test_menu_check_state PRIVATE HAVE_QT6_SSL)
     endif()
     add_test(NAME test_menu_check_state COMMAND test_menu_check_state)
+    set_tests_properties(test_menu_check_state PROPERTIES TIMEOUT 60)
 
     # Settings dialog Save (application sources)
     add_executable(test_settings_save_all_pages
@@ -777,6 +780,13 @@ if(BUILD_TESTS)
     target_link_libraries(test_mcp_unknown_tool PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_mcp_unknown_tool COMMAND test_mcp_unknown_tool)
+
+    add_executable(test_agent_markdown
+        tests/unit/test_agent_markdown.cpp
+        src/agent/markdown_converter.cpp)
+    target_include_directories(test_agent_markdown PRIVATE src)
+    target_link_libraries(test_agent_markdown PRIVATE Qt6::Gui Qt6::Test)
+    add_test(NAME test_agent_markdown COMMAND test_agent_markdown)
 
     # Agent panel script generation handlers (issue #260). Built without the
     # agent prompt resources, so the generator fails at once instead of
@@ -1021,6 +1031,7 @@ if(BUILD_TESTS)
     add_executable(test_secret_settings_permissions
         tests/unit/test_secret_settings_permissions.cpp
         src/agent/config.cpp
+        src/agent/tool_definitions.cpp
         src/agent/auth/token_storage.cpp)
     target_link_libraries(test_secret_settings_permissions PRIVATE tn5250_core Qt6::Test)
     add_test(NAME test_secret_settings_permissions COMMAND test_secret_settings_permissions)
@@ -1029,6 +1040,24 @@ if(BUILD_TESTS)
     add_tn5250_test(test_script_escape tests/unit/test_script_escape.cpp)
     add_tn5250_test(test_script_timeout tests/unit/test_script_timeout.cpp)
     add_tn5250_test(test_script_parser tests/unit/test_script_parser.cpp)
+
+    # OpenAI-compatible requests against a loopback-only test server
+    add_executable(test_local_ai_provider
+        tests/unit/test_local_ai_provider.cpp
+        src/agent/auth/auth_method.h
+        src/agent/auth/oauth_auth.cpp
+        src/agent/auth/oauth_flow.cpp
+        src/agent/auth/token_storage.cpp
+        src/agent/config.cpp
+        src/agent/provider.cpp
+        src/agent/providers/anthropic_provider.cpp
+        src/agent/providers/openai_provider.cpp
+        src/agent/script_generator.cpp
+        src/agent/tool_definitions.cpp
+        src/agent/prompts/prompts.qrc
+        src/mcp/McpHttpParser.cpp)
+    target_link_libraries(test_local_ai_provider PRIVATE tn5250_core Qt6::Test)
+    add_test(NAME test_local_ai_provider COMMAND test_local_ai_provider)
 
     # OAuth redirect listener (AgentSources live in the application target)
     add_executable(test_oauth_callback

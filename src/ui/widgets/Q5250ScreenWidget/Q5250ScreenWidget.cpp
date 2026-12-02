@@ -51,11 +51,6 @@ Q5250ScreenWidget::Q5250ScreenWidget(QWidget *parent)
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
 
-    // One history snapshot per screen, once host writes have settled
-    m_historyTimer.setSingleShot(true);
-    m_historyTimer.setInterval(150);
-    connect(&m_historyTimer, &QTimer::timeout, this, &Q5250ScreenWidget::pushScreenToHistory);
-
     // Initialize color scheme (standard 5250 colors)
     m_colorScheme.resize(16);
     m_colorScheme[0] = QColor(0, 0, 0);        // Black
@@ -318,12 +313,6 @@ bool Q5250ScreenWidget::exportCompositeScreen(const QString &path) {
 }
 
 void Q5250ScreenWidget::setGddmGraphicsPlane(const QImage &plane, bool visible) {
-    const bool wasVisible = m_gddmGraphicsVisible && !m_gddmGraphicsPlane.isNull();
-    const bool isVisible = visible && !plane.isNull();
-    if (wasVisible != isVisible ||
-        (isVisible && m_gddmGraphicsPlane.cacheKey() != plane.cacheKey()))
-        m_historyTimer.start();
-
     m_gddmGraphicsPlane = plane;
     m_gddmGraphicsVisible = visible;
     update();
@@ -500,7 +489,7 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
     }
 
     // Input fields overlay
-    if (m_showInputFields && m_screenBuffer->isInField(row, col)) {
+    if (!isViewingHistory() && m_showInputFields && m_screenBuffer->isInField(row, col)) {
         painter.fillRect(cellRect, m_fieldIndicatorColor);
     }
 
@@ -522,12 +511,13 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
 
     // Null bytes (0x00) render as a space so underline/colSep still draw
     QChar ch;
-    if (m_matchReplace && m_matchReplace->isEnabled() && m_matchReplace->hasOverlay(row, col)) {
+    if (!isViewingHistory() && m_matchReplace && m_matchReplace->isEnabled() &&
+        m_matchReplace->hasOverlay(row, col)) {
         ch = m_matchReplace->overlayChar(row, col);
     } else {
         // The session's own page: an MCP screenshot paints a background
         // tab too (#481)
-        ch = (cell.character == 0x00) ? QChar(' ') : m_codePage.toUnicode(cell.character);
+        ch = (cell.character == 0x00) ? QChar(' ') : displayedCodePage().toUnicode(cell.character);
     }
 
     painter.setPen(fgColor);
@@ -863,6 +853,47 @@ void Q5250ScreenWidget::renderHotspots(QPainter &painter) {
 
 // --- Screen History ---
 
+static bool samePresentationCell(const ScreenCell &left, const ScreenCell &right) {
+    const auto &a = left.attributes;
+    const auto &b = right.attributes;
+    return a.nonDisplay == b.nonDisplay && (a.nonDisplay || left.character == right.character) &&
+        a.color == b.color && a.reverse == b.reverse && a.blink == b.blink &&
+        a.underline == b.underline && a.protected_field == b.protected_field && a.colSep == b.colSep;
+}
+
+void Q5250ScreenWidget::beginHostScreenUpdate() {
+    m_hostScreenUpdateInProgress = true;
+    m_hostComparisonGrid = QSize(m_screenBuffer->cols(), m_screenBuffer->rows());
+    m_hostComparisonCells = m_screenBuffer->cells();
+    m_hostComparisonGraphics = m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage();
+}
+
+void Q5250ScreenWidget::captureHostScreen() {
+    if (!m_hostScreenUpdateInProgress)
+        return;
+
+    const QSize grid(m_screenBuffer->cols(), m_screenBuffer->rows());
+    const auto &cells = m_screenBuffer->cells();
+    const QImage graphics = m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage();
+    // Compare the presentation immediately before and after the host record.
+    // Previously typed text can already differ from the latest snapshot.
+    const bool changed = grid != m_hostComparisonGrid || graphics != m_hostComparisonGraphics ||
+        (cells.constData() != m_hostComparisonCells.constData() &&
+         !std::equal(cells.cbegin(), cells.cend(), m_hostComparisonCells.cbegin(), samePresentationCell));
+    m_hostComparisonGrid = grid;
+    m_hostComparisonCells = cells;
+    m_hostComparisonGraphics = graphics;
+    if (changed)
+        pushScreenToHistory();
+}
+
+void Q5250ScreenWidget::endHostScreenUpdate() {
+    captureHostScreen();
+    m_hostScreenUpdateInProgress = false;
+    m_hostComparisonCells.clear();
+    m_hostComparisonGraphics = {};
+}
+
 /**
  * @brief Pushes the current screen contents and cursor position onto the history stack.
  *
@@ -877,6 +908,7 @@ void Q5250ScreenWidget::pushScreenToHistory() {
     QPoint cur = m_screenBuffer->cursorPosition();
     snap.cursorRow = cur.y();
     snap.cursorCol = cur.x();
+    snap.codePage = m_codePage.id();
 
     // Serialize screen text as UTF-8
     QString text;
@@ -899,6 +931,8 @@ void Q5250ScreenWidget::pushScreenToHistory() {
             cell.character = m_screenBuffer->displayedCharacter(r, c);
             raw[r * snap.cols + c] = cell;
         }
+    const bool previouslyRecorded = m_latestSnapshotIsLive;
+    m_latestSnapshotIsLive = true;
     if (!m_screenHistory.isEmpty()) {
         const auto &previous = m_screenHistory.at(0);
         if (previous.rows == snap.rows && previous.cols == snap.cols &&
@@ -906,16 +940,11 @@ void Q5250ScreenWidget::pushScreenToHistory() {
             previous.graphicsPlane == snap.graphicsPlane) {
             const auto *old = reinterpret_cast<const ScreenCell *>(previous.rawCells.constData());
             // Compare named presentation attributes without reading bitfield padding.
-            const auto sameCell = [](const ScreenCell &left, const ScreenCell &right) {
-                const auto &a = left.attributes;
-                const auto &b = right.attributes;
-                return left.character == right.character && a.color == b.color &&
-                    a.reverse == b.reverse && a.blink == b.blink && a.underline == b.underline &&
-                    a.protected_field == b.protected_field && a.nonDisplay == b.nonDisplay &&
-                    a.colSep == b.colSep;
-            };
-            if (std::equal(raw, raw + snap.rows * snap.cols, old, sameCell))
+            if (std::equal(raw, raw + snap.rows * snap.cols, old, samePresentationCell)) {
+                if (!previouslyRecorded && isViewingHistory())
+                    notifyHistoryViewChanged();
                 return;
+            }
         }
     }
 
@@ -931,24 +960,72 @@ void Q5250ScreenWidget::pushScreenToHistory() {
         exitHistoryView();
     } else if (isViewingHistory()) {
         ++m_historyIndex;
-        emit historyViewChanged(m_historyIndex, m_screenHistory.count());
+        notifyHistoryViewChanged();
     }
+}
+
+int Q5250ScreenWidget::firstBrowsableHistoryIndex() const {
+    return m_latestSnapshotIsLive && !m_screenHistory.isEmpty() ? 1 : 0;
+}
+
+void Q5250ScreenWidget::historyBack() {
+    viewHistoryScreen(isViewingHistory() ? m_historyIndex + 1 : firstBrowsableHistoryIndex());
+}
+
+void Q5250ScreenWidget::historyForward() {
+    if (!isViewingHistory())
+        return;
+    if (m_historyIndex <= firstBrowsableHistoryIndex())
+        exitHistoryView();
+    else
+        viewHistoryScreen(m_historyIndex - 1);
+}
+
+bool Q5250ScreenWidget::importHistoryJson(const QString &path, QString &error) {
+    if (!m_screenHistory.importJson(path, error))
+        return false;
+    m_latestSnapshotIsLive = false;
+    exitHistoryView();
+    return true;
+}
+
+void Q5250ScreenWidget::invalidateLiveHistorySnapshot() {
+    if (!m_latestSnapshotIsLive)
+        return;
+    m_latestSnapshotIsLive = false;
+    if (isViewingHistory())
+        notifyHistoryViewChanged();
+}
+
+void Q5250ScreenWidget::notifyHistoryViewChanged() {
+    const int first = firstBrowsableHistoryIndex();
+    if (!isViewingHistory()) {
+        emit historyViewChanged(-1, m_screenHistory.count() - first);
+        return;
+    }
+
+    // The footer counts only the screens available from History Back.
+    const int offset = qMin(first, m_historyIndex);
+    emit historyViewChanged(m_historyIndex - offset, m_screenHistory.count() - offset);
 }
 
 /**
  * @brief Switches the display to a historical screen from the history stack.
  * @param index Index into the history (0 = most recent). Ignored if out of range.
  *
- * Emits historyViewChanged(index, total) and repaints.
+ * Updates the history footer and repaints.
  */
 void Q5250ScreenWidget::viewHistoryScreen(int index) {
     if (index < 0 || index >= m_screenHistory.count()) return;
     m_historyIndex = index;
+    const auto codePage = m_screenHistory.at(index).codePage;
+    if (!m_historyCodePage || m_historyCodePage->id() != codePage)
+        m_historyCodePage = std::make_unique<core::CodePage>(codePage);
     calculateCellSize();
     updateGeometry();
     updateCursorWidget();
     emit cellSizeChanged();
-    emit historyViewChanged(index, m_screenHistory.count());
+    notifyHistoryViewChanged();
     update();
 }
 
@@ -997,11 +1074,12 @@ const ScreenBuffer *Q5250ScreenWidget::displayedBuffer() {
  */
 void Q5250ScreenWidget::exitHistoryView() {
     m_historyIndex = -1;
+    m_historyCodePage.reset();
     calculateCellSize();
     updateGeometry();
     updateCursorWidget();
     emit cellSizeChanged();
-    emit historyViewChanged(-1, m_screenHistory.count());
+    notifyHistoryViewChanged();
     update();
 }
 

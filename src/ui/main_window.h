@@ -143,6 +143,8 @@ class MainWindow : public MainWindowBase {
     void onHistoryBack();
     void onHistoryForward();
     void onHistoryExit();
+    void onExportHistory();
+    void onImportHistory();
     void updateEmptyState();
     void onQuickOpenChanged(const QString &sessionName);
     void rebuildQuickOpenMenu();
@@ -225,6 +227,7 @@ class MainWindow : public MainWindowBase {
         bool hasActivity = false;
         QByteArray lastScreenHash;
     };
+    static void setAgentPanelVisible(Session *session, bool visible);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
     // The tab configuration as Session > Save writes it
@@ -263,6 +266,8 @@ class MainWindow : public MainWindowBase {
         QString label;
         QString logPath; // empty when the log was not running
         core::SessionLogger::Verbosity logVerbosity = core::SessionLogger::ScreensAndKeys;
+        QPointer<ui::widgets::QAgentPanelWidget> agentPanel;
+        bool agentPanelVisible = false;
     };
     std::optional<ReopenedTab> m_reopenTabOnce;
     // The MCP tab onReconnect() is closing to reopen under the same id: the
@@ -292,6 +297,8 @@ class MainWindow : public MainWindowBase {
     QAction *m_showInputFieldsAction;
     QAction *m_showCellGridAction;
     QAction *m_agentPanelAction;
+    QAction *m_historyExportAction = nullptr;
+    QAction *m_historyImportAction = nullptr;
     QAction *m_mcpEnableAction;
     QAction *m_mcpReadOnlyAction;
     QAction *m_matchReplaceEnableAction;

@@ -19,10 +19,11 @@
 #include "auth_method.h"
 #include "oauth_config.h"
 #include <QDateTime>
-#include <QNetworkAccessManager>
-#include <QTimer>
+#include <memory>
 
 namespace agent {
+
+class OAuthRefreshSession;
 
 /// OAuth2 authentication using Authorization Code + PKCE.
 ///
@@ -34,6 +35,7 @@ class OAuthAuth : public AuthMethod {
   public:
     explicit OAuthAuth(const OAuthConfig &config, const QString &providerId,
                        QObject *parent = nullptr);
+    ~OAuthAuth() override;
 
     AuthType type() const override { return AuthType::OAuth; }
     bool isAuthenticated() const override;
@@ -47,20 +49,25 @@ class OAuthAuth : public AuthMethod {
     /// Attempt to refresh the access token using the refresh token.
     /// Emits tokenRefreshed() on success, authenticationFailed() on failure.
     void refreshAccessToken();
+    bool canRefresh() const;
+    bool usesStoredCredentialsFor(const OAuthConfig &config) const;
+
+    /// Retire this credential's refresh work while its active access token
+    /// is still needed to finish an existing turn.
+    void stopRefreshing();
 
     QString providerId() const { return m_providerId; }
 
   private:
     void onTokensReceived(const QString &accessToken, const QString &refreshToken, int expiresIn);
-    void scheduleRefresh();
+    friend class OAuthRefreshSession;
 
     OAuthConfig m_config;
     QString m_providerId;
     QString m_accessToken;
     QString m_refreshToken;
     QDateTime m_expiresAt;
-    QNetworkAccessManager m_nam;
-    QTimer m_refreshTimer;
+    std::shared_ptr<OAuthRefreshSession> m_refreshSession;
 };
 
 } // namespace agent
