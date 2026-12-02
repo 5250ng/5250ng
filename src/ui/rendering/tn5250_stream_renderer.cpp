@@ -151,7 +151,10 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             currentAttr = displayAttributes(attrByte);
             currentAttr.protected_field = isProtected;
             // A new field replaces any old attribute positions within its data.
+            const auto fieldOwner = screen->guiConstructAt(fieldStartRow, fieldStartCol);
             for (int addr = nextAddr; addr < nextAddr + fieldLen && addr < totalCells; ++addr) {
+                if (screen->guiConstructAt(addr / screen->cols(), addr % screen->cols()) != fieldOwner)
+                    continue;
                 auto &attributes = screen->cell(addr / screen->cols(), addr % screen->cols()).attributes;
                 attributes.markerByte = 0;
                 attributes.nonDisplay = !isProtected && currentAttr.nonDisplay;
@@ -478,14 +481,16 @@ void TN5250StreamRenderer::resolveDisplayAttributes() {
     }
 
     const int cols = screen->cols();
-    for (const auto &field : screen->fields()) {
+    for (const auto &field : screen->logicalFields()) {
         if (field.hasFormatWord)
             continue;
         const int start = field.startRow * cols + field.startCol;
-        const int markerAddress = (start + totalCells - 1) % totalCells;
-        const auto &marker = screen->cell(markerAddress / cols, markerAddress % cols);
-        const bool nonDisplay = displayAttributes(marker.attributes.markerByte).nonDisplay;
+        // A window can cover the SF marker while some protected text stays
+        // outside. Use that field's own attribute while its marker is covered.
+        const bool nonDisplay = displayAttributes(screen->fieldMarkerByte(field)).nonDisplay;
         for (int addr = start; addr < start + field.length && addr < totalCells; ++addr) {
+            if (screen->guiConstructAt(addr / cols, addr % cols) != field.guiConstructId)
+                continue;
             auto &attributes = screen->cell(addr / cols, addr % cols).attributes;
             attributes.protected_field = true;
             if (!attributes.markerByte)

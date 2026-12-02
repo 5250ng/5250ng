@@ -24,10 +24,15 @@ struct Terminal {
         handler.connectDecoder(&decoder);
     }
 
-    void write(const QByteArray &orders) {
-        auto record = QByteArray::fromHex("000012A000000400000304110000") + orders;
+    void parse(uint8_t opcode, const QByteArray &payload) {
+        auto record = QByteArray::fromHex("000012A0000004000000") + payload;
+        record[9] = char(opcode);
         qToBigEndian<quint16>(record.size(), record.data());
         decoder.parseData(record);
+    }
+
+    void write(const QByteArray &orders) {
+        parse(GDS_OPCODE_PUT_GET, QByteArray::fromHex("04110000") + orders);
     }
 };
 
@@ -146,6 +151,99 @@ class TestWriteDisplayStructuredFields : public QObject {
         QCOMPARE(screen->character(3, 7), uint8_t(0xC1));
         terminal.write(at(4, 7) + field(0x59, QByteArray(3, '\0')));
         QCOMPARE(screen->character(3, 7), uint8_t(0xE2));
+    }
+
+    void windowNeverRevealsAnUncoveredPartOfAHiddenOutputField_data() {
+        QTest::addColumn<bool>("updatedAttribute");
+        QTest::newRow("hidden at definition") << false;
+        QTest::newRow("hidden by a subsequent ordinary write") << true;
+    }
+
+    void windowNeverRevealsAnUncoveredPartOfAHiddenOutputField() {
+        QFETCH(bool, updatedAttribute);
+        Terminal terminal;
+        const auto *screen = terminal.widget.screenBuffer();
+        terminal.write(at(3, 5) + QByteArray::fromHex(updatedAttribute ? "1D20000A" : "1D27000A") +
+                       QByteArray::fromHex("C1C2C3C4C5C6C7C8C9D1"));
+        if (updatedAttribute)
+            terminal.write(at(3, 5) + QByteArray::fromHex("27"));
+        QCOMPARE(screen->displayedCharacter(2, 13), uint8_t(0x40));
+        terminal.write(at(3, 5) + window());
+        QCOMPARE(screen->character(2, 13), uint8_t(0xC9));
+        QCOMPARE(screen->displayedCharacter(2, 13), uint8_t(0x40));
+        QCOMPARE(screen->displayedCharacter(2, 5), uint8_t(0xC1)); // Visible window border
+
+        Terminal restored;
+        terminal.handler.setSendGDSCallback([&](uint8_t, uint8_t opcode, const QByteArray &payload) {
+            QCOMPARE(opcode, GDS_OPCODE_SAVE_SCREEN);
+            QVERIFY(!payload.contains(QByteArray::fromHex("C9D1")));
+            restored.parse(GDS_OPCODE_RESTORE, payload);
+        });
+        terminal.parse(GDS_OPCODE_SAVE_SCREEN, QByteArray::fromHex("04110000"));
+        QCOMPARE(restored.widget.screenBuffer()->displayedCharacter(2, 13), uint8_t(0x40));
+        QCOMPARE(restored.widget.screenBuffer()->displayedCharacter(2, 5), uint8_t(0xC1));
+
+        terminal.write(at(3, 5) + field(0x59, QByteArray(3, '\0')));
+        QCOMPARE(screen->character(2, 5), uint8_t(0xC1));
+        QCOMPARE(screen->displayedCharacter(2, 5), uint8_t(0x40));
+        QCOMPARE(screen->displayedCharacter(2, 13), uint8_t(0x40));
+    }
+
+    void windowEntryFieldDoesNotReplaceTheBaseFormatTable() {
+        Terminal terminal;
+        const auto *screen = terminal.widget.screenBuffer();
+        terminal.write(at(4, 6) + QByteArray::fromHex("1D4000200003C1C2C3"));
+        QCOMPARE(screen->getField(3, 6).length, 3);
+        terminal.write(at(3, 3) + window(3, 8) + at(4, 6) + QByteArray::fromHex("1D4080200002D1D2"));
+        QCOMPARE(screen->getField(3, 6).length, 2);
+        QVERIFY(screen->getField(3, 6).autoEnter);
+        QCOMPARE(screen->character(3, 6), uint8_t(0xD1));
+        terminal.write(at(3, 3) + field(0x59, QByteArray(3, '\0')));
+        QCOMPARE(screen->getField(3, 6).length, 3);
+        QVERIFY(!screen->getField(3, 6).autoEnter);
+        QCOMPARE(screen->character(3, 6), uint8_t(0xC1));
+    }
+
+    void fieldCoveredByAWindowCannotReceiveInputUntilRevealed() {
+        Terminal terminal;
+        auto *screen = terminal.widget.screenBuffer();
+        terminal.write(at(3, 3) + QByteArray::fromHex("1D4000200007D1D2D3D4D5D6D7"));
+        screen->markFieldModified(2, 3);
+        terminal.write(at(3, 5) + window());
+        QVERIFY(screen->fields().isEmpty());
+        QVERIFY(screen->getModifiedFields().isEmpty());
+        QVERIFY(screen->isProtected(2, 3));
+        terminal.write(at(3, 4) + field(0x54, QByteArray::fromHex("8000E2")));
+        QCOMPARE(screen->character(2, 3), uint8_t(0xD1));
+        QCOMPARE(screen->character(2, 5), uint8_t(0xC1)); // The window border stays intact
+        terminal.write(at(3, 5) + field(0x59, QByteArray(3, '\0')));
+        QCOMPARE(screen->fields().size(), 1);
+        QCOMPARE(screen->getModifiedFields().size(), 1);
+        QVERIFY(!screen->isProtected(2, 3));
+        QCOMPARE(screen->character(2, 5), uint8_t(0xD3));
+    }
+
+    void numericChoiceFitsItsTextSizeAtTheScreenEdge() {
+        Terminal terminal;
+        const auto *screen = terminal.widget.screenBuffer();
+        const auto label = QByteArray::fromHex("0810010040F1C1C2");
+        terminal.write(at(3, 75) + selection(0x11, 0x84, 1, 1, label));
+        QCOMPARE(screen->character(2, 75), uint8_t(0xF1));
+        QCOMPARE(screen->character(2, 76), uint8_t(0x4B));
+        QCOMPARE(screen->character(2, 77), uint8_t(0xC1));
+        QCOMPARE(screen->character(2, 78), uint8_t(0xC2));
+        QCOMPARE(screen->attributes(2, 79).markerByte, uint8_t(0x20));
+    }
+
+    void menuBarRowsFollowTheChoiceFlags() {
+        Terminal terminal;
+        const auto *screen = terminal.widget.screenBuffer();
+        auto second = choice(0, QByteArray::fromHex("C2"));
+        second[2] = char(0x20);
+        terminal.write(at(3, 5) + selection(0x01, 0xF0, 1, 2,
+                       choice(0, QByteArray::fromHex("C1")) + second));
+        QCOMPARE(screen->character(2, 5), uint8_t(0xC1));
+        QCOMPARE(screen->character(3, 5), uint8_t(0xC2));
     }
 
     void writeDataUpdatesAnEntryFieldWithoutLeakingHiddenValues() {

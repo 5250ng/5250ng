@@ -283,7 +283,17 @@ bool defineSelectionField(ScreenBuffer &screen, QPoint origin, QByteArrayView fi
     const int rows = byte(field, 14);
     const int columns = byte(field, 15);
     const int padding = byte(field, 16);
-    if ((!menu && !buttons && !ordinary) || !minors || !textSize || !rows || !columns)
+    if ((!menu && !buttons && !ordinary) || !minors || !textSize || (!menu && !rows) || !columns)
+        return false;
+
+    const bool choiceIndicator = ordinary && (byte(field, 9) & 0xF0) == 0;
+    const bool boxed = buttons && (byte(field, 9) & 0xF0) != 0xF0;
+    const bool numeric = ordinary && (byte(field, 9) & 0xF0) == 0x80;
+    const int numberWidth = numeric ? ((byte(field, 9) & 0x07) == 5 ? 2 : 1) : 0;
+    const bool padNumber = (byte(field, 5) & 0x40) != 0;
+    const int prefixWidth = numeric ? numberWidth + 1 + int(padNumber) : int(choiceIndicator || boxed);
+    const int contentSize = textSize - (numeric ? prefixWidth : boxed ? 2 : 0);
+    if (contentSize < 0)
         return false;
 
     QVector<Choice> choices;
@@ -295,7 +305,7 @@ bool defineSelectionField(ScreenBuffer &screen, QPoint origin, QByteArrayView fi
             if (minor.size() < 5)
                 return false;
             if (byte(minor, 4) & 0x40) {
-                const auto choice = readChoice(minor, textSize);
+                const auto choice = readChoice(minor, contentSize);
                 if (!choice)
                     return false;
                 choices.append(*choice);
@@ -321,13 +331,7 @@ bool defineSelectionField(ScreenBuffer &screen, QPoint origin, QByteArrayView fi
 
     if (choices.isEmpty() || choices.size() > (menu ? columns : rows * columns))
         return false;
-    const bool choiceIndicator = ordinary && (byte(field, 9) & 0xF0) == 0;
-    const bool boxed = buttons && (byte(field, 9) & 0xF0) != 0xF0;
-    const bool numeric = (byte(field, 9) & 0xF0) == 0x80;
-    const int numberWidth = numeric ? ((byte(field, 9) & 0x07) == 5 ? 2 : 1) : 0;
-    const bool padNumber = (byte(field, 5) & 0x40) != 0;
-    const int prefixWidth = numeric ? numberWidth + 1 + int(padNumber) : int(choiceIndicator || boxed);
-    const int slot = textSize + 2 + prefixWidth + int(boxed);
+    const int slot = textSize + 2 + int(choiceIndicator);
     const int choicesWidth = columns * slot + (columns - 1) * padding;
     QVector<QRect> areas;
     QRect selectionArea;
@@ -342,7 +346,7 @@ bool defineSelectionField(ScreenBuffer &screen, QPoint origin, QByteArrayView fi
         const int left = menu ? menuCol : int(i / rows) * (slot + padding);
         const int top = menu ? menuRow : int(i % rows);
         const int width = menu ? int(choice.text.size()) + 2 : slot;
-        if (top >= rows)
+        if (!menu && top >= rows)
             return false;
         const QRect area(origin + QPoint(left, top), QSize(width, 1));
         areas.append(area);
