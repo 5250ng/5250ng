@@ -17,6 +17,8 @@
 #include "core/pcap_replay.h"
 
 #include <QtTest/QtTest>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <limits>
 
 using core::pcap::PcapReplayLoader;
@@ -1010,25 +1012,52 @@ class TestPcapReplay : public QObject {
         QVERIFY(!error.isEmpty());
     }
 
+    void testTruncatedCaptureTailTolerated_data() {
+        QTest::addColumn<bool>("pcapng");
+        QTest::newRow("pcap") << false;
+        QTest::newRow("pcapng") << true;
+    }
+
     void testTruncatedCaptureTailTolerated() {
+        QFETCH(bool, pcapng);
         ConversationBuilder conv;
         conv.handshake();
         conv.serverSends(telnetNegotiation());
         QByteArray rec = gdsRecord(QByteArray("BEFORE-TRUNCATION"));
         conv.serverSends(withEor(rec));
-        QByteArray capture = buildClassicPcap(conv.packets);
-        // A record header announcing more bytes than remain in the file
+        conv.serverSends(withEor(gdsRecord(QByteArray("PARTIAL"))));
+        QByteArray capture = pcapng ? buildPcapNg(conv.packets) : buildClassicPcap(conv.packets);
         capture.chop(10);
-        // The cut hits the last packet's frame, so only the negotiation
-        // and the cut packet's prefix survive; the loader must not crash
-        // and must still report a coherent result or a clean error.
         ReplaySession session;
         QString error;
-        bool ok = PcapReplayLoader::loadData(capture, &session, &error);
-        if (ok) {
-            QVERIFY(!session.records.isEmpty());
-        } else {
-            QVERIFY(!error.isEmpty());
+        QVERIFY2(PcapReplayLoader::loadData(capture, &session, &error), qPrintable(error));
+        QVERIFY(session.incompleteCapture);
+        QVERIFY(session.gaps.isEmpty());
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records.first().data, rec);
+
+        QVector<ReplaySession> sessions;
+        QVERIFY2(PcapReplayLoader::loadAllData(capture, &sessions, &error), qPrintable(error));
+        QCOMPARE(sessions.size(), 1);
+        QVERIFY(sessions.first().incompleteCapture);
+    }
+
+    void testCaptureFileMustBeRegularAndBounded() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QTemporaryFile large(directory.filePath("large-XXXXXX.pcap"));
+        QVERIFY(large.open());
+        QVERIFY(large.resize(256 * 1024 * 1024 + 1));
+        large.close();
+        for (const QString &path : {directory.path(), large.fileName()}) {
+            const QString expected = path == directory.path() ? "regular file" : "size limit";
+            ReplaySession session;
+            QVector<ReplaySession> sessions;
+            QString error;
+            QVERIFY(!PcapReplayLoader::loadFile(path, &session, &error));
+            QVERIFY(error.contains(expected));
+            QVERIFY(!PcapReplayLoader::loadAllFile(path, &sessions, &error));
+            QVERIFY(error.contains(expected));
         }
     }
 };

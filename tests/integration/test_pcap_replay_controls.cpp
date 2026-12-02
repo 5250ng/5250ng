@@ -82,6 +82,10 @@ class TestPcapReplayControls : public QObject {
             {51000, 0, first}, {51000, secondSequence, second},
             {51000, gapEndSequence, QByteArray::fromHex("40FFEF") + last}
         }));
+        QFile captureTail(path);
+        QVERIFY(captureTail.open(QIODevice::Append));
+        QCOMPARE(captureTail.write(QByteArray(3, char(0))), qint64(3));
+        captureTail.close();
 
         QTcpServer host;
         QVERIFY(host.listen(QHostAddress::LocalHost, 0));
@@ -118,6 +122,7 @@ class TestPcapReplayControls : public QObject {
         play->click();
         QCOMPARE(timeline->value(), 0);
         QVERIFY(controls->findChild<QLabel *>("replayGaps")->text().contains("1 gap"));
+        QVERIFY(controls->findChild<QLabel *>("replayGaps")->text().contains("truncated data"));
 
         step->click();
         QCOMPARE(timeline->value(), 1);
@@ -183,6 +188,7 @@ class TestPcapReplayControls : public QObject {
                 dialog->reject();
         });
         QVERIFY(QMetaObject::invokeMethod(&window, "onReplayPcap"));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onReplayPcap"));
         QTRY_VERIFY(configured);
         interact.stop();
         auto *tabs = window.findChild<QTabWidget *>();
@@ -201,6 +207,23 @@ class TestPcapReplayControls : public QObject {
         QTRY_COMPARE(reopened->screenBuffer()->character(0, 0), uint8_t(0xC2));
         QCOMPARE(reopened->screenBuffer()->cols(), 132);
         QCOMPARE(static_cast<int>(reopened->codePage().id()), 500);
+    }
+
+    void closingDuringCaptureLoadIgnoresCompletion() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("late.pcap");
+        QVERIFY(writeCapture(path, {{51000, 0, record(QByteArray::fromHex("0440"))}}));
+
+        MainWindow window;
+        window.show();
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        window.startPcapReplay(path);
+        QVERIFY(window.close());
+        QTest::qWait(100); // allow a previously queued loader completion to arrive
+        QCOMPARE(tabs->count(), 0);
+        QVERIFY(!QApplication::activeModalWidget());
     }
 };
 

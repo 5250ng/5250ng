@@ -19,17 +19,32 @@
 #include "network/tn5250_qt/telnet/stream_reader.h"
 #include "tn5250/protocol_constants.h"
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QHostAddress>
+#include <QThread>
 #include <algorithm>
 #include <limits>
 #include <optional>
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace core::pcap {
 
 namespace {
 
 using telnet::TelnetCommand;
+
+bool captureLoadCancelled(QString *error) {
+    if (!QThread::currentThread()->isInterruptionRequested())
+        return false;
+    if (error)
+        *error = QStringLiteral("Capture loading cancelled");
+    return true;
+}
 
 // ---------------------------------------------------------------------------
 // Endian-aware integer reads
@@ -81,7 +96,7 @@ bool isClassicPcap(const QByteArray &data) {
         || magic == PCAP_MAGIC_NSEC || magic == PCAP_MAGIC_NSEC_SWAP;
 }
 
-bool parseClassicPcap(const QByteArray &data, QVector<RawPacket> *out, QString *error) {
+bool parseClassicPcap(const QByteArray &data, QVector<RawPacket> *out, bool &incomplete, QString *error) {
     const uchar *d = reinterpret_cast<const uchar *>(data.constData());
     const qsizetype size = data.size();
     if (size < 24) {
@@ -97,11 +112,17 @@ bool parseClassicPcap(const QByteArray &data, QVector<RawPacket> *out, QString *
     // Tolerate a capture cut off mid-record (live capture killed): keep the
     // packets parsed so far instead of failing the whole load.
     while (pos + 16 <= size) {
+        if (captureLoadCancelled(error)) return false;
         quint32 tsSec = readU32(d + pos, bigEndian);
         quint32 tsFrac = readU32(d + pos + 4, bigEndian);
         quint32 inclLen = readU32(d + pos + 8, bigEndian);
+        quint32 origLen = readU32(d + pos + 12, bigEndian);
         pos += 16;
-        if (inclLen > static_cast<quint64>(size - pos)) break;
+        if (inclLen > static_cast<quint64>(size - pos)) {
+            incomplete = true;
+            break;
+        }
+        incomplete |= inclLen < origLen;
         RawPacket pkt;
         pkt.tsUsec = qint64(tsSec) * 1000000
                    + (nanosecond ? qint64(tsFrac) / 1000 : qint64(tsFrac));
@@ -110,6 +131,7 @@ bool parseClassicPcap(const QByteArray &data, QVector<RawPacket> *out, QString *
         out->append(pkt);
         pos += inclLen;
     }
+    incomplete |= pos < size;
     return true;
 }
 
@@ -148,7 +170,7 @@ struct PcapNgInterface {
     quint64 ticksPerSecond = 1000000; // from if_tsresol, default 10^-6
 };
 
-bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, QString *error) {
+bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, bool &incomplete, QString *error) {
     const uchar *d = reinterpret_cast<const uchar *>(data.constData());
     const qsizetype size = data.size();
     bool bigEndian = false;
@@ -157,6 +179,7 @@ bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, QString *error
     qsizetype pos = 0;
 
     while (pos + 12 <= size) {
+        if (captureLoadCancelled(error)) return false;
         quint32 blockType = readU32(d + pos, bigEndian);
         if (blockType == PCAPNG_SHB) {
             // New section: re-resolve endianness from the byte-order magic
@@ -165,6 +188,10 @@ bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, QString *error
             } else if (readU32(d + pos + 8, false) == PCAPNG_BYTE_ORDER_MAGIC) {
                 bigEndian = false;
             } else {
+                if (pos > 0) {
+                    incomplete = true;
+                    break;
+                }
                 if (error) *error = QStringLiteral("pcapng: bad byte-order magic");
                 return false;
             }
@@ -174,7 +201,8 @@ bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, QString *error
         quint32 totalLen = readU32(d + pos + 4, bigEndian);
         // Block lengths are 4-aligned and include the 12-byte envelope
         if (totalLen < 12 || (totalLen & 3) != 0
-            || totalLen > static_cast<quint64>(size - pos)) {
+            || totalLen > static_cast<quint64>(size - pos)
+            || readU32(d + pos + totalLen - 4, bigEndian) != totalLen) {
             break; // truncated or corrupt tail: keep what we have
         }
         const uchar *body = d + pos + 8;
@@ -208,6 +236,8 @@ bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, QString *error
             quint64 ts = (quint64(readU32(body + 4, bigEndian)) << 32)
                        | readU32(body + 8, bigEndian);
             quint32 capLen = readU32(body + 12, bigEndian);
+            quint32 origLen = readU32(body + 16, bigEndian);
+            incomplete |= capLen < origLen || capLen > bodyLen - 20;
             if (capLen <= bodyLen - 20) {
                 PcapNgInterface iface = (ifId < quint32(interfaces.size()))
                     ? interfaces[ifId] : PcapNgInterface{};
@@ -221,15 +251,19 @@ bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, QString *error
         } else if (blockType == PCAPNG_SPB && bodyLen >= 4) {
             quint32 origLen = readU32(body, bigEndian);
             quint32 capLen = qMin<quint32>(origLen, bodyLen - 4);
+            incomplete |= capLen < origLen;
             PcapNgInterface iface = !interfaces.isEmpty() ? interfaces[0] : PcapNgInterface{};
             RawPacket pkt;
             pkt.tsUsec = lastTsUsec; // SPB carries no timestamp
             pkt.linkType = iface.linkType;
             pkt.frame = QByteArray(reinterpret_cast<const char *>(body + 4), capLen);
             out->append(pkt);
+        } else if (blockType == PCAPNG_EPB || blockType == PCAPNG_SPB) {
+            incomplete = true;
         }
         pos += totalLen;
     }
+    incomplete |= pos < size;
     return true;
 }
 
@@ -482,6 +516,7 @@ QVector<StreamChunk> reassembleDirection(const FlowDirection &dir, qsizetype pre
     qint64 nextExpected = 0;
     qsizetype prefixRemaining = prefixLimit;
     for (const TcpSegment *s : ordered) {
+        if (captureLoadCancelled(nullptr)) return {};
         qint64 relStart = qint64(qint32(s->seq - base));
         qint64 missing = 0;
         if (relStart > nextExpected) {
@@ -531,6 +566,7 @@ QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks,
     bool resync = false;
 
     for (const StreamChunk &chunk : chunks) {
+        if (captureLoadCancelled(nullptr)) return {};
         if (chunk.missingBefore > 0) {
             gaps.append({chunk.tsUsec, chunk.missingBefore});
             // Discard the partial record and any Telnet sequence cut by the
@@ -779,10 +815,11 @@ void readTerminalNegotiation(const FlowDirection &terminal, ReplaySession &sessi
 
 bool loadCapture(const QByteArray &data, QVector<ReplaySession> &sessions, bool all, QString *error) {
     QVector<RawPacket> packets;
+    bool incomplete = false;
     if (isClassicPcap(data)) {
-        if (!parseClassicPcap(data, &packets, error)) return false;
+        if (!parseClassicPcap(data, &packets, incomplete, error)) return false;
     } else if (isPcapNg(data)) {
-        if (!parsePcapNg(data, &packets, error)) return false;
+        if (!parsePcapNg(data, &packets, incomplete, error)) return false;
     } else {
         if (error) *error = QStringLiteral("Not a pcap or pcapng capture file");
         return false;
@@ -792,6 +829,7 @@ bool loadCapture(const QByteArray &data, QVector<ReplaySession> &sessions, bool 
     QVector<Flow> flows;
     QHash<QByteArray, int> flowIndex;
     for (const RawPacket &pkt : packets) {
+        if (captureLoadCancelled(error)) return false;
         ParsedTcp tcp;
         if (!parseTcpPacket(pkt, &tcp)) continue;
 
@@ -849,6 +887,7 @@ bool loadCapture(const QByteArray &data, QVector<ReplaySession> &sessions, bool 
 
     QVector<const Flow *> candidates;
     for (const Flow &flow : flows) {
+        if (captureLoadCancelled(error)) return false;
         if (looksLikeTn5250(flow.ab) || looksLikeTn5250(flow.ba))
             candidates.append(&flow);
     }
@@ -863,10 +902,13 @@ bool loadCapture(const QByteArray &data, QVector<ReplaySession> &sessions, bool 
     });
 
     for (const Flow *candidate : candidates) {
+        if (captureLoadCancelled(error)) return false;
         const bool serverIsA = serverIsEndpointA(*candidate);
         const FlowDirection &hostToClient = serverIsA ? candidate->ab : candidate->ba;
         ReplaySession session;
+        session.incompleteCapture = incomplete;
         session.records = extractRecords(reassembleDirection(hostToClient), !hostToClient.isnKnown, session.gaps);
+        if (captureLoadCancelled(error)) return false;
         const auto hasGdsFrame = [](const ReplayRecord &record) {
             using namespace tn5250::protocol;
             return record.data.size() >= GDS_HEADER_SIZE &&
@@ -891,12 +933,54 @@ bool loadCapture(const QByteArray &data, QVector<ReplaySession> &sessions, bool 
 }
 
 std::optional<QByteArray> readCaptureFile(const QString &path, QString *error) {
+    if (captureLoadCancelled(error))
+        return std::nullopt;
+    if (!QFileInfo(path).isFile()) {
+        if (error) *error = QStringLiteral("Capture must be a regular file: %1").arg(path);
+        return std::nullopt;
+    }
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
+#ifdef Q_OS_UNIX
+    // Validate the opened object too. A changed path must not make open()
+    // block waiting for the writer of a FIFO.
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    struct stat status {};
+    const bool opened = fd >= 0 && ::fstat(fd, &status) == 0 && S_ISREG(status.st_mode) &&
+                        file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle);
+    if (!opened && fd >= 0)
+        ::close(fd);
+#else
+    const bool opened = file.open(QIODevice::ReadOnly);
+#endif
+    if (!opened) {
         if (error) *error = QStringLiteral("Cannot open file: %1").arg(path);
         return std::nullopt;
     }
-    return file.readAll();
+    constexpr qint64 maxCaptureBytes = 256 * 1024 * 1024;
+    constexpr qint64 chunkSize = 1024 * 1024;
+    auto tooLarge = [&] {
+        if (error) *error = QStringLiteral("Capture exceeds the 256 MiB size limit");
+        return std::nullopt;
+    };
+    if (file.size() > maxCaptureBytes)
+        return tooLarge();
+
+    QByteArray data;
+    while (!file.atEnd()) {
+        if (captureLoadCancelled(error))
+            return std::nullopt;
+        const QByteArray chunk = file.read(qMin(chunkSize, maxCaptureBytes - data.size() + 1));
+        if (file.error() != QFileDevice::NoError) {
+            if (error) *error = QStringLiteral("Cannot read capture: %1").arg(file.errorString());
+            return std::nullopt;
+        }
+        if (chunk.isEmpty())
+            break;
+        if (chunk.size() > maxCaptureBytes - data.size())
+            return tooLarge();
+        data.append(chunk);
+    }
+    return data;
 }
 
 } // namespace

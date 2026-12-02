@@ -47,6 +47,7 @@ struct ReplaySession {
     QString clientEndpoint; // "address:port" of the terminal side
     QString deviceType;     // TERMINAL-TYPE IS, when captured
     int codePage = 0;        // NEW-ENVIRON CODEPAGE, or 0 when unknown
+    bool incompleteCapture = false; // packet truncation or incomplete container tail
 };
 
 // Loads a TN5250 session from a packet capture.

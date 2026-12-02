@@ -11,6 +11,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStringList>
 #include <QVBoxLayout>
 #include <QtNumeric>
 #include <limits>
@@ -73,14 +74,21 @@ void QReplayControls::loadCapture(const core::pcap::ReplaySession &capture) {
     stop();
     m_records = capture.records;
     const auto &gaps = capture.gaps;
+    QStringList warnings;
+    m_gapLabel->setToolTip({});
     if (!gaps.isEmpty()) {
-        m_gapLabel->setText(gaps.size() == 1 ? QStringLiteral("1 gap in capture. Some records are missing.")
-            : QStringLiteral("%1 gaps in capture. Some records are missing.").arg(gaps.size()));
+        warnings.append(gaps.size() == 1 ? QStringLiteral("1 gap in capture.")
+            : QStringLiteral("%1 gaps in capture.").arg(gaps.size()));
         m_gapLabel->setToolTip(QStringLiteral("First gap at %1")
             .arg(QDateTime::fromMSecsSinceEpoch(gaps.first().timestampUsec / 1000, Qt::UTC)
                      .toString(Qt::ISODateWithMs)));
-        m_gapLabel->show();
     }
+    if (capture.incompleteCapture)
+        warnings.append(QStringLiteral("The capture has truncated data."));
+    if (!warnings.isEmpty())
+        warnings.append(QStringLiteral("Some records may be missing."));
+    m_gapLabel->setText(warnings.join(QLatin1Char(' ')));
+    m_gapLabel->setVisible(!warnings.isEmpty());
     {
         const QSignalBlocker block(m_slider);
         m_slider->setMaximum(static_cast<int>(m_records.size()));

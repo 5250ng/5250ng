@@ -373,6 +373,7 @@ void MainWindow::onViewApplicationLog() {
  * is destroyed.
  */
 MainWindow::~MainWindow() {
+    cancelPcapReplayLoad();
     for (Session *s : m_sessions) {
         if (s && s->replayControls)
             s->replayControls->stop();
@@ -380,6 +381,8 @@ MainWindow::~MainWindow() {
             QMetaObject::invokeMethod(s->worker, "stop", Qt::QueuedConnection);
         }
         if (s && s->thread) {
+            if (s->config.isReplay())
+                s->thread->requestInterruption();
             s->thread->quit();
             s->thread->wait(2000);
         }
@@ -1201,6 +1204,7 @@ void MainWindow::setActiveSession(int index) {
         m_activeIndex = -1;
         m_displayWidget = nullptr;
         m_parser = nullptr;
+        m_currentSession.setReplayPcapFile({});
         m_connected = false;
         m_connectAction->setEnabled(true);
         m_disconnectAction->setEnabled(false);

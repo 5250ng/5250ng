@@ -85,6 +85,8 @@ void MainWindow::onCloseTabRequested(int index) {
     s->terminalContainer = nullptr;
     s->splitter = nullptr;
     if (s->thread) {
+        if (s->config.isReplay())
+            s->thread->requestInterruption();
         s->thread->quit();
         s->thread->wait(2000);
         s->thread->deleteLater();

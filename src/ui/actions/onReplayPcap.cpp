@@ -26,7 +26,7 @@
 #include <QPushButton>
 #include <QStatusBar>
 #include <QThread>
-#include <QtUiStyle/StyledMessageBox.h>
+#include <QMessageBox>
 #include <memory>
 
 namespace {
@@ -48,27 +48,64 @@ struct PendingCapture {
 } // namespace
 
 void MainWindow::onReplayPcap() {
-    const QString path = QFileDialog::getOpenFileName(this, "Replay Session from PCAP",
-        QString(), "Capture files (*.pcap *.pcapng *.cap);;All files (*)");
-    if (path.isEmpty())
+    if (m_replayDialog || m_replayReader)
         return;
 
-    auto capture = std::make_shared<PendingCapture>();
-    auto *reader = QThread::create([capture, path] {
-        core::pcap::PcapReplayLoader::loadAllFile(path, &capture->streams, &capture->error);
+    auto *picker = new QFileDialog(this, "Replay Session from PCAP",
+        QString(), "Capture files (*.pcap *.pcapng *.cap);;All files (*)");
+    picker->setAttribute(Qt::WA_DeleteOnClose);
+    picker->setFileMode(QFileDialog::ExistingFile);
+    m_replayDialog = picker;
+    connect(picker, &QDialog::finished, this, [this, picker](int result) {
+        if (m_replayDialog != picker)
+            return;
+        m_replayDialog.clear();
+        if (result == QDialog::Accepted && !picker->selectedFiles().isEmpty())
+            loadPcapReplay(picker->selectedFiles().first(), true);
     });
+    static_cast<QDialog *>(picker)->open();
+}
+
+void MainWindow::loadPcapReplay(const QString &path, bool chooseStream) {
+    auto capture = std::make_shared<PendingCapture>();
+    auto *reader = QThread::create([capture, path, chooseStream] {
+        if (chooseStream) {
+            core::pcap::PcapReplayLoader::loadAllFile(path, &capture->streams, &capture->error);
+        } else {
+            core::pcap::ReplaySession selected;
+            if (core::pcap::PcapReplayLoader::loadFile(path, &selected, &capture->error))
+                capture->streams.append(std::move(selected));
+        }
+    });
+    m_replayReader = reader;
     statusBar()->showMessage("Reading capture…");
-    connect(reader, &QThread::finished, this, [this, capture, path] {
+    connect(reader, &QThread::finished, this, [this, capture, path, chooseStream, reader = QPointer<QThread>(reader)] {
+        if (!reader || m_replayReader != reader)
+            return;
+        m_replayReader.clear();
         statusBar()->clearMessage();
         if (capture->streams.isEmpty()) {
-            qt_ui_style::StyledMessageBox::warning(this, "Replay Session from PCAP", capture->error);
+            auto *warning = new QMessageBox(QMessageBox::Warning, "Replay Session from PCAP",
+                capture->error, QMessageBox::Ok, this);
+            warning->setAttribute(Qt::WA_DeleteOnClose);
+            warning->setTextFormat(Qt::PlainText);
+            m_replayDialog = warning;
+            warning->open();
+            return;
+        }
+        if (!chooseStream) {
+            auto config = replayConfig(path);
+            config.setSelectedReplay(std::move(capture->streams.first()));
+            connectToServer(config);
             return;
         }
 
-        QDialog dialog(this);
-        dialog.setWindowTitle("Replay Session from PCAP");
-        auto *form = new QFormLayout(&dialog);
-        auto *streams = new QComboBox(&dialog);
+        auto *dialog = new QDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle("Replay Session from PCAP");
+        m_replayDialog = dialog;
+        auto *form = new QFormLayout(dialog);
+        auto *streams = new QComboBox(dialog);
         streams->setObjectName("replayStream");
         streams->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         for (const auto &stream : capture->streams) {
@@ -78,30 +115,30 @@ void MainWindow::onReplayPcap() {
         }
         form->addRow("&Stream", streams);
 
-        auto *metadata = new QLabel(&dialog);
+        auto *metadata = new QLabel(dialog);
         metadata->setTextFormat(Qt::PlainText);
         form->addRow("Detected settings", metadata);
 
-        auto *codePage = new QComboBox(&dialog);
+        auto *codePage = new QComboBox(dialog);
         codePage->setObjectName("replayCodePage");
         for (const auto id : core::CodePage::supportedCodePages())
             codePage->addItem(core::CodePage::codepageName(id), static_cast<int>(id));
         form->addRow("&Code page", codePage);
 
-        auto *geometry = new QComboBox(&dialog);
+        auto *geometry = new QComboBox(dialog);
         geometry->setObjectName("replayGeometry");
         geometry->addItem("Follow capture", QSize());
         geometry->addItem("24 × 80", QSize(80, 24));
         geometry->addItem("27 × 132", QSize(132, 27));
         form->addRow("Screen si&ze", geometry);
 
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
         buttons->button(QDialogButtonBox::Ok)->setText("Replay");
         form->addRow(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
 
-        auto showDetected = [&](int index) {
+        auto showDetected = [capture, metadata, codePage, geometry](int index) {
             const auto &stream = capture->streams[index];
             metadata->setText(QStringLiteral("%1 · %2")
                 .arg(stream.deviceType.isEmpty() ? QStringLiteral("Unknown device") : stream.deviceType,
@@ -113,34 +150,55 @@ void MainWindow::onReplayPcap() {
             codePage->setCurrentIndex(page);
             geometry->setCurrentIndex(0);
         };
-        connect(streams, &QComboBox::currentIndexChanged, &dialog, showDetected);
+        connect(streams, &QComboBox::currentIndexChanged, dialog, showDetected);
         showDetected(0);
-        if (dialog.exec() != QDialog::Accepted)
-            return;
+        connect(dialog, &QDialog::finished, this, [this, dialog, streams, codePage, geometry, capture, path](int result) {
+            if (m_replayDialog != dialog)
+                return;
+            m_replayDialog.clear();
+            if (result != QDialog::Accepted)
+                return;
 
-        auto config = replayConfig(path);
-        auto &selected = capture->streams[streams->currentIndex()];
-        config.setCodePage(static_cast<core::CodePage::ID>(codePage->currentData().toInt()));
-        QSize size = geometry->currentData().toSize();
-        config.setReplayGeometryOverride(size.isValid());
-        if (!selected.deviceType.isEmpty()) {
-            config.setDeviceType(selected.deviceType);
-            if (!size.isValid()) {
-                if (const auto *device = tn5250::devices::findSupportedDevice(selected.deviceType))
-                    size = QSize(device->columns, device->lines);
+            auto config = replayConfig(path);
+            auto &selected = capture->streams[streams->currentIndex()];
+            config.setCodePage(static_cast<core::CodePage::ID>(codePage->currentData().toInt()));
+            QSize size = geometry->currentData().toSize();
+            config.setReplayGeometryOverride(size.isValid());
+            if (!selected.deviceType.isEmpty()) {
+                config.setDeviceType(selected.deviceType);
+                if (!size.isValid()) {
+                    if (const auto *device = tn5250::devices::findSupportedDevice(selected.deviceType))
+                        size = QSize(device->columns, device->lines);
+                }
             }
-        }
-        if (size.isValid()) {
-            config.setScreenRows(size.height());
-            config.setScreenCols(size.width());
-        }
-        config.setSelectedReplay(std::move(selected));
-        connectToServer(config);
+            if (size.isValid()) {
+                config.setScreenRows(size.height());
+                config.setScreenCols(size.width());
+            }
+            config.setSelectedReplay(std::move(selected));
+            connectToServer(config);
+        });
+        dialog->open();
     });
     connect(reader, &QThread::finished, reader, &QObject::deleteLater);
     reader->start();
 }
 
 void MainWindow::startPcapReplay(const QString &path) {
-    connectToServer(replayConfig(path));
+    if (!m_replayDialog && !m_replayReader)
+        loadPcapReplay(path, false);
+}
+
+void MainWindow::cancelPcapReplayLoad() {
+    if (m_replayDialog) {
+        const auto dialog = m_replayDialog;
+        m_replayDialog.clear();
+        dialog->reject();
+    }
+    if (m_replayReader) {
+        m_replayReader->disconnect(this);
+        m_replayReader->requestInterruption();
+        m_replayReader.clear();
+        statusBar()->clearMessage();
+    }
 }
