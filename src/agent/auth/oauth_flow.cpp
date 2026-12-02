@@ -30,6 +30,10 @@ namespace agent {
 OAuthFlow::OAuthFlow(const OAuthConfig &config, QObject *parent)
     : QObject(parent), m_config(config) {
     connect(&m_server, &QTcpServer::newConnection, this, &OAuthFlow::onNewConnection);
+    m_deadline.setSingleShot(true);
+    connect(&m_deadline, &QTimer::timeout, this, [this] {
+        fail(QStringLiteral("OAuth sign-in timed out."));
+    });
 }
 
 OAuthFlow::~OAuthFlow() {
@@ -38,13 +42,15 @@ OAuthFlow::~OAuthFlow() {
     }
 }
 
-void OAuthFlow::start() {
+void OAuthFlow::start(int timeoutMs) {
+    if (m_deadline.isActive() || m_completed)
+        return;
     m_codeVerifier = generateCodeVerifier();
     m_state = generateState();
 
     // Bind to loopback only on an ephemeral port
     if (!m_server.listen(QHostAddress::LocalHost, 0)) {
-        emit flowFailed("Failed to start local callback server: " + m_server.errorString());
+        fail("Failed to start local callback server: " + m_server.errorString());
         return;
     }
 
@@ -64,19 +70,30 @@ void OAuthFlow::start() {
     }
     authUrl.setQuery(query);
 
+    m_deadline.start(qMax(1, timeoutMs));
     const bool opened = m_openUrl ? m_openUrl(authUrl) : QDesktopServices::openUrl(authUrl);
-    if (!opened) {
-        m_server.close();
-        emit flowFailed("Failed to open browser for authentication.");
-    }
+    if (!opened)
+        fail(QStringLiteral("Failed to open browser for authentication."));
 }
 
 void OAuthFlow::abort() {
+    fail(QStringLiteral("OAuth flow was cancelled."));
+}
+
+void OAuthFlow::fail(const QString &error) {
+    if (m_completed)
+        return;
+    m_completed = true;
     m_server.close();
-    if (!m_completed) {
-        m_completed = true;
-        emit flowFailed("OAuth flow was cancelled.");
+    m_deadline.stop();
+    if (m_tokenReply) {
+        auto *reply = m_tokenReply;
+        m_tokenReply = nullptr;
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
     }
+    emit flowFailed(error);
 }
 
 namespace {
@@ -145,19 +162,17 @@ void OAuthFlow::onNewConnection() {
             m_server.close();
 
             if (query.hasQueryItem("error")) {
-                m_completed = true;
                 QString errorDesc = query.queryItemValue("error_description", QUrl::FullyDecoded);
                 if (errorDesc.isEmpty()) errorDesc = query.queryItemValue("error");
                 sendPage(socket, "200 OK", "Authentication failed", "Authorization denied: " + errorDesc);
-                emit flowFailed("Authorization denied: " + errorDesc);
+                fail("Authorization denied: " + errorDesc);
                 return;
             }
 
-            const QString code = query.queryItemValue("code");
+            const QString code = query.queryItemValue("code", QUrl::FullyDecoded);
             if (code.isEmpty()) {
-                m_completed = true;
                 sendPage(socket, "200 OK", "Authentication failed", "No authorization code received.");
-                emit flowFailed("No authorization code received.");
+                fail(QStringLiteral("No authorization code received."));
                 return;
             }
 
@@ -172,24 +187,24 @@ void OAuthFlow::exchangeCode(const QString &code) {
     QUrl tokenUrl(m_config.tokenEndpoint);
     QNetworkRequest request(tokenUrl);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    request.setTransferTimeout(15000);
 
-    QUrlQuery params;
-    params.addQueryItem("grant_type", "authorization_code");
-    params.addQueryItem("code", code);
-    params.addQueryItem("client_id", m_config.clientId);
     // RFC 6749 §4.1.3: redirect_uri is REQUIRED here (and must be identical)
     // because the authorization request included it. The callback server may
     // already be closed, so the value was saved in start().
-    params.addQueryItem("redirect_uri", m_redirectUri);
-    params.addQueryItem("code_verifier", QString::fromLatin1(m_codeVerifier));
-
-    QNetworkReply *reply = m_nam.post(request, params.query(QUrl::FullyEncoded).toUtf8());
+    const QByteArray form = "grant_type=authorization_code&code=" + QUrl::toPercentEncoding(code)
+        + "&client_id=" + QUrl::toPercentEncoding(m_config.clientId)
+        + "&redirect_uri=" + QUrl::toPercentEncoding(m_redirectUri)
+        + "&code_verifier=" + QUrl::toPercentEncoding(QString::fromLatin1(m_codeVerifier));
+    auto *reply = m_nam.post(request, form);
+    m_tokenReply = reply;
 
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        m_tokenReply = nullptr;
         reply->deleteLater();
 
         if (m_completed) return;
-        m_completed = true;
 
         if (reply->error() != QNetworkReply::NoError) {
             QByteArray body = reply->readAll();
@@ -200,14 +215,14 @@ void OAuthFlow::exchangeCode(const QString &code) {
                 if (detail.isEmpty()) detail = doc.object()["error"].toString();
             }
             if (detail.isEmpty()) detail = reply->errorString();
-            emit flowFailed("Token exchange failed: " + detail);
+            fail("Token exchange failed: " + detail);
             return;
         }
 
         QByteArray body = reply->readAll();
         QJsonDocument doc = QJsonDocument::fromJson(body);
         if (!doc.isObject()) {
-            emit flowFailed("Invalid token response.");
+            fail(QStringLiteral("Invalid token response."));
             return;
         }
 
@@ -217,10 +232,12 @@ void OAuthFlow::exchangeCode(const QString &code) {
         int expiresIn = obj["expires_in"].toInt(3600);
 
         if (accessToken.isEmpty()) {
-            emit flowFailed("No access token in response.");
+            fail(QStringLiteral("No access token in response."));
             return;
         }
 
+        m_completed = true;
+        m_deadline.stop();
         emit flowCompleted(accessToken, refreshToken, expiresIn);
     });
 }

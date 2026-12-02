@@ -19,12 +19,15 @@
 #include "agent/config.h"
 #include "agent/provider.h"
 #include "agent/providers/openai_provider.h"
+#include "agent/providers/anthropic_provider.h"
 #include "agent/script_generator.h"
 #include "mcp/McpHttpParser.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -79,6 +82,146 @@ class TestLocalAiProvider : public QObject {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.filePath("user"));
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_settings.filePath("system"));
+    }
+
+    void showsOpenAiChunksBeforeTheStreamFinishes() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray first = QByteArray(R"(data: {"choices":[{"delta":{"content":"Hello"}}]})") + "\r\n\r\n";
+        const QByteArray remainder = QByteArray(R"(data: {"choices":[{"delta":{"content":" world"},"finish_reason":"stop"}]})")
+            + "\r\n\r\ndata: [DONE]\r\n\r\n";
+        QPointer<QTcpSocket> socket;
+        QJsonObject request;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket,
+                    [&, parser = mcp::McpHttpParser{}]() mutable {
+                if (!parser.feed(socket->readAll()))
+                    return;
+                request = QJsonDocument::fromJson(parser.request().body).object();
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n\r\n" + first);
+            });
+        });
+
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.streamResponses();
+        const auto restore = qScopeGuard([&] { config.setStreamResponses(previous); });
+        config.setStreamResponses(true);
+        const auto endpoint = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        agent::OpenAiProvider provider(endpoint, nullptr);
+        provider.setModel("test-model");
+        QSignalSpy chunks(&provider, &agent::Provider::streamingChunk);
+        QSignalSpy received(&provider, &agent::Provider::responseReceived);
+        QSignalSpy errors(&provider, &agent::Provider::responseError);
+        provider.sendMessage("A sample request", {});
+        QTRY_COMPARE(chunks.size(), 1);
+        QCOMPARE(chunks.first().first().toString(), QStringLiteral("Hello"));
+        QVERIFY(request.value("stream").toBool());
+        QVERIFY(received.isEmpty());
+
+        QVERIFY(socket);
+        socket->write(remainder);
+        QTRY_COMPARE_WITH_TIMEOUT(received.size(), 1, 1500);
+        QCOMPARE(received.first().first().toString(), QStringLiteral("Hello world"));
+        QCOMPARE(chunks.size(), 2);
+        QVERIFY(errors.isEmpty());
+        QTRY_COMPARE(socket->state(), QAbstractSocket::UnconnectedState);
+    }
+
+    void abortsAnInvalidResponseStreamWithoutWaitingForEof() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        QPointer<QTcpSocket> socket;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket,
+                    [&, parser = mcp::McpHttpParser{}]() mutable {
+                if (!parser.feed(socket->readAll()))
+                    return;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+                              "data: malformed\n\n");
+            });
+        });
+
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.streamResponses();
+        const auto restore = qScopeGuard([&] { config.setStreamResponses(previous); });
+        config.setStreamResponses(true);
+        agent::OpenAiProvider provider(QString("http://127.0.0.1:%1").arg(server.serverPort()), nullptr);
+        provider.setModel("test-model");
+        QSignalSpy errors(&provider, &agent::Provider::responseError);
+        provider.sendMessage("A sample request", {});
+        QTRY_COMPARE_WITH_TIMEOUT(errors.size(), 1, 1500);
+        QVERIFY(errors.first().first().toString().contains("invalid response stream"));
+        QVERIFY(socket);
+        QTRY_COMPARE(socket->state(), QAbstractSocket::UnconnectedState);
+    }
+
+    void ignoresEventStreamContentOnHttpFailure() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.response.statusCode = 429;
+        server.response.statusText = "Too Many Requests";
+        server.response.headers = {{"Content-Type", "text/event-stream"}, {"Connection", "close"}};
+        server.response.body =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"sample\"},\"finish_reason\":\"stop\"}]}\n\n"
+            "data: [DONE]\n\n";
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("test-model");
+        QSignalSpy chunks(&provider, &agent::Provider::streamingChunk);
+        QSignalSpy received(&provider, &agent::Provider::responseReceived);
+        QSignalSpy errors(&provider, &agent::Provider::responseError);
+        provider.sendMessage("A sample request", {});
+        QTRY_COMPARE_WITH_TIMEOUT(errors.size(), 1, 1500);
+        QVERIFY(chunks.isEmpty());
+        QVERIFY(received.isEmpty());
+    }
+
+    void parsesSseBomAndCarriageReturnLineEndings() {
+        agent::ChatSse stream(agent::ChatSse::Format::OpenAi);
+        QVERIFY(stream.feed(QByteArray::fromHex("EFBB")).isEmpty());
+        const auto first = QByteArray::fromHex("BF")
+            + QByteArray(R"(data: {"choices":[{"delta":{"content":"sample"},"finish_reason":"stop"}]})") + '\r';
+        QVERIFY(stream.feed(first).isEmpty());
+        const auto chunks = stream.feed("\n\rdata: [DONE]\r\r");
+        QCOMPARE(chunks, QStringList{QStringLiteral("sample")});
+        QVERIFY(stream.isFinished());
+        QVERIFY(!stream.responseBody().isEmpty());
+    }
+
+    void anthropicToolArgumentsRequireACompleteStream() {
+        agent::ChatSse stream(agent::ChatSse::Format::Anthropic);
+        const auto event = [&stream](const QJsonObject &value) {
+            return stream.feed("data: " + QJsonDocument(value).toJson(QJsonDocument::Compact) + "\n\n");
+        };
+        event({{"type", "content_block_start"}, {"index", 0}, {"content_block", QJsonObject{{"type", "text"}}}});
+        const auto textChunks = event({{"type", "content_block_delta"}, {"index", 0},
+            {"delta", QJsonObject{{"type", "text_delta"}, {"text", "Hello"}}}});
+        QCOMPARE(textChunks, QStringList{QStringLiteral("Hello")});
+        event({{"type", "content_block_stop"}, {"index", 0}});
+        event({{"type", "content_block_start"}, {"index", 1},
+            {"content_block", QJsonObject{{"type", "tool_use"}, {"id", "sample"}, {"name", "read_line"}}}});
+        const auto toolDelta = [&event](const QString &part) {
+            event({{"type", "content_block_delta"}, {"index", 1},
+                {"delta", QJsonObject{{"type", "input_json_delta"}, {"partial_json", part}}}});
+        };
+        toolDelta(QStringLiteral("{\"row\":"));
+        QVERIFY(stream.responseBody().isEmpty());
+        toolDelta(QStringLiteral("2}"));
+        event({{"type", "content_block_stop"}, {"index", 1}});
+        event({{"type", "message_delta"}, {"delta", QJsonObject{{"stop_reason", "tool_use"}}}});
+        QVERIFY(stream.responseBody().isEmpty());
+        event({{"type", "message_stop"}});
+        QVERIFY(stream.error().isEmpty());
+
+        agent::AnthropicProvider provider;
+        agent::ToolCall call;
+        connect(&provider, &agent::Provider::toolCallReceived, this,
+                [&call](const agent::ToolCall &value) { call = value; });
+        provider.processResponseBody(stream.responseBody());
+        QCOMPARE(call.name, QStringLiteral("read_line"));
+        QCOMPARE(call.textBefore, QStringLiteral("Hello"));
+        QCOMPARE(QJsonDocument::fromJson(call.arguments.toUtf8()).object().value("row").toInt(), 2);
     }
 
     void normalizesLocalEndpoints_data() {
@@ -145,6 +288,34 @@ class TestLocalAiProvider : public QObject {
         QVERIFY(!chatBody.value("tools").toArray().isEmpty());
         QCOMPARE(chatBody.value("messages").toArray().first().toObject().value("content").toString(),
                  QString("sample screen"));
+    }
+
+    void configuredTokenLimitAppliesToChatAndScriptRequests() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.response.body = R"({"choices":[{"finish_reason":"stop","message":{"content":"WAIT 5"}}]})";
+        auto &config = agent::AgentConfig::instance();
+        const int previous = config.responseTokenLimit();
+        const auto restore = qScopeGuard([&] { config.setResponseTokenLimit(previous); });
+        config.setResponseTokenLimit(725);
+
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("test-model");
+        QSignalSpy chat(&provider, &agent::Provider::responseReceived);
+        provider.sendMessage("A sample request", {});
+        QTRY_COMPARE(chat.size(), 1);
+
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(provider);
+        QSignalSpy script(&generator, &agent::ScriptGeneratorSubagent::scriptGenerated);
+        generator.generate("A sample script", {});
+        QTRY_COMPARE(script.size(), 1);
+        QCOMPARE(server.requests.size(), 2);
+        for (const auto &request : server.requests) {
+            const auto body = QJsonDocument::fromJson(request.body).object();
+            QCOMPARE(body.value("max_tokens").toInt(), 725);
+            QVERIFY(!body.contains("max_completion_tokens"));
+        }
     }
 
     void scriptGenerationUsesSameEndpointAndOptionalKey() {

@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "openai_provider.h"
+#include "agent/config.h"
 #include "agent/auth/auth_method.h"
 #include "agent/tool_definitions.h"
 #include <QJsonArray>
@@ -142,6 +143,11 @@ void OpenAiProvider::sendRequest(bool includeTools) {
     QJsonObject body;
     body["model"] = m_model;
     body["messages"] = messages;
+    const int limit = AgentConfig::instance().responseTokenLimit();
+    if (limit > 0)
+        body[m_local ? "max_tokens" : "max_completion_tokens"] = limit;
+    if (includeTools && AgentConfig::instance().streamResponses())
+        body["stream"] = true;
     if (includeTools) {
         const auto tools = openaiToolsArray();
         if (!m_local || !tools.isEmpty())
@@ -154,11 +160,10 @@ void OpenAiProvider::sendRequest(bool includeTools) {
 
     QNetworkRequest request(m_endpoint);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setTransferTimeout(kInferenceTransferTimeoutMs);
     if (m_local) {
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                              QNetworkRequest::SameOriginRedirectPolicy);
-        if (!includeTools)
-            request.setTransferTimeout(120000);
     }
     if (!m_local && m_authMethod) {
         m_authMethod->applyAuth(request);
@@ -167,15 +172,20 @@ void OpenAiProvider::sendRequest(bool includeTools) {
     }
 
     m_activeReply = m_nam.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
-    connect(m_activeReply, &QNetworkReply::finished, this, [this]() {
-        handleResponse(m_activeReply);
+    watchChatReply(m_activeReply, ChatSse::Format::OpenAi,
+                   [this](QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent) {
+        if (reply == m_activeReply)
+            handleResponse(reply, stream, closedAtTerminalEvent);
     });
 }
 
-void OpenAiProvider::handleResponse(QNetworkReply *reply) {
+void OpenAiProvider::handleResponse(QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent) {
     m_activeReply = nullptr;
     if (!reply) return;
     reply->deleteLater();
+    if (completeChatStream(reply, stream, closedAtTerminalEvent,
+                           [this](const QByteArray &body) { processResponseBody(body); }))
+        return;
 
     if (reply->error() != QNetworkReply::NoError) {
         QByteArray responseData = reply->readAll();

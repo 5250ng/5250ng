@@ -41,6 +41,8 @@
 #include <QVBoxLayout>
 
 class QListWidget;
+class QNetworkAccessManager;
+class QNetworkReply;
 
 namespace agent {
 class OAuthAuth;
@@ -89,6 +91,8 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     void onAgentProviderChanged(int index);
     void onAgentAuthTypeChanged(int index);
     void onAgentTestClicked();
+    void onDiscoverModelsClicked();
+    void cancelModelDiscovery();
     void finishAgentTest();
     bool validateLocalProvider();
     void saveProviderSettings();
@@ -142,6 +146,12 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QTreeWidgetItem *m_providerItem;
     QComboBox *m_agentProviderCombo;
     QComboBox *m_agentModelCombo;
+    QPushButton *m_discoverModelsBtn;
+    QLabel *m_discoveredModelsStatus;
+    QNetworkAccessManager *m_modelNetwork;
+    QNetworkReply *m_modelReply = nullptr;
+    QSpinBox *m_agentResponseTokenLimitSpin;
+    QCheckBox *m_streamResponsesCheck;
     QLabel *m_localServerUrlLabel;
     QLineEdit *m_localServerUrlEdit;
     QLabel *m_localProviderError;

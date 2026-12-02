@@ -230,6 +230,8 @@ set(HOSTSERVER_SOURCES
 )
 
 set(AGENT_SOURCES
+    src/agent/chat_sse.cpp
+    src/agent/chat_sse.h
     src/agent/provider.h
     src/agent/provider.cpp
     src/agent/config.h
@@ -1119,6 +1121,7 @@ if(BUILD_TESTS)
         src/agent/auth/token_storage.cpp
         src/agent/config.cpp
         src/agent/provider.cpp
+        src/agent/chat_sse.cpp
         src/agent/providers/anthropic_provider.cpp
         src/agent/providers/openai_provider.cpp
         src/agent/script_generator.cpp
