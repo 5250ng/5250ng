@@ -181,7 +181,7 @@ class Q5250ScreenWidget : public QWidget {
     }
     void clearICAddress() { m_hasICAddress = false; }
     int errorLineRow() const { return m_errorLineRow; }
-    void setErrorLineRow(int row) { m_errorLineRow = row; }
+    void setErrorLineRow(int row);
     const uint8_t *cmdKeyMask() const { return m_cmdKeyMask; }
     void setCmdKeyMask(uint8_t m1, uint8_t m2, uint8_t m3) { m_cmdKeyMask[0]=m1; m_cmdKeyMask[1]=m2; m_cmdKeyMask[2]=m3; }
     // True when the SOH command key switches mark this PF key's AID as one

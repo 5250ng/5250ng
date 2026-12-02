@@ -586,6 +586,14 @@ void Q5250ScreenWidget::processKeyEvent(QKeyEvent *event) {
     }
 }
 
+void Q5250ScreenWidget::setErrorLineRow(int row) {
+    if (m_errorLineRow == row)
+        return;
+    restoreErrorLine();
+    m_errorLineRow = row;
+    showOperatorErrorLine();
+}
+
 void Q5250ScreenWidget::saveErrorLine() {
     m_operatorErrorCode = 0;
     m_operatorHelpPending = false;
