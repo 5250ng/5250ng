@@ -937,6 +937,7 @@ if(BUILD_TESTS)
         target_compile_definitions(test_startup_script_while_running PRIVATE HAVE_QT6_SSL)
     endif()
     add_test(NAME test_startup_script_while_running COMMAND test_startup_script_while_running)
+    set_tests_properties(test_startup_script_while_running PROPERTIES TIMEOUT 60)
 
     # MCP write_file argument validation (McpToolHandler lives in the
     # application target).
