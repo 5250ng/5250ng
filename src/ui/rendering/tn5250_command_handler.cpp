@@ -237,6 +237,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     }
 
     if (!data.isEmpty()) {
+        m_displayWidget->restoreLocalErrorLine();
         // The application log is available over MCP. Display bytes can
         // contain values marked as non-display by the host.
         logger::Logger::instance()->debug(
@@ -572,11 +573,7 @@ void TN5250CommandHandler::onWriteErrorCode(const QByteArray &errorData) {
     int errRow = m_displayWidget->errorLineRow();
     if (errRow < 0 || errRow >= screen->rows()) errRow = screen->rows() - 1;
 
-    QVector<ui::widgets::ScreenCell> savedLine;
-    for (int c = 0; c < screen->cols(); ++c) {
-        savedLine.append(screen->cell(errRow, c));
-    }
-    m_displayWidget->setSavedErrorLine(savedLine);
+    m_displayWidget->saveErrorLine();
 
     for (int c = 0; c < screen->cols(); ++c) {
         screen->writeChar(errRow, c, 0x40);

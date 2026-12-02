@@ -123,6 +123,10 @@ void Q5250ScreenWidget::setKeyboardState(KeyboardState state) {
         LOG_DEBUG(QString("[Q5250Widget] setKeyboardState: %1 -> %2")
             .arg(oldIdx < 4 ? names[oldIdx] : "?")
             .arg(newIdx < 4 ? names[newIdx] : "?"));
+        if (state != KeyboardState::ErrorLocked)
+            restoreLocalErrorLine();
+        if (state == KeyboardState::Locked)
+            m_pendingFieldExit = QPoint(-1, -1);
         m_keyboardState = state;
         // Exiting insert mode when keyboard locks (per spec)
         if (state == KeyboardState::Locked || state == KeyboardState::ErrorLocked) {
@@ -146,6 +150,8 @@ void Q5250ScreenWidget::setKeyboardState(KeyboardState state) {
  */
 void Q5250ScreenWidget::setScreenSize(int rows, int cols) {
     LOG_DEBUG(QString("[Q5250Widget] setScreenSize: %1x%2").arg(rows).arg(cols));
+    restoreErrorLine();
+    m_pendingFieldExit = QPoint(-1, -1);
     m_screenBuffer->resize(rows, cols);
     calculateCellSize();
     updateGeometry();
