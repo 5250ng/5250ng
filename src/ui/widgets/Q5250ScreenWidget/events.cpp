@@ -32,8 +32,18 @@
 #include <QMenu>
 #include <QResizeEvent>
 #include <QWheelEvent>
+#include <utility>
 
 namespace ui::widgets {
+
+void Q5250ScreenWidget::setLocalPrintHandler(std::function<bool(bool)> handler) {
+    m_localPrintHandler = std::move(handler);
+}
+
+bool Q5250ScreenWidget::handleLocalPrint(const QKeyEvent &event, core::MappedAction action) const {
+    return action == core::MappedAction::Print && event.spontaneous() && m_localPrintHandler &&
+        m_localPrintHandler(event.type() != QEvent::ShortcutOverride && !event.isAutoRepeat());
+}
 
 bool Q5250ScreenWidget::event(QEvent *ev) {
     // A chord bound to a 5250 action belongs to the session while the
@@ -49,7 +59,7 @@ bool Q5250ScreenWidget::event(QEvent *ev) {
             m_modifierTap = {};
         const auto mapped = chord.isControlTap() ? core::MappedAction::None
                                                 : core::KeyboardMapping::instance().lookup(chord);
-        if (mapped != core::MappedAction::None && acceptsInput(mapped)) {
+        if (handleLocalPrint(*ke, mapped) || (mapped != core::MappedAction::None && acceptsInput(mapped))) {
             ev->accept();
             return true;
         }
@@ -106,6 +116,12 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
     }
     m_modifierTap = {};
 
+    auto mapped = core::KeyboardMapping::instance().lookup(chord);
+    if (handleLocalPrint(*event, mapped)) {
+        event->accept();
+        return;
+    }
+
     // A past screen in history view is read-only: a key returns to the live
     // screen instead of acting on a screen the host is no longer showing.
     // Modifiers alone (the start of Ctrl+C or an Alt menu chord) and Copy,
@@ -148,7 +164,6 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
     }
 
     const auto mods = chord.modifiers;
-    core::MappedAction mapped = core::KeyboardMapping::instance().lookup(chord);
     // Qt also calls Shift+Insert Paste on some platforms. Honor the 5250 Dup
     // binding on that alternate chord and keep the standard Paste key.
     const bool dupOnShiftInsert = event->key() == Qt::Key_Insert && mods == Qt::ShiftModifier
@@ -242,6 +257,10 @@ void Q5250ScreenWidget::keyReleaseEvent(QKeyEvent *event) {
     if (chord.isControlTap() && chord == m_modifierTap && !event->isAutoRepeat()) {
         m_modifierTap = {};
         const auto action = core::KeyboardMapping::instance().lookup(chord);
+        if (handleLocalPrint(*event, action)) {
+            event->accept();
+            return;
+        }
         if (action != core::MappedAction::None && acceptsInput(action)) {
             dispatchMappedAction(action);
             event->accept();

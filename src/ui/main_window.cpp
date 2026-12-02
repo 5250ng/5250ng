@@ -37,7 +37,6 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
-#include <QKeyEvent>
 #include <QFrame>
 #include <QStandardPaths>
 #include <QShortcut>
@@ -1038,6 +1037,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Match & Replace rules saved with the session (#462)
     applySavedMatchReplace(session);
 
+    session->displayWidget->setLocalPrintHandler([this, session](bool activate) {
+        if (session != m_sessions.value(m_activeIndex))
+            return false;
+        using State = tn5250::client::TN5250Client::ConnectionState;
+        const auto state = session->connectionStatus->state();
+        if (!session->config.isReplay() && state != State::Disconnected && state != State::Error)
+            return false;
+        if (activate)
+            onPrintScreen();
+        return true;
+    });
+
     // Wire display input - per-session, routes directly to this session's worker
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::inputReady, this,
         [session](const QByteArray &data) {
@@ -1690,22 +1701,6 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
     // before setupUI() has created the tab widget.
     if (!m_tabWidget) {
         return MainWindowBase::eventFilter(obj, event);
-    }
-
-    if (event->type() == QEvent::KeyPress && event->spontaneous() && obj == m_displayWidget &&
-        m_activeIndex >= 0 && m_activeIndex < m_sessions.size()) {
-        const auto *session = m_sessions[m_activeIndex];
-        using State = tn5250::client::TN5250Client::ConnectionState;
-        const auto state = session->connectionStatus->state();
-        const auto *key = static_cast<QKeyEvent *>(event);
-        const auto chord = core::KeyChord::fromEvent(*key);
-        if ((session->config.isReplay() || state == State::Disconnected || state == State::Error) &&
-            !chord.isControlTap() &&
-            core::KeyboardMapping::instance().lookup(chord) == core::MappedAction::Print) {
-            if (!key->isAutoRepeat())
-                onPrintScreen();
-            return true;
-        }
     }
 
     // Resize CRT overlay to match tab container; repaint bg image

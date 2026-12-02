@@ -241,6 +241,69 @@ class TestTypingOutsideFields : public QObject {
         QCoreApplication::sendEvent(&widget, &press);
         QCoreApplication::sendEvent(&widget, &release);
         QCOMPARE(widget.operatorErrorCode(), 0);
+
+        widget.setReadOnly(true);
+        mapping.setBinding(core::KeyChord::fromEvent(press), core::MappedAction::Print);
+        int prints = 0;
+        widget.setLocalPrintHandler([&](bool activate) {
+            if (activate)
+                ++prints;
+            return true;
+        });
+        const auto notifyNative = [&](QKeyEvent &event) {
+            QSpontaneKeyEvent::setSpontaneous(&event);
+            qApp->notify(&widget, &event);
+        };
+        notifyNative(press);
+        QCOMPARE(prints, 0);
+        notifyNative(chord);
+        notifyNative(release);
+        QCOMPARE(prints, 0);
+        notifyNative(press);
+        QCOMPARE(prints, 0);
+        notifyNative(release);
+        QCOMPARE(prints, 1);
+    }
+
+    void localPrintClaimsKeypadAndWindowShortcuts() {
+        using core::MappedAction;
+        auto &mapping = core::KeyboardMapping::instance();
+        const auto old = mapping.allBindings();
+        const auto restore = qScopeGuard([&] { mapping.replaceAllBindings(old); });
+        mapping.setBinding({Qt::Key_5, Qt::KeypadModifier}, MappedAction::Print);
+        mapping.setBinding({Qt::Key_F6, Qt::ControlModifier}, MappedAction::Print);
+
+        Q5250ScreenWidget widget;
+        widget.setReadOnly(true);
+        int prints = 0;
+        bool local = true;
+        widget.setLocalPrintHandler([&](bool activate) {
+            if (local && activate)
+                ++prints;
+            return local;
+        });
+        QSignalSpy sent(&widget, &Q5250ScreenWidget::inputReady);
+        QKeyEvent shortcut(QEvent::ShortcutOverride, Qt::Key_F6, Qt::ControlModifier);
+        shortcut.ignore();
+        QSpontaneKeyEvent::setSpontaneous(&shortcut);
+        qApp->notify(&widget, &shortcut);
+        QVERIFY(shortcut.isAccepted());
+        QCOMPARE(prints, 0);
+
+        QTest::keyPress(&widget, Qt::Key_5, Qt::KeypadModifier);
+        QCOMPARE(prints, 1);
+        QKeyEvent repeated(QEvent::KeyPress, Qt::Key_5, Qt::KeypadModifier, {}, true);
+        QSpontaneKeyEvent::setSpontaneous(&repeated);
+        qApp->notify(&widget, &repeated);
+        QCOMPARE(prints, 1);
+        QCOMPARE(sent.count(), 0);
+
+        widget.setReadOnly(false);
+        local = false;
+        QTest::keyPress(&widget, Qt::Key_5, Qt::KeypadModifier);
+        QCOMPARE(prints, 1);
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray::fromHex("0101f6"));
     }
 
 };
