@@ -20,6 +20,7 @@
 #include "auth/oauth_config.h"
 #include <QMap>
 #include <QString>
+#include <QStringList>
 
 namespace agent {
 
@@ -82,8 +83,9 @@ class AgentConfig {
     bool autoAcceptToolCalls() const { return m_autoAcceptToolCalls; }
     void setAutoAcceptToolCalls(bool enabled) { m_autoAcceptToolCalls = enabled; }
 
-    bool autoAcceptFileEdits() const { return m_autoAcceptFileEdits; }
-    void setAutoAcceptFileEdits(bool enabled) { m_autoAcceptFileEdits = enabled; }
+    const QStringList &allowedFileFolders() const { return m_allowedFileFolders; }
+    void setAllowedFileFolders(const QStringList &folders) { m_allowedFileFolders = folders; }
+    bool allowsFilePath(const QString &canonicalPath) const;
 
     // Per-tool configuration
     ToolConfig toolConfig(const QString &toolName) const;
@@ -126,7 +128,7 @@ class AgentConfig {
     OAuthConfig m_anthropicOAuth;
     OAuthConfig m_openaiOAuth;
     bool m_autoAcceptToolCalls = false;
-    bool m_autoAcceptFileEdits = false;
+    QStringList m_allowedFileFolders;
 
     QMap<QString, ToolConfig> m_toolConfigs;
 

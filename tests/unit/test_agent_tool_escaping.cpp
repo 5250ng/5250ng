@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "agent/provider.h"
+#include "agent/config.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
 #include "ui/themes/manager.h"
@@ -79,6 +80,8 @@ class TestAgentToolEscaping : public QObject {
     void writeFileWithoutContentIsRefused();
     void typeTextNewlineDoesNotInjectStatements();
     void waitForTextMatchesLiterally();
+    void fileReadsAndListingsAskBeforeSendingData();
+    void allowedFoldersAreCheckedBeforeAndAfterApproval();
 
   private:
     // Sends a tool call, approves it (Run Script / Accept) and waits for its result
@@ -390,6 +393,96 @@ void TestAgentToolEscaping::waitForTextMatchesLiterally() {
     QVERIFY(transcript);
     QVERIFY(transcript->toPlainText().contains(
         QStringLiteral("Waiting for text: \"%1\" (timeout: 2000ms)").arg(shown)));
+}
+
+void TestAgentToolEscaping::fileReadsAndListingsAskBeforeSendingData() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QFile file(directory.filePath("file.txt"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("sample private file"), qint64(19));
+    file.close();
+
+    auto findButton = [this](const QString &text) -> QPushButton * {
+        for (auto *button : m_panel->findChildren<QPushButton *>()) {
+            if (button->text() == text && button->isEnabled())
+                return button;
+        }
+        return nullptr;
+    };
+    auto send = [this](const QString &id, const QString &name, const QString &path) {
+        agent::ToolCall call;
+        call.id = id;
+        call.name = name;
+        call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{"path", path}})
+                                              .toJson(QJsonDocument::Compact));
+        emit m_provider->toolCallReceived(call);
+    };
+    send("cancel-read", agent::kToolReadFile, file.fileName());
+    QVERIFY(m_provider->results.isEmpty());
+    QVERIFY(findButton("Read File"));
+    auto *cancel = findButton("Cancel");
+    QVERIFY(cancel);
+    cancel->click();
+    QCOMPARE(m_provider->results.size(), 1);
+    QVERIFY(!m_provider->results.last().success);
+    QVERIFY(!m_provider->results.last().output.contains("sample private file"));
+
+    send("read", agent::kToolReadFile, file.fileName());
+    QCOMPARE(m_provider->results.size(), 1);
+    auto *read = findButton("Read File");
+    QVERIFY(read);
+    read->click();
+    QCOMPARE(m_provider->results.size(), 2);
+    QCOMPARE(m_provider->results.last().output, QStringLiteral("sample private file"));
+
+    send("list", agent::kToolListFiles, directory.path());
+    QCOMPARE(m_provider->results.size(), 2);
+    auto *list = findButton("List Folder");
+    QVERIFY(list);
+    list->click();
+    QCOMPARE(m_provider->results.size(), 3);
+    QVERIFY(m_provider->results.last().success);
+    QVERIFY(m_provider->results.last().output.contains("file.txt"));
+}
+
+void TestAgentToolEscaping::allowedFoldersAreCheckedBeforeAndAfterApproval() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QDir root(directory.path());
+    QVERIFY(root.mkdir("allowed"));
+    QVERIFY(root.mkdir("allowed-other"));
+    auto &config = agent::AgentConfig::instance();
+    const auto previous = config.allowedFileFolders();
+    const auto restore = qScopeGuard([&] { config.setAllowedFileFolders(previous); });
+    config.setAllowedFileFolders({QDir(directory.filePath("allowed")).canonicalPath()});
+
+    auto denied = runTool(agent::kToolWriteFile, {{"path", directory.filePath("allowed-other/file.txt")},
+                                                  {"content", "synthetic output"}});
+    QVERIFY(!denied.success);
+    QVERIFY(denied.output.contains("outside the allowed folders"));
+    QVERIFY(!QFileInfo::exists(directory.filePath("allowed-other/file.txt")));
+
+    agent::ToolCall call;
+    call.id = "pending-write";
+    call.name = agent::kToolWriteFile;
+    call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{
+        {"path", directory.filePath("allowed/file.txt")}, {"content", "synthetic output"},
+    }).toJson(QJsonDocument::Compact));
+    emit m_provider->toolCallReceived(call);
+    QCOMPARE(m_provider->results.size(), 1);
+    config.setAllowedFileFolders({QDir(directory.filePath("allowed-other")).canonicalPath()});
+    QPushButton *approve = nullptr;
+    for (auto *button : m_panel->findChildren<QPushButton *>()) {
+        if (button->text() == "Write File" && button->isEnabled())
+            approve = button;
+    }
+    QVERIFY(approve);
+    approve->click();
+    QCOMPARE(m_provider->results.size(), 2);
+    QVERIFY(!m_provider->results.last().success);
+    QVERIFY(m_provider->results.last().output.contains("no longer allowed"));
+    QVERIFY(!QFileInfo::exists(directory.filePath("allowed/file.txt")));
 }
 
 QTEST_MAIN(TestAgentToolEscaping)

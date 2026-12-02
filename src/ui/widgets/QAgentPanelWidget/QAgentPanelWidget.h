@@ -85,8 +85,14 @@ class QAgentPanelWidget : public QWidget {
     void rebuildTranscript();
     void onReadFileToolCall(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
-    void onAcceptFileWriteClicked();
-    void onCancelFileWriteClicked();
+    void requestFileReadOrList(const agent::ToolCall &call, bool directory);
+    void queueFileApproval(const agent::ToolCall &call, const QString &path, const QString &buttonText);
+    void onAcceptFileToolClicked();
+    void onCancelFileToolClicked();
+    void sendFileToolResult(const agent::ToolResult &result);
+    agent::ToolResult readApprovedFile(const agent::ToolCall &call);
+    agent::ToolResult listApprovedFolder(const agent::ToolCall &call);
+    agent::ToolResult writeApprovedFile(const agent::ToolCall &call);
     void onReadScreenToolCall(const agent::ToolCall &call);
     void onListFilesToolCall(const agent::ToolCall &call);
     void onSendKeysToolCall(const agent::ToolCall &call);

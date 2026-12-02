@@ -40,6 +40,8 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+class QListWidget;
+
 namespace agent {
 class OAuthAuth;
 class Provider;
@@ -184,9 +186,8 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
 
     // Approvals
     QWidget *m_approvalsPage;
-    QCheckBox *m_autoAcceptAllCheck;
     QCheckBox *m_autoAcceptToolCallsCheck;
-    QCheckBox *m_autoAcceptFileEditsCheck;
+    QListWidget *m_allowedFileFolders;
 
     // MCP Server page widgets
     QWidget *m_mcpPage;
