@@ -233,9 +233,7 @@ void TestKeyboardMapping::testMultipleChordsCanBindSameAction() {
 
 void TestKeyboardMapping::testMultipleChordsPersistViaQSettings() {
     auto &m = KeyboardMapping::instance();
-    // Bind to Reset, which has no default chord, so the exact-count check
-    // below stays independent of the default table (Clear gained a default
-    // chord for script/MCP AID replay).
+    m.clearAction(MappedAction::Reset);
     KeyChord a{Qt::Key_Q, Qt::ControlModifier};
     KeyChord b{Qt::Key_L, Qt::ControlModifier | Qt::AltModifier};
     m.setBinding(a, MappedAction::Reset);
