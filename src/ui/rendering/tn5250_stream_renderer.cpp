@@ -46,6 +46,23 @@ ui::widgets::CellAttributes markerAttributes(uint8_t byte) {
     return attributes;
 }
 
+// SC30-3533-04, pp. 15-14–15-16. The foreground shades are
+// paired in the seven-color capability advertised by Query.
+void applyExtendedAttributes(ui::widgets::CellAttributes &attributes,
+                             uint8_t primary, uint8_t foreground) {
+    constexpr uint8_t colors[] = {0, 9, 10, 11, 12, 13, 14, 15};
+    if (foreground > kNormalExtendedAttribute)
+        attributes.color = colors[(foreground & 0x0F) >> 1];
+    if (primary > kNormalExtendedAttribute) {
+        attributes.reverse = (primary & 0x01) != 0;
+        attributes.underline = (primary & 0x04) != 0;
+        attributes.blink = (primary & 0x08) != 0;
+        attributes.colSep = (primary & 0x10) != 0;
+        if (attributes.color != 0)
+            attributes.color = (attributes.color & 0x07) | ((primary & 0x02) ? 0x08 : 0);
+    }
+}
+
 } // namespace
 
 TN5250StreamRenderer::TN5250StreamRenderer(ui::widgets::Q5250ScreenWidget *widget)
@@ -227,15 +244,28 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             if (targetCol < 0) targetCol = 0;
             LOG_DEBUG(QString("[StreamRenderer] EA: from=(%1,%2) to=(%3,%4)")
                 .arg(currentRow).arg(currentCol).arg(targetRow).arg(targetCol));
+            const QByteArrayView types(data.constData() + i + 4, size - 4);
+            const bool clearAll = types.contains(static_cast<char>(0xFF));
+            const bool clearDisplay = clearAll || types.contains(char(0));
+            const bool clearPrimary = clearAll || types.contains(char(kExtendedPrimary));
+            const bool clearForeground = clearAll || types.contains(char(kExtendedForeground));
+            const bool clearIdeographic = clearAll || types.contains(char(kExtendedIdeographic));
             i += static_cast<int>(size);
 
-            int currentAddr = currentRow * screen->cols() + currentCol;
-            int targetAddr = targetRow * screen->cols() + targetCol;
-
+            const int currentAddr = currentRow * screen->cols() + currentCol;
+            const int targetAddr = targetRow * screen->cols() + targetCol;
             for (int addr = currentAddr; addr <= targetAddr && addr < totalCells; ++addr) {
-                int r = addr / screen->cols();
-                int c = addr % screen->cols();
-                screen->writeChar(r, c, 0x40, ui::widgets::CellAttributes());
+                const int row = addr / screen->cols();
+                const int col = addr % screen->cols();
+                if (clearDisplay)
+                    screen->writeChar(row, col, 0x40, ui::widgets::CellAttributes());
+                auto &extended = screen->cell(row, col).extended;
+                if (clearPrimary)
+                    extended.primary = 0;
+                if (clearForeground)
+                    extended.foreground = 0;
+                if (clearIdeographic)
+                    extended.ideographic = 0;
             }
 
             int nextAddr = targetAddr + 1;
@@ -288,44 +318,29 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
                 i = data.size();
                 break;
             }
-            uint8_t weaType = static_cast<uint8_t>(data[i + 1]);
-            uint8_t weaValue = static_cast<uint8_t>(data[i + 2]);
-            LOG_DEBUG(QString("[StreamRenderer] WEA: type=0x%1 value=0x%2 at (%3,%4)")
-                .arg(weaType, 2, 16, QChar('0')).arg(weaValue, 2, 16, QChar('0'))
-                .arg(currentRow).arg(currentCol));
-            switch (weaType) {
-            case 0x01: // Foreground color
-                // Color mapping per 5250 spec
-                switch (weaValue) {
-                case 0x20: currentAttr.color = 10; break; // Green (default)
-                case 0x21: currentAttr.color = 10; break; // Green
-                case 0x22: currentAttr.color = 9; break;  // Blue
-                case 0x23: currentAttr.color = 12; break; // Red
-                case 0x24: currentAttr.color = 13; break; // Pink/Magenta
-                case 0x25: currentAttr.color = 10; break; // Green
-                case 0x26: currentAttr.color = 11; break; // Turquoise/Cyan
-                case 0x27: currentAttr.color = 15; break; // White
-                case 0x28: // Extended color IDs
-                case 0x29: case 0x2A: case 0x2B: case 0x2C:
-                case 0x2D: case 0x2E: case 0x2F:
-                    currentAttr.color = weaValue & 0x0F; break;
-                default:
-                    if (weaValue >= 0xF0) currentAttr.color = weaValue & 0x0F;
-                    break;
-                }
+            const uint8_t type = static_cast<uint8_t>(data[i + 1]);
+            const uint8_t value = static_cast<uint8_t>(data[i + 2]);
+            i += 3;
+            if (currentRow >= screen->rows() || currentCol >= screen->cols())
                 break;
-            case 0x02: // Background color (not directly supported in CellAttributes, apply via reverse)
+
+            // WEA writes the extended plane without advancing the address.
+            // A null slot inherits from the preceding slot in that plane.
+            auto &extended = screen->cell(currentRow, currentCol).extended;
+            switch (type) {
+            case kExtendedPrimary:
+                if (value == 0 || (value >= 0x80 && value <= 0x9F))
+                    extended.primary = value;
                 break;
-            case 0x03: // Character attributes
-                currentAttr.underline = (weaValue & 0x04) != 0;
-                currentAttr.blink = (weaValue & 0x08) != 0;
-                currentAttr.reverse = (weaValue & 0x02) != 0;
-                currentAttr.colSep = (weaValue & 0x10) != 0;
+            case kExtendedForeground:
+                if (value == 0 || (value >= 0x80 && value <= 0x8F))
+                    extended.foreground = value;
                 break;
-            default:
+            case kExtendedIdeographic:
+                if (value == 0 || value == 0x80 || value == 0x81)
+                    extended.ideographic = value;
                 break;
             }
-            i += 3;
             break;
         }
 
@@ -551,10 +566,16 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
                 break;
             }
         }
+        uint8_t extendedPrimary = 0;
+        uint8_t extendedForeground = 0;
         for (int addr = 0; addr < totalCells; ++addr) {
             int r = addr / screen->cols();
             int c = addr % screen->cols();
             auto &sc = screen->cell(r, c);
+            if (sc.extended.primary)
+                extendedPrimary = sc.extended.primary;
+            if (sc.extended.foreground)
+                extendedForeground = sc.extended.foreground;
             if (sc.attributes.markerByte) {
                 // Attribute marker - extract its display info for inheritance
                 inherited.color = sc.attributes.color;
@@ -569,6 +590,7 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
                 sc.attributes.blink = inherited.blink;
                 sc.attributes.underline = inherited.underline;
                 sc.attributes.colSep = inherited.colSep;
+                applyExtendedAttributes(sc.attributes, extendedPrimary, extendedForeground);
             }
         }
     }

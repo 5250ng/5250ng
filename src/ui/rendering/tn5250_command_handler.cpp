@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "tn5250_command_handler.h"
+#include "display_attributes.h"
 #include "tn5250/start_field.h"
 #include "core/codepage.h"
 #include "logger/logger.h"
@@ -27,6 +28,20 @@
 namespace ui::rendering {
 
 namespace {
+
+void appendExtendedAttributes(QByteArray &data, uint8_t prefix,
+                              const ui::widgets::ExtendedAttributes &extended) {
+    const auto append = [&](uint8_t type, uint8_t value) {
+        if (value) {
+            data.append(static_cast<char>(prefix));
+            data.append(static_cast<char>(type));
+            data.append(static_cast<char>(value));
+        }
+    };
+    append(kExtendedPrimary, extended.primary);
+    append(kExtendedForeground, extended.foreground);
+    append(kExtendedIdeographic, extended.ideographic);
+}
 
 // A Begin Graphics byte is meaningful only where a 5250 display order may
 // begin. IBM i precedes Read Status graphics blocks with SBA/SF orders that
@@ -703,6 +718,7 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
         out.append(static_cast<char>(1));
         for (int c = 0; c < cols; ++c) {
             const auto &cell = screen->cell(r, c);
+            appendExtendedAttributes(out, ORDER_WEA, cell.extended);
             const uint8_t marker = cell.attributes.markerByte;
             if (const auto *field = fieldAt[r * cols + c]) {
                 out.append(static_cast<char>(ORDER_SF));
@@ -716,8 +732,8 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
             } else if (marker) {
                 out.append(static_cast<char>(marker));
             } else {
-                // Coerce control-range data to a space to keep WTD well-formed.
-                out.append(static_cast<char>(cell.character < 0x40 ? 0x40 : cell.character));
+                // Null is valid display data; other control-range bytes would be orders.
+                out.append(static_cast<char>(cell.character && cell.character < 0x40 ? 0x40 : cell.character));
             }
         }
     }
@@ -837,12 +853,13 @@ void TN5250CommandHandler::sendNegResponse(uint8_t category, uint8_t modifier,
         .arg(category, 2, 16, QChar('0')).arg(modifier, 2, 16, QChar('0')));
 }
 
-void TN5250CommandHandler::onReadScreenRequested(bool includeAttributes) {
+void TN5250CommandHandler::onReadScreenRequested(bool includeExtendedAttributes) {
     if (!m_sendToHost) return;
-    QByteArray response = buildReadScreenResponse(includeAttributes);
+    const QByteArray response = includeExtendedAttributes ? buildReadScreenWithExtendedAttributesResponse()
+                                                          : buildReadScreenResponse(false);
     m_sendToHost(response);
-    LOG_DEBUG(QString("CommandHandler: Read Screen response sent (%1 bytes, attrs=%2)")
-        .arg(response.size()).arg(includeAttributes));
+    LOG_DEBUG(QString("CommandHandler: Read Screen response sent (%1 bytes, extended attrs=%2)")
+        .arg(response.size()).arg(includeExtendedAttributes));
 }
 
 QByteArray TN5250CommandHandler::buildReadScreenResponse(bool includeAttributes) {
@@ -864,6 +881,32 @@ QByteArray TN5250CommandHandler::buildReadScreenResponse(bool includeAttributes)
                 response.append(static_cast<char>(ch));
             }
         }
+    }
+    return response;
+}
+
+QByteArray TN5250CommandHandler::buildReadScreenWithExtendedAttributesResponse() {
+    if (!m_displayWidget || !m_displayWidget->screenBuffer())
+        return {};
+
+    const auto *screen = m_displayWidget->screenBuffer();
+    QByteArray response;
+    for (int row = 0; row < screen->rows(); ++row) {
+        QByteArray line;
+        qsizetype sizeWithoutTrailingNulls = 0;
+        for (int col = 0; col < screen->cols(); ++col) {
+            const auto &cell = screen->cell(row, col);
+            const uint8_t byte = cell.attributes.markerByte ? cell.attributes.markerByte : cell.character;
+            const auto before = line.size();
+            appendExtendedAttributes(line, 0x10, cell.extended);
+            const bool hasAttributes = line.size() != before;
+            line.append(static_cast<char>(byte));
+            if (byte || hasAttributes)
+                sizeWithoutTrailingNulls = line.size();
+        }
+        line.truncate(sizeWithoutTrailingNulls);
+        response.append(line);
+        response.append(static_cast<char>(0xFF)); // End of row
     }
     return response;
 }
@@ -1024,7 +1067,8 @@ QByteArray TN5250CommandHandler::buildQueryResponse() {
     // 46..48 reserved
     resp[49] = 0x01;                          // Controller/display capability
     resp[50] = 0x11;
-    // 51..52 reserved; 53..54 enhanced user interface levels: none;
+    resp[51] = 0x05;                          // Extended primary and seven foreground colors in DP mode
+    // 52 no ideographic/bidi capability; 53..54 enhanced user interface levels: none;
     // 55..60 reserved
 
     return resp;
