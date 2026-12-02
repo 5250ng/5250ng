@@ -496,10 +496,12 @@ void TestCommandHandlerSoh::testMaskBitMapping() {
                 QVERIFY(!Q5250ScreenWidget::aidSendsNoFieldData(mask, other));
         }
     }
-    // Enter, Roll Up, Help and Clear always send data
     const uint8_t all[3] = {0xFF, 0xFF, 0xFF};
-    for (uint8_t aid : {uint8_t(0xF1), uint8_t(0xF5), uint8_t(0xF3), uint8_t(0xBD)})
+    for (uint8_t aid : {uint8_t(0xF1), uint8_t(0xF5)})
         QVERIFY(!Q5250ScreenWidget::aidSendsNoFieldData(all, aid));
+    const uint8_t none[3] = {0, 0, 0};
+    for (uint8_t aid : {uint8_t(0xF3), uint8_t(0xF6), uint8_t(0xBD)})
+        QVERIFY(Q5250ScreenWidget::aidSendsNoFieldData(none, aid));
 }
 
 namespace {

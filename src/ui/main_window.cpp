@@ -851,6 +851,14 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     Qt::QueuedConnection, Q_ARG(QByteArray, data));
             }
         });
+    // RFC 1205 Help in Error State uses the HLP bit and a No-Op GDS record.
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::operatorHelpRequested, this,
+        [session](const QByteArray &packedErrorCode) {
+            if (session->worker) {
+                QMetaObject::invokeMethod(session->worker, "sendGDS", Qt::QueuedConnection,
+                    Q_ARG(uint8_t, 0x01), Q_ARG(uint8_t, 0x00), Q_ARG(QByteArray, packedErrorCode));
+            }
+        });
     // Attention key - telnet-level GDS(flags=0x40)
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::attentionRequested, this,
         [session]() {

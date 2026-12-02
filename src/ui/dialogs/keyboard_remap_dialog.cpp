@@ -287,9 +287,10 @@ QString KeyboardRemapDialog::shadowingPrompt(const QWidget *window, const KeyCho
     const QKeySequence sequence(QKeyCombination(chord.modifiers, Qt::Key(chord.key)));
     const QString name = chord.toString();
     const QString target = KeyboardMapping::actionName(action);
-    // The screen handles the platform Paste and Copy keys before it looks at
-    // the mapping (Q5250ScreenWidget::keyPressEvent)
-    if (QKeySequence::keyBindings(QKeySequence::Paste).contains(sequence))
+    // The alternate platform Paste chord remains available for terminal Dup.
+    const bool dupOnShiftInsert = chord.key == Qt::Key_Insert && chord.modifiers == Qt::ShiftModifier
+        && action == MappedAction::Dup;
+    if (!dupOnShiftInsert && QKeySequence::keyBindings(QKeySequence::Paste).contains(sequence))
         return tr("%1 is the Paste shortcut. The 5250 screen pastes on %1 before it "
                   "checks key bindings, so %1 will not do \"%2\".\n\nBind it anyway?")
             .arg(name, target);
