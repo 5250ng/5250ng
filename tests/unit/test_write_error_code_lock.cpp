@@ -73,6 +73,30 @@ class TestWriteErrorCodeLock : public QObject {
         QCOMPARE(screen->cell(4, 9).character, before);
     }
 
+    void hostRefreshPreservesOperatorHelpAndNewMessageLine() {
+        m_widget->setKeyboardState(KeyboardState::Unlocked);
+        m_widget->moveCursor(0, 0);
+        m_widget->dispatchCharacter('A');
+        QCOMPARE(m_widget->operatorErrorCode(), 5);
+        auto *screen = m_widget->screenBuffer();
+
+        // Write a new host message at the bottom-left without unlocking.
+        m_handler->onControlCharactersReceived(0x00, 0x00);
+        m_handler->handleRawScreenData(QByteArray::fromHex("111801c2"));
+        QCOMPARE(m_widget->keyboardState(), KeyboardState::ErrorLocked);
+        QCOMPARE(m_widget->operatorErrorCode(), 5);
+        QCOMPARE(screen->character(23, 3), uint8_t(0xF5));
+
+        QSignalSpy help(m_widget, &Q5250ScreenWidget::operatorHelpRequested);
+        m_widget->dispatchMappedAction(core::MappedAction::Help);
+        QCOMPARE(help.count(), 1);
+        QCOMPARE(help.at(0).at(0).toByteArray(), QByteArray::fromHex("0005"));
+        m_widget->dispatchMappedAction(core::MappedAction::Reset);
+        QCOMPARE(m_widget->keyboardState(), KeyboardState::Unlocked);
+        QCOMPARE(m_widget->operatorErrorCode(), 0);
+        QCOMPARE(screen->character(23, 0), uint8_t(0xC2));
+    }
+
     // The WTD's cursor placement still applies when the error data does
     // not place the cursor: the first input field
     void cursorGoesToFirstFieldWithoutErrorIc() {

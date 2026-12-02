@@ -190,7 +190,8 @@ class Q5250ScreenWidget : public QWidget {
     // bit 0x01 of the third byte (lib5250 tn5250_dbuffer_send_data_for_aid_key).
     static bool aidSendsNoFieldData(const uint8_t mask[3], uint8_t aidByte);
     void saveErrorLine();
-    void restoreLocalErrorLine();
+    void hideOperatorErrorLine();
+    void showOperatorErrorLine();
     int operatorErrorCode() const { return m_operatorErrorCode; }
 
   public slots:
@@ -322,7 +323,9 @@ class Q5250ScreenWidget : public QWidget {
         DigitsOnly = 24
     };
     void raiseOperatorError(OperatorError error);
+    void captureErrorLine();
     void restoreErrorLine();
+    void clearLocalOperatorError();
     void resetOperatorError();
     bool finishFieldInput(const ScreenBuffer::Field &field, const QPoint &cursor);
     void handleFieldExit();

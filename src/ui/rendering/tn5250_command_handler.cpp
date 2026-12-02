@@ -237,7 +237,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     }
 
     if (!data.isEmpty()) {
-        m_displayWidget->restoreLocalErrorLine();
+        m_displayWidget->hideOperatorErrorLine();
         // The application log is available over MCP. Display bytes can
         // contain values marked as non-display by the host.
         logger::Logger::instance()->debug(
@@ -326,6 +326,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     // The decoder emits raw screen data at the end of each presentation record,
     // including records with only control commands and no display stream.
     m_displayWidget->captureHostScreen();
+    m_displayWidget->showOperatorErrorLine();
 }
 
 void TN5250CommandHandler::onClearScreenRequested() {

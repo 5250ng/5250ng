@@ -124,7 +124,7 @@ void Q5250ScreenWidget::setKeyboardState(KeyboardState state) {
             .arg(oldIdx < 4 ? names[oldIdx] : "?")
             .arg(newIdx < 4 ? names[newIdx] : "?"));
         if (state != KeyboardState::ErrorLocked)
-            restoreLocalErrorLine();
+            clearLocalOperatorError();
         if (state == KeyboardState::Locked)
             m_pendingFieldExit = QPoint(-1, -1);
         m_keyboardState = state;

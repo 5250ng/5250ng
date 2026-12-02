@@ -589,6 +589,10 @@ void Q5250ScreenWidget::processKeyEvent(QKeyEvent *event) {
 void Q5250ScreenWidget::saveErrorLine() {
     m_operatorErrorCode = 0;
     m_operatorHelpPending = false;
+    captureErrorLine();
+}
+
+void Q5250ScreenWidget::captureErrorLine() {
     if (!m_screenBuffer || !m_savedErrorLine.isEmpty())
         return;
     m_savedErrorLineRow = m_errorLineRow < 0 || m_errorLineRow >= m_screenBuffer->rows()
@@ -607,14 +611,18 @@ void Q5250ScreenWidget::restoreErrorLine() {
     }
     m_savedErrorLine.clear();
     m_savedErrorLineRow = -1;
-    m_operatorErrorCode = 0;
-    m_operatorHelpPending = false;
     onScreenChanged();
 }
 
-void Q5250ScreenWidget::restoreLocalErrorLine() {
+void Q5250ScreenWidget::hideOperatorErrorLine() {
     if (m_operatorErrorCode != 0)
         restoreErrorLine();
+}
+
+void Q5250ScreenWidget::clearLocalOperatorError() {
+    hideOperatorErrorLine();
+    m_operatorErrorCode = 0;
+    m_operatorHelpPending = false;
 }
 
 void Q5250ScreenWidget::resetOperatorError() {
@@ -626,11 +634,10 @@ void Q5250ScreenWidget::resetOperatorError() {
     updateCursorWidget();
 }
 
-void Q5250ScreenWidget::raiseOperatorError(OperatorError error) {
-    if (!m_screenBuffer || m_keyboardState == KeyboardState::ErrorLocked)
+void Q5250ScreenWidget::showOperatorErrorLine() {
+    if (m_operatorErrorCode == 0 || !m_savedErrorLine.isEmpty())
         return;
-    saveErrorLine();
-    m_operatorErrorCode = static_cast<int>(error);
+    captureErrorLine();
     const QString code = QStringLiteral("%1").arg(m_operatorErrorCode, 4, 10, QLatin1Char('0'));
     CellAttributes attributes;
     attributes.color = 12;
@@ -640,6 +647,13 @@ void Q5250ScreenWidget::raiseOperatorError(OperatorError error) {
                                             : static_cast<uint8_t>(0x40);
         m_screenBuffer->writeChar(row, col, byte, attributes);
     }
+}
+
+void Q5250ScreenWidget::raiseOperatorError(OperatorError error) {
+    if (!m_screenBuffer || m_keyboardState == KeyboardState::ErrorLocked)
+        return;
+    m_operatorErrorCode = static_cast<int>(error);
+    showOperatorErrorLine();
     setKeyboardState(KeyboardState::ErrorLocked);
     m_screenBuffer->setCursorVisible(true);
     updateCursorWidget();
