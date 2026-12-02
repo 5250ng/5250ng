@@ -16,7 +16,7 @@
 
 #include "session_settings_dialog.h"
 #include "ui/themes/terminal_theme_manager.h"
-#include <QtUiStyle/StyledColorDialog.h>
+#include <QColorDialog>
 #include <QtUiStyle/StyledFileDialog.h>
 #include <QtUiStyle/StyledInputDialog.h>
 #include <QtUiStyle/StyledMessageBox.h>
@@ -671,8 +671,12 @@ void SessionSettingsDialog::onColorSwatchClicked() {
     QPushButton *btn = qobject_cast<QPushButton *>(sender());
     if (!btn) return;
 
-    QColor current = swatchColor(btn);
-    QColor selected = qt_ui_style::StyledColorDialog::getColor(current, this, "Select Color", true);
+    QColorDialog::ColorDialogOptions options = QColorDialog::ShowAlphaChannel;
+#ifndef Q_OS_MACOS
+    // Keep the Qt picker and application palette inside a regular system frame.
+    options |= QColorDialog::DontUseNativeDialog;
+#endif
+    const QColor selected = QColorDialog::getColor(swatchColor(btn), this, tr("Select Color"), options);
     if (selected.isValid()) {
         setSwatchColor(btn, selected);
         onThemePropertyChanged();

@@ -17,8 +17,10 @@
 #include "ui/dialogs/session_settings_dialog.h"
 #include "ui/themes/terminal_theme_manager.h"
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QLabel>
 #include <QPushButton>
+#include <QTimer>
 #include <QtTest/QtTest>
 
 // The Settings 5250 Theme page describes how Save updates open
@@ -114,6 +116,41 @@ class TestThemePageNote : public QObject {
         QVERIFY(!editor.currentTheme().hruleColor.isValid());
         QCOMPARE(rule->property("swatchColor").value<QColor>(), builtIn.hruleColor);
     }
+
+#ifndef Q_OS_MACOS
+    void colorPickerUsesASystemFrameAndPreservesAlpha() {
+        SessionSettingsDialog editor;
+        auto *swatch = editor.findChild<QPushButton *>(QStringLiteral("selBg"));
+        QVERIFY(swatch);
+        const QColor accepted(34, 74, 120, 80);
+        bool framed = false;
+        bool usesQtPicker = false;
+        QTimer::singleShot(0, &editor, [&] {
+            for (auto *dialog : editor.findChildren<QDialog *>()) {
+                if (!dialog->isWindow() || !dialog->isVisible()) continue;
+                auto *picker = qobject_cast<QColorDialog *>(dialog);
+                if (!picker) {
+                    dialog->reject();
+                    return;
+                }
+                framed = !picker->windowFlags().testFlag(Qt::FramelessWindowHint);
+                usesQtPicker = picker->testOption(QColorDialog::DontUseNativeDialog);
+                picker->setCurrentColor(accepted);
+                picker->accept();
+                return;
+            }
+        });
+        QTimer::singleShot(2000, &editor, [&] {
+            for (auto *dialog : editor.findChildren<QDialog *>()) {
+                if (dialog->isWindow()) dialog->reject();
+            }
+        });
+        swatch->click();
+        QVERIFY(framed);
+        QVERIFY(usesQtPicker);
+        QCOMPARE(editor.currentTheme().selectionBackground, accepted);
+    }
+#endif
 
     void standaloneDialogHasNoNote() {
         SessionSettingsDialog dialog;
