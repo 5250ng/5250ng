@@ -95,6 +95,7 @@ class Q5250ScreenWidget : public QWidget {
     bool importHistoryJson(const QString &path, QString &error);
     bool isViewingHistory() const { return m_historyIndex >= 0; }
     int historyIndex() const { return m_historyIndex; }
+    bool canBrowseHistoryBack() const;
     void historyBack();
     void historyForward();
     void viewHistoryScreen(int index);
@@ -126,6 +127,7 @@ class Q5250ScreenWidget : public QWidget {
 
     // Display configuration
     void setScreenSize(int rows, int cols);
+    void resetReplayScreen(int rows, int cols);
     int screenRows() const { return m_screenBuffer->rows(); }
     int screenCols() const { return m_screenBuffer->cols(); }
 
@@ -154,6 +156,8 @@ class Q5250ScreenWidget : public QWidget {
     bool isCursorEnabled() const { return m_cursorEnabled; }
     void setSelectionEnabled(bool enabled) { m_selectionEnabled = enabled; update(); }
     bool isSelectionEnabled() const { return m_selectionEnabled; }
+
+    QRect cursorCellRect() const;
 
     // Read-only mode (blocks user keyboard/mouse input except copy)
     // MCP-injected input bypasses read-only when m_mcpInjecting is set.

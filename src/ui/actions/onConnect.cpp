@@ -30,3 +30,18 @@ void MainWindow::onConnect() {
         fillSessionsCombo(m_emptyOpenCombo, "(Open saved session)");
     }
 }
+
+void MainWindow::onEditSavedSessions() {
+    ConnectDialog dialog(this);
+    QString name;
+    if (m_activeIndex >= 0 && m_activeIndex < m_sessions.size()) {
+        const auto *session = m_sessions[m_activeIndex];
+        if (!session->mcpControlled && !session->config.isReplay())
+            name = session->config.name();
+    }
+    dialog.prepareToEditSavedSessions(name);
+    dialog.exec();
+
+    if (m_emptyOpenCombo)
+        fillSessionsCombo(m_emptyOpenCombo, "(Open saved session)");
+}

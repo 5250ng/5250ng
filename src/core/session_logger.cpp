@@ -90,7 +90,12 @@ void SessionLogger::logScreenTransition(const QString &screenText, int rows, int
 
     // Write screen content row by row
     for (int r = 0; r < rows && r * cols < screenText.size(); ++r) {
-        m_stream << screenText.mid(r * cols, cols) << Qt::endl;
+        QString line = screenText.mid(r * cols, cols);
+        for (auto &character : line) {
+            if (!character.isPrint())
+                character = QLatin1Char(' ');
+        }
+        m_stream << line << Qt::endl;
     }
 }
 

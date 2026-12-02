@@ -41,18 +41,6 @@ void MainWindow::setupMenuBar() {
 
     // File menu
     QMenu *fileMenu = bar->addMenu("&File");
-    m_connectAction =
-        fileMenu->addAction("&Connect...", this, &MainWindow::onConnect);
-    m_connectAction->setShortcut(QKeySequence::New);
-    m_disconnectAction =
-        fileMenu->addAction("&Disconnect", this, &MainWindow::onDisconnect);
-    m_disconnectAction->setEnabled(false);
-    m_reconnectAction =
-        fileMenu->addAction("&Reconnect", this, &MainWindow::onReconnect);
-    m_reconnectAction->setEnabled(false);
-    fileMenu->addSeparator();
-    fileMenu->addAction("Replay Session from &PCAP...", this, &MainWindow::onReplayPcap);
-    fileMenu->addSeparator();
     QAction *settingsAction =
         fileMenu->addAction("&Settings...", this, &MainWindow::onOpenSettings);
     settingsAction->setMenuRole(QAction::PreferencesRole);
@@ -62,16 +50,6 @@ void MainWindow::setupMenuBar() {
     m_mcpEnableAction = mcpMenu->addAction("&Enabled", this, &MainWindow::onMcpToggleEnabled);
     m_mcpEnableAction->setCheckable(true);
     m_mcpEnableAction->setChecked(false); // Updated in MainWindow constructor after config load
-    m_mcpReadOnlyAction = mcpMenu->addAction("&Read-Only Screen", this, [this]() {
-        if (m_displayWidget) {
-            bool readOnly = !m_displayWidget->isReadOnly();
-            m_displayWidget->setReadOnly(readOnly);
-            m_mcpReadOnlyAction->setChecked(readOnly);
-        }
-    });
-    m_mcpReadOnlyAction->setCheckable(true);
-    m_mcpReadOnlyAction->setChecked(false);
-    mcpMenu->addSeparator();
     mcpMenu->addAction("Show &Logs...", this, &MainWindow::onMcpShowLogs);
     fileMenu->addSeparator();
     m_exitAction = fileMenu->addAction("E&xit", this, &QWidget::close);
@@ -93,12 +71,33 @@ void MainWindow::setupMenuBar() {
 
     // Session menu
     QMenu *sessionMenu = bar->addMenu("&Session");
-    QAction *newSessionAction =
-        sessionMenu->addAction("&New", this, &MainWindow::onNewSession);
-    newSessionAction->setShortcut(QKeySequence::AddTab);
+    QAction *connectAction = sessionMenu->addAction("&Connect...", this, &MainWindow::onConnect);
+    auto connectShortcuts = QKeySequence::keyBindings(QKeySequence::New);
+    connectShortcuts.append(QKeySequence::keyBindings(QKeySequence::AddTab));
+    connectAction->setShortcuts(connectShortcuts);
+    sessionMenu->addAction("Edit Saved &Sessions...", this, &MainWindow::onEditSavedSessions);
+    sessionMenu->addAction("Replay Session from &PCAP...", this, &MainWindow::onReplayPcap);
+    sessionMenu->addSeparator();
+    m_disconnectAction =
+        sessionMenu->addAction("&Disconnect", this, &MainWindow::onDisconnect);
+    m_disconnectAction->setEnabled(false);
+    m_reconnectAction =
+        sessionMenu->addAction("&Reconnect", this, &MainWindow::onReconnect);
+    m_reconnectAction->setEnabled(false);
     m_duplicateAction =
         sessionMenu->addAction("&Duplicate Session", this, &MainWindow::onDuplicateSession);
     m_duplicateAction->setEnabled(false);
+    m_mcpReadOnlyAction = sessionMenu->addAction("&Read-Only Screen", this, [this]() {
+        if (m_displayWidget) {
+            bool readOnly = !m_displayWidget->isReadOnly();
+            m_displayWidget->setReadOnly(readOnly);
+            m_mcpReadOnlyAction->setChecked(readOnly);
+            persistViewOption(&session::SessionViewOptions::readOnly, readOnly);
+        }
+    });
+    m_mcpReadOnlyAction->setCheckable(true);
+    m_mcpReadOnlyAction->setEnabled(false);
+    sessionMenu->addSeparator();
     m_saveSessionAction =
         sessionMenu->addAction("&Save Session", this, &MainWindow::onSaveSession);
     m_saveSessionAction->setEnabled(false);
@@ -128,13 +127,34 @@ void MainWindow::setupMenuBar() {
     m_hotspotsAction = viewMenu->addAction("&Hotspots", this, &MainWindow::onToggleHotspots);
     m_hotspotsAction->setCheckable(true);
     viewMenu->addSeparator();
+    auto addZoomAction = [this, viewMenu](const QString &label, const char *name,
+                                          int steps) {
+        QAction *action = viewMenu->addAction(label, this, [this, steps]() {
+            if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
+                return;
+            adjustTerminalZoom(m_sessions[m_activeIndex], steps);
+        });
+        action->setObjectName(QString::fromLatin1(name));
+        action->setEnabled(false);
+        return action;
+    };
+    m_terminalZoomInAction = addZoomAction(tr("Zoom &In"), "terminalZoomIn", 1);
+    m_terminalZoomOutAction = addZoomAction(tr("Zoom &Out"), "terminalZoomOut", -1);
+    m_terminalZoomResetAction = addZoomAction(tr("&Reset Zoom"), "terminalZoomReset", 0);
+    viewMenu->addSeparator();
     m_agentPanelAction = viewMenu->addAction("&Agent Panel", this, &MainWindow::onToggleAgentPanel);
     m_agentPanelAction->setCheckable(true);
     m_agentPanelAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A));
     viewMenu->addSeparator();
-    viewMenu->addAction("History &Back", this, &MainWindow::onHistoryBack);
-    viewMenu->addAction("History &Forward", this, &MainWindow::onHistoryForward);
-    viewMenu->addAction("&Exit History", this, &MainWindow::onHistoryExit);
+    m_historyBackAction = viewMenu->addAction("History &Back", this, &MainWindow::onHistoryBack);
+    m_historyBackAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_PageUp));
+    m_historyBackAction->setEnabled(false);
+    m_historyForwardAction = viewMenu->addAction("History &Forward", this, &MainWindow::onHistoryForward);
+    m_historyForwardAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_PageDown));
+    m_historyForwardAction->setEnabled(false);
+    m_historyExitAction = viewMenu->addAction("&Exit History", this, &MainWindow::onHistoryExit);
+    m_historyExitAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_H));
+    m_historyExitAction->setEnabled(false);
     m_historyExportAction = viewMenu->addAction("Export History...", this, &MainWindow::onExportHistory);
     m_historyExportAction->setEnabled(false);
     m_historyImportAction = viewMenu->addAction("Import History...", this, &MainWindow::onImportHistory);

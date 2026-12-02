@@ -16,20 +16,25 @@
 
 #include "agent/providers/openai_provider.h"
 #include "agent/tool_definitions.h"
+#include "mcp/McpHttpParser.h"
 #include "mcp/McpServer.h"
 #include "session/config.h"
 #include "session/manager.h"
 #include "ui/main_window.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include "../unit/mcp_test_transport.h"
 
 #include <QApplication>
 #include <QFile>
+#include <QInputDialog>
+#include <QJsonDocument>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 #include <QtTest/QtTest>
 
 // Keep the real provider's conversation state while capturing tool results locally.
@@ -162,9 +167,34 @@ class TestReconnectKeepsTab : public QObject {
         auto *tabs = window->findChild<QTabWidget *>();
         QVERIFY(tabs);
         QCOMPARE(tabs->count(), 2);
-        tabs->setTabText(0, QStringLiteral("Renamed")); // as Rename does
+        const QString tabLabel = QStringLiteral("reconnect-first-visual-label");
+        QString renameTitle;
+        QTimer::singleShot(0, window, [&] {
+            auto *dialog = window->findChild<QInputDialog *>();
+            if (!dialog) return;
+            renameTitle = dialog->windowTitle();
+            dialog->setTextValue(tabLabel);
+            dialog->accept();
+        });
+        QVERIFY(QMetaObject::invokeMethod(window, "onRenameTabRequested", Q_ARG(int, 0)));
+        QCOMPARE(renameTitle, QStringLiteral("Rename Tab"));
+        QCOMPARE(tabs->tabText(0), tabLabel);
         QWidget *second = tabs->widget(1);
         tabs->setCurrentIndex(0);
+        auto *display = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(display);
+        display->setReadOnly(true);
+        display->setShowCursorRules(true);
+        display->setShowFieldProtection(true);
+        display->setShowInputFields(true);
+        display->setShowCellGrid(true);
+        display->setHotspotsEnabled(false);
+        core::ScreenSnapshot archived;
+        archived.cellData = "pre-reconnect screen";
+        archived.rows = 24;
+        archived.cols = 80;
+        display->screenHistory()->push(archived);
+
         auto *panel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
         QVERIFY(panel);
         panel->show();
@@ -182,9 +212,19 @@ class TestReconnectKeepsTab : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(connections, 3, 15000);
 
         QCOMPARE(tabs->count(), 2);
-        QCOMPARE(tabs->tabText(0), QStringLiteral("Renamed"));
+        QCOMPARE(tabs->tabText(0), tabLabel);
         QCOMPARE(tabs->widget(1), second); // the other tab did not move
         QCOMPARE(tabs->currentIndex(), 0);
+        auto *reopenedDisplay = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(reopenedDisplay);
+        QVERIFY(reopenedDisplay->isReadOnly());
+        QVERIFY(reopenedDisplay->showCursorRules());
+        QVERIFY(reopenedDisplay->showFieldProtection());
+        QVERIFY(reopenedDisplay->showInputFields());
+        QVERIFY(reopenedDisplay->showCellGrid());
+        QVERIFY(!reopenedDisplay->hotspotsEnabled());
+        QVERIFY(!reopenedDisplay->screenHistory()->search(QStringLiteral("pre-reconnect screen")).isEmpty());
+        QVERIFY(!reopenedDisplay->isViewingHistory());
         auto *reopenedPanel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
         QCOMPARE(reopenedPanel, panel);
         QVERIFY(!reopenedPanel->isHidden());
@@ -194,6 +234,11 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(provider->results.first().toolCallId, call.id);
         QVERIFY(!provider->results.first().success);
         QVERIFY(provider->results.first().output.contains("reconnected"));
+
+        session::SessionManager sessions;
+        session::SessionConfig saved;
+        QVERIFY(sessions.loadSession(QStringLiteral("reconnect-first"), saved));
+        QVERIFY(!sessions.loadSession(tabLabel, saved));
 
         QTest::qWait(200); // let the closed tab finish its deferred teardown
         delete window;
@@ -232,6 +277,9 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->count(), 2);
         QVERIFY(tabs->tabToolTip(1).contains(QStringLiteral("mcp-reconnect-id")));
         tabs->setCurrentIndex(1);
+        auto *display = tabs->widget(1)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(display && display->isReadOnly());
+        display->setReadOnly(false);
 
         QVERIFY(QMetaObject::invokeMethod(window, "onReconnect"));
         QTRY_COMPARE_WITH_TIMEOUT(connections, 3, 15000);
@@ -239,9 +287,156 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->count(), 2);
         QCOMPARE(tabs->currentIndex(), 1);
         QVERIFY(tabs->tabToolTip(1).contains(QStringLiteral("mcp-reconnect-id")));
+        auto *reopenedDisplay = tabs->widget(1)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(reopenedDisplay && !reopenedDisplay->isReadOnly());
 
         QTest::qWait(200);
         delete window;
+    }
+
+    void mcpCreateWaitsForNegotiationIndependentlyAndPreservesRequestOrder() {
+        MainWindow window;
+        auto *mcp = window.findChild<mcp::McpServer *>();
+        QVERIFY(mcp);
+        mcp->stop();
+        QVERIFY(mcp->start(0));
+        const auto firstClient = mcp_test::initialize(*mcp);
+        const auto secondClient = mcp_test::initialize(*mcp);
+        QVERIFY(!firstClient.isEmpty() && !secondClient.isEmpty());
+
+        auto create = [](int id, quint16 port, int seconds) {
+            return QJsonDocument(QJsonObject{
+                {"jsonrpc", "2.0"}, {"id", id}, {"method", "tools/call"},
+                {"params", QJsonObject{
+                    {"name", "create_session"},
+                    {"arguments", QJsonObject{{"hostname", "127.0.0.1"}, {"port", port},
+                                               {"await_ready_seconds", seconds}}},
+                }},
+            }).toJson(QJsonDocument::Compact);
+        };
+        auto outcome = [](const QJsonObject &rpc) {
+            return rpc.value("result").toObject().value("_meta").toObject()
+                       .value("5250ng/connection").toObject();
+        };
+        auto post = [mcp](const QByteArray &client, const QByteArray &body) {
+            return "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                + mcp_test::requestHeaders(*mcp, client)
+                + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body;
+        };
+        auto body = [](QByteArray &message) {
+            const auto headerEnd = message.indexOf("\r\n\r\n");
+            if (headerEnd < 0)
+                return QJsonDocument();
+            const auto bodySize = mcp_test::headerValue(message.left(headerEnd), "Content-Length").toInt();
+            const auto responseSize = headerEnd + 4 + bodySize;
+            if (message.size() < responseSize)
+                return QJsonDocument();
+            const auto doc = QJsonDocument::fromJson(message.mid(headerEnd + 4, bodySize));
+            message.remove(0, responseSize);
+            return doc;
+        };
+        const QByteArray ping = R"({"jsonrpc":"2.0","id":4,"method":"ping"})";
+        const QByteArray notify = R"({"jsonrpc":"2.0","method":"notifications/ignored"})";
+        const QString padding(2 * mcp::McpHttpParser::kMaxHeaderSize, QLatin1Char('x'));
+        const QByteArray pipelinedPing = QJsonDocument(QJsonObject{
+            {"jsonrpc", "2.0"}, {"id", 5}, {"method", "ping"},
+            {"params", QJsonObject{{"padding", padding}}},
+        }).toJson(QJsonDocument::Compact);
+        QTcpServer stalledHost;
+        QVERIFY(stalledHost.listen(QHostAddress::LocalHost, 0));
+        QTcpSocket slowClient;
+        slowClient.connectToHost(QHostAddress::LocalHost, mcp->port());
+        QVERIFY(slowClient.waitForConnected(5000));
+        slowClient.write(post(firstClient, "[" + create(1, stalledHost.serverPort(), 2)
+                                          + "," + notify + "," + ping + "]")
+                         + post(firstClient, pipelinedPing));
+        QTRY_VERIFY(stalledHost.hasPendingConnections());
+        auto *stalled = stalledHost.nextPendingConnection();
+        QVERIFY(stalled);
+        QTcpSocket *acceptedPeer = nullptr;
+        for (auto *peer : mcp->findChildren<QTcpSocket *>()) {
+            if (peer->peerPort() == slowClient.localPort())
+                acceptedPeer = peer;
+        }
+        QVERIFY(acceptedPeer);
+        QCOMPARE(acceptedPeer->readBufferSize(), mcp::McpHttpParser::kMaxHeaderSize);
+
+        QTcpServer readyHost;
+        QVERIFY(readyHost.listen(QHostAddress::LocalHost, 0));
+        connect(&readyHost, &QTcpServer::newConnection, this, [&readyHost] {
+            readyHost.nextPendingConnection()->write(
+                QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+        });
+        QByteArray fastMessage = mcp_test::post(*mcp, create(2, readyHost.serverPort(), 5), secondClient);
+        const auto ready = outcome(body(fastMessage).object());
+        QCOMPARE(ready.value("status").toString(), QStringLiteral("ready"));
+        QVERIFY(ready.value("ready").toBool());
+        QCOMPARE(ready.value("port").toInt(), readyHost.serverPort());
+        QCOMPARE(slowClient.bytesAvailable(), qint64(0));
+
+        QTRY_VERIFY_WITH_TIMEOUT(slowClient.bytesAvailable() > 0, 4000);
+        QByteArray slowMessage;
+        auto readReply = [&](QJsonDocument &reply) {
+            if (reply.isNull()) {
+                slowMessage += slowClient.readAll();
+                reply = body(slowMessage);
+            }
+            return !reply.isNull();
+        };
+        QJsonDocument batch;
+        QTRY_VERIFY(readReply(batch));
+        QCOMPARE(batch.array().size(), 2);
+        const auto timeout = outcome(batch.array().at(0).toObject());
+        QCOMPARE(timeout.value("status").toString(), QStringLiteral("timeout"));
+        QCOMPARE(timeout.value("state").toString(), QStringLiteral("negotiating"));
+        QVERIFY(!timeout.value("ready").toBool());
+        QVERIFY(!timeout.value("session_id").toString().isEmpty());
+        QVERIFY(timeout.value("session_id") != ready.value("session_id"));
+        QCOMPARE(batch.array().at(1).toObject().value("id").toInt(), 4);
+        QJsonDocument pipelinedReply;
+        QTRY_VERIFY(readReply(pipelinedReply));
+        QCOMPARE(pipelinedReply.object().value("id").toInt(), 5);
+
+        QTcpServer failingHost;
+        QVERIFY(failingHost.listen(QHostAddress::LocalHost, 0));
+        connect(&failingHost, &QTcpServer::newConnection, this, [&failingHost] {
+            failingHost.nextPendingConnection()->abort();
+        });
+        QByteArray failureMessage = mcp_test::post(*mcp, create(3, failingHost.serverPort(), 5), secondClient);
+        const auto failedRpc = body(failureMessage).object();
+        const auto failure = outcome(failedRpc);
+        QVERIFY(failedRpc.value("result").toObject().value("isError").toBool());
+        QCOMPARE(failure.value("status").toString(), QStringLiteral("failed"));
+        QVERIFY(!failure.value("error").toString().isEmpty());
+        QVERIFY(failure.value("session_id") != ready.value("session_id"));
+
+        const QByteArray list = R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_sessions"}})";
+        QByteArray listMessage = mcp_test::post(*mcp, list, firstClient);
+        const auto sessions = body(listMessage).object().value("result").toObject()
+                                  .value("_meta").toObject().value("5250ng/connections").toArray();
+        QHash<QString, QJsonObject> byId;
+        for (const auto &session : sessions)
+            byId.insert(session.toObject().value("session_id").toString(), session.toObject());
+        QCOMPARE(byId.size(), 3);
+        QCOMPARE(byId.value(timeout.value("session_id").toString()).value("state"), timeout.value("state"));
+        QCOMPARE(byId.value(failure.value("session_id").toString()).value("error"), failure.value("error"));
+
+        QTcpServer disconnectHost;
+        QVERIFY(disconnectHost.listen(QHostAddress::LocalHost, 0));
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        connect(&disconnectHost, &QTcpServer::newConnection, &window, [&] {
+            disconnectHost.nextPendingConnection();
+            tabs->setCurrentIndex(tabs->count() - 1);
+            QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
+        });
+        QByteArray stoppedMessage = mcp_test::post(*mcp, create(6, disconnectHost.serverPort(), 15), firstClient);
+        const auto stoppedRpc = body(stoppedMessage).object();
+        const auto stopped = outcome(stoppedRpc);
+        QVERIFY(stoppedRpc.value("result").toObject().value("isError").toBool());
+        QCOMPARE(stopped.value("status").toString(), QStringLiteral("disconnected"));
+        QCOMPARE(stopped.value("state").toString(), QStringLiteral("disconnected"));
+        QCOMPARE(stopped.value("error").toString(), QStringLiteral("Disconnected by user."));
     }
 };
 
