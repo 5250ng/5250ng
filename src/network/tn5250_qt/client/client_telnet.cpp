@@ -315,7 +315,8 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
         }
         break;
 
-    case TelnetOption::NEW_ENVIRON:
+    case TelnetOption::NEW_ENVIRON: {
+        bool includeUser = data.size() <= 1;
         // Handle NEW_ENVIRON subnegotiation (RFC 1572 / RFC 4777)
         // Server may send:
         // - IAC SB NEW_ENVIRON SEND (0x01) [USERVAR name]... IAC SE
@@ -355,6 +356,9 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
                             rawName.append(static_cast<char>(nb));
                             nameEnd++;
                         }
+                        if (sb == 0x00 && (rawName.isEmpty() || rawName == "USER")) {
+                            includeUser = true;
+                        }
                         // Check if this is IBMRSEED with embedded seed bytes
                         QByteArray ibmrseedTag("IBMRSEED");
                         if (rawName.startsWith(ibmrseedTag) &&
@@ -386,7 +390,8 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
                 );
             }
         } else if (data.isEmpty()) {
-            // Empty subnegotiation also means "send your environment"
+            // Empty subnegotiation also means "send your environment".
+            m_serverSeed.clear();
             logger::Logger::instance()->debug("[TN5250->Client]: NEW_ENVIRON requested "
                                               "by server (empty subnegotiation)");
         }
@@ -395,8 +400,9 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
         // DEVNAME as sent before the real SEND arrives. A SEND is answered
         // even without DO NEW-ENVIRON first, as tn5250j does.
         if (data.isEmpty() || static_cast<uint8_t>(data[0]) == 0x01)
-            sendNewEnviron();
+            sendNewEnviron(includeUser);
         break;
+    }
 
     case TelnetOption::NEGOTIATE_ABOUT_WINDOW_SIZE:
         // Handle window size subnegotiation
@@ -483,7 +489,8 @@ void TN5250Client::sendRawData(const QByteArray &data) {
     escaped.append(static_cast<uint8_t>(TelnetCommand::IAC));
     escaped.append(static_cast<uint8_t>(TelnetCommand::EOR));
 
-    m_socket->write(escaped);
+    if (m_socket->write(escaped) == escaped.size())
+        emit applicationBytesQueued(data.size());
 }
 
 void TN5250Client::sendGDS(uint8_t flagsHi, uint8_t opcode, const QByteArray &payload) {

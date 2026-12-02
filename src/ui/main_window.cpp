@@ -771,11 +771,17 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             }
             qt_ui_style::StyledMessageBox::warning(this, "Connection Error", error);
         });
-    // App data: feed this session's parser directly
-    connect(session->worker, &tn5250::session::Worker::appData, this, [this, session](const QByteArray &bytes) {
-        if (session->parser) {
-            session->parser->parseData(bytes);
-        } }, Qt::QueuedConnection);
+    // Live and replay records share the same protocol metadata path.
+    auto receiveRecord = [session](const QByteArray &bytes) {
+        if (!session->parser)
+            return;
+        if (session->sessionLogger)
+            session->sessionLogger->logProtocolData(bytes.size(), true);
+        session->parser->parseData(bytes);
+    };
+    // Closing a tab drains its queued worker deliveries addressed here.
+    connect(session->worker, &tn5250::session::Worker::appData,
+            this, receiveRecord, Qt::QueuedConnection);
     if (auto *controls = session->replayControls) {
         connect(session->worker, &tn5250::session::Worker::replayLoaded, this,
             [session](const core::pcap::ReplaySession &capture) {
@@ -783,7 +789,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     session->replayControls->loadCapture(capture);
             });
         connect(controls, &ui::widgets::QReplayControls::recordReady,
-                session->parser, &tn5250::client::DecoderAdapter::parseData);
+                session->parser, receiveRecord);
         connect(controls, &ui::widgets::QReplayControls::resetRequested, this, [session] {
             session->parser->reset();
             session->commandHandler->resetReplayState();
@@ -922,14 +928,29 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Wire display input - per-session, routes directly to this session's worker
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::inputReady, this,
         [session](const QByteArray &data) {
+            if (session->sessionLogger && data.size() >= 3)
+                session->sessionLogger->logAIDKey(
+                    QStringLiteral("0x%1").arg(static_cast<uint8_t>(data[2]), 2, 16, QLatin1Char('0')));
             if (session->worker) {
                 QMetaObject::invokeMethod(session->worker, "sendInput",
                     Qt::QueuedConnection, Q_ARG(QByteArray, data));
             }
         });
+    // RFC 1205 Help in Error State uses the HLP bit and a No-Op GDS record.
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::operatorHelpRequested, this,
+        [session](const QByteArray &packedErrorCode) {
+            if (session->sessionLogger)
+                session->sessionLogger->logAIDKey(QStringLiteral("Error Help"));
+            if (session->worker) {
+                QMetaObject::invokeMethod(session->worker, "sendGDS", Qt::QueuedConnection,
+                    Q_ARG(uint8_t, 0x01), Q_ARG(uint8_t, 0x00), Q_ARG(QByteArray, packedErrorCode));
+            }
+        });
     // Attention key - telnet-level GDS(flags=0x40)
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::attentionRequested, this,
         [session]() {
+            if (session->sessionLogger)
+                session->sessionLogger->logAIDKey(QStringLiteral("Attention"));
             if (session->worker) {
                 QMetaObject::invokeMethod(session->worker, "sendAttention",
                     Qt::QueuedConnection);
@@ -938,6 +959,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // System Request - telnet-level GDS(flags=0x04)
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::systemRequestRequested, this,
         [session]() {
+            if (session->sessionLogger)
+                session->sessionLogger->logAIDKey(QStringLiteral("System Request"));
             if (session->worker) {
                 QMetaObject::invokeMethod(session->worker, "sendSystemRequest",
                     Qt::QueuedConnection);
@@ -1041,6 +1064,14 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Create per-session macro recorder and session logger
     session->macroRecorder = new core::MacroRecorder(session->container);
     session->sessionLogger = new core::SessionLogger(session->container);
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::displayedScreenRecorded,
+            session->sessionLogger, &core::SessionLogger::logScreenTransition);
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::sessionKeyUsed,
+            session->sessionLogger, &core::SessionLogger::logKeystroke);
+    connect(session->worker, &tn5250::session::Worker::applicationBytesQueued,
+            session->sessionLogger, [logger = session->sessionLogger](qsizetype bytes) {
+                logger->logProtocolData(bytes, false);
+            });
     // Reconnect keeps a running log going, appending to the same file
     if (reopened && !reopened->logPath.isEmpty())
         session->sessionLogger->start(reopened->logPath, reopened->logVerbosity);

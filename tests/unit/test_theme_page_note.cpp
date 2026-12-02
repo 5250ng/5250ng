@@ -15,8 +15,12 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "ui/dialogs/session_settings_dialog.h"
+#include "ui/themes/terminal_theme_manager.h"
+#include <QCheckBox>
+#include <QColorDialog>
 #include <QLabel>
 #include <QPushButton>
+#include <QTimer>
 #include <QtTest/QtTest>
 
 // The Settings 5250 Theme page describes how Save updates open
@@ -39,6 +43,114 @@ class TestThemePageNote : public QObject {
             if (b->text() == QStringLiteral("Apply"))
                 QVERIFY(!b->isVisible());
     }
+
+    void themeEditsKeepAutomaticColorsUnset() {
+        using ui::themes::TerminalTheme;
+        TerminalTheme theme;
+        theme.id = QStringLiteral("derived-color-test");
+        theme.colorGreen = QColor("#225533");
+        theme.colorYellow = QColor("#cc8800");
+        theme.footerMacroColor = QColor("#2040c0");
+        SessionSettingsDialog editor;
+        editor.setTheme(theme);
+
+        auto *rule = editor.findChild<QPushButton *>(QStringLiteral("hruleColor"));
+        auto *keyboard = editor.findChild<QPushButton *>(QStringLiteral("footerKbd"));
+        auto *ruleOverride = editor.findChild<QCheckBox *>(QStringLiteral("hruleColorOverride"));
+        QVERIFY(rule && keyboard && ruleOverride);
+        QCOMPARE(rule->property("swatchColor").value<QColor>(), theme.colorGreen);
+        QCOMPARE(keyboard->property("swatchColor").value<QColor>(), theme.colorYellow);
+        QCOMPARE(editor.currentTheme().footerMacroColor, theme.footerMacroColor);
+        QVERIFY(!editor.currentTheme().hruleColor.isValid());
+        QVERIFY(!editor.currentTheme().footerKbdStateColor.isValid());
+        QVERIFY(!editor.currentTheme().toJson().contains("hrule"));
+
+        ruleOverride->setChecked(true);
+        QCOMPARE(editor.currentTheme().hruleColor, theme.colorGreen);
+        ruleOverride->setChecked(false);
+        QVERIFY(!editor.currentTheme().hruleColor.isValid());
+
+        theme.colorGreen = QColor("#448855");
+        editor.setTheme(theme);
+        QCOMPARE(rule->property("swatchColor").value<QColor>(), theme.colorGreen);
+        QVERIFY(!editor.currentTheme().hruleColor.isValid());
+    }
+
+    void editingChildPreservesInheritedColorAndParent() {
+        using namespace ui::themes;
+        auto &manager = TerminalThemeManager::instance();
+        TerminalTheme parent;
+        parent.id = QStringLiteral("derived-color-test-parent");
+        parent.footerSystemNameColor = QColor("#116688");
+        TerminalTheme child;
+        child.id = QStringLiteral("derived-color-test-child");
+        child.parentThemeId = parent.id;
+        manager.registerTheme(parent);
+        manager.registerTheme(child);
+
+        SessionSettingsDialog editor;
+        editor.setTheme(manager.resolvedTheme(child.id));
+        const auto collected = editor.currentTheme();
+        QCOMPARE(collected.parentThemeId, parent.id);
+        QVERIFY(!collected.footerSystemNameColor.isValid());
+        auto *swatch = editor.findChild<QPushButton *>(QStringLiteral("footerSys"));
+        QVERIFY(swatch);
+        QCOMPARE(swatch->property("swatchColor").value<QColor>(), parent.footerSystemNameColor);
+    }
+
+    void builtInOverrideFallsBackToTheOriginalWhenEdited() {
+        using namespace ui::themes;
+        auto &manager = TerminalThemeManager::instance();
+        TerminalTheme builtIn;
+        builtIn.id = QStringLiteral("derived-color-test-builtin");
+        builtIn.builtin = true;
+        builtIn.hruleColor = QColor("#a00000");
+        manager.registerTheme(builtIn);
+        SessionSettingsDialog editor;
+        editor.setTheme(builtIn);
+        auto *rule = editor.findChild<QPushButton *>(QStringLiteral("hruleColor"));
+        auto *overrideColor = editor.findChild<QCheckBox *>(QStringLiteral("hruleColorOverride"));
+        QVERIFY(rule && overrideColor);
+        QVERIFY(overrideColor->isChecked());
+        overrideColor->setChecked(false);
+        QVERIFY(!editor.currentTheme().hruleColor.isValid());
+        QCOMPARE(rule->property("swatchColor").value<QColor>(), builtIn.hruleColor);
+    }
+
+#ifndef Q_OS_MACOS
+    void colorPickerUsesASystemFrameAndPreservesAlpha() {
+        SessionSettingsDialog editor;
+        auto *swatch = editor.findChild<QPushButton *>(QStringLiteral("selBg"));
+        QVERIFY(swatch);
+        const QColor accepted(34, 74, 120, 80);
+        bool framed = false;
+        bool usesQtPicker = false;
+        QTimer::singleShot(0, &editor, [&] {
+            for (auto *dialog : editor.findChildren<QDialog *>()) {
+                if (!dialog->isWindow() || !dialog->isVisible()) continue;
+                auto *picker = qobject_cast<QColorDialog *>(dialog);
+                if (!picker) {
+                    dialog->reject();
+                    return;
+                }
+                framed = !picker->windowFlags().testFlag(Qt::FramelessWindowHint);
+                usesQtPicker = picker->testOption(QColorDialog::DontUseNativeDialog);
+                picker->setCurrentColor(accepted);
+                picker->accept();
+                return;
+            }
+        });
+        QTimer::singleShot(2000, &editor, [&] {
+            for (auto *dialog : editor.findChildren<QDialog *>()) {
+                if (dialog->isWindow()) dialog->reject();
+            }
+        });
+        swatch->click();
+        QVERIFY(framed);
+        QVERIFY(usesQtPicker);
+        QCOMPARE(editor.currentTheme().selectionBackground, accepted);
+    }
+#endif
 
     void standaloneDialogHasNoNote() {
         SessionSettingsDialog dialog;

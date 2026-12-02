@@ -128,6 +128,7 @@ class TN5250Client : public QObject {
     void connected();
     void disconnected();
     void dataReceived(const QByteArray &data);
+    void applicationBytesQueued(qsizetype bytes);
     void errorOccurred(const QString &error);
     void stateChanged(ConnectionState state);
 
@@ -158,7 +159,7 @@ class TN5250Client : public QObject {
     // TN5250 handshake
     void performHandshake();
     void sendDeviceName();
-    void sendNewEnviron();
+    void sendNewEnviron(bool includeUser);
     void processHandshakeData(const QByteArray &data);
     void checkHandshakeComplete();
 

@@ -75,6 +75,8 @@ void Worker::createClientAndConnect() {
     connect(m_client, &tn5250::client::TN5250Client::errorOccurred, this, &Worker::onClientError);
     connect(m_client, &tn5250::client::TN5250Client::stateChanged, this, &Worker::onClientStateChanged);
     connect(m_client, &tn5250::client::TN5250Client::dataReceived, this, &Worker::onClientData, Qt::QueuedConnection);
+    connect(m_client, &tn5250::client::TN5250Client::applicationBytesQueued,
+            this, &Worker::applicationBytesQueued);
 
     logger::Logger::instance()->debug(
         QString("Session worker connecting to %1:%2 (TLS=%3)")
