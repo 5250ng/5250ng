@@ -456,8 +456,11 @@ class TestMenuCheckState : public QObject {
             QVERIFY(!pf24->isVisible() && !showPF24->isChecked());
             window.addToolBar(Qt::LeftToolBarArea, bar);
             QCOMPARE(window.toolBarArea(bar), Qt::LeftToolBarArea);
+            auto *disconnect = action(window, "&Disconnect");
+            QVERIFY(disconnect && disconnect->isEnabled());
             QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
-            QTRY_VERIFY(!enter->isEnabled());
+            QTRY_VERIFY(!disconnect->isEnabled());
+            QVERIFY(!enter->isEnabled());
             QVERIFY(window.close());
         }
 
