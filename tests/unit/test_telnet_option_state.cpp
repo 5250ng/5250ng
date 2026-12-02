@@ -174,6 +174,30 @@ class TestTelnetOptionState : public QObject {
         QVERIFY(!reply.contains("mockpass"));
     }
 
+    void autoSignOnChecksUserRequestAndLength() {
+        m_client->setCredentials(QStringLiteral("testuser"), QStringLiteral("mockpass"));
+        m_peer->write(cmd(DO, NEW_ENVIRON));
+        QCOMPARE(readBytes(3), cmd(WILL, NEW_ENVIRON));
+        const QByteArray header = QByteArray() + IAC + SB + NEW_ENVIRON + '\x01';
+        const QByteArray end = QByteArray() + IAC + SE;
+        const QByteArray user = QByteArray() + '\x00' + "USER" + '\x01';
+        m_peer->write(header + '\x03' + "DEVNAME" + end);
+        QByteArray reply = readUntil(end);
+        QVERIFY(reply.contains("DEVNAME"));
+        QVERIFY(!reply.contains(user));
+
+        m_client->setCredentials(QStringLiteral("elevenchars"), QStringLiteral("mockpass"));
+        m_peer->write(header + '\x00' + "USER" + end);
+        reply = readUntil(end);
+        QVERIFY(!reply.contains(user));
+        QVERIFY(!reply.contains("IBMSUBSPW"));
+
+        m_client->setCredentials(QStringLiteral("testuser"), {});
+        m_peer->write(header + '\x00' + "USER" + end);
+        reply = readUntil(end);
+        QVERIFY(reply.contains(user + "TESTUSER"));
+    }
+
     // Issue #446: START_TLS (option 46) is refused both ways. The server's
     // WILL used to get no reply at all, leaving it waiting
     void startTlsIsRefused() {

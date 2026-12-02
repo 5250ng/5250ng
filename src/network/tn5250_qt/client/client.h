@@ -160,7 +160,7 @@ class TN5250Client : public QObject {
     // TN5250 handshake
     void performHandshake();
     void sendDeviceName();
-    void sendNewEnviron();
+    void sendNewEnviron(bool includeUser);
     void processHandshakeData(const QByteArray &data);
     void checkHandshakeComplete();
 

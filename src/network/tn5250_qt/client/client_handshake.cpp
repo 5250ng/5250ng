@@ -18,6 +18,8 @@
 #include "ibmrseed.h"
 #include "logger/logger.h"
 
+#include <algorithm>
+
 namespace tn5250::client {
 
 using telnet::TelnetCommand;
@@ -79,7 +81,7 @@ void TN5250Client::sendDeviceName() {
     }
 }
 
-void TN5250Client::sendNewEnviron() {
+void TN5250Client::sendNewEnviron(bool includeUser) {
     // NEW_ENVIRON subnegotiation per RFC 1572 / RFC 4777
     // A reply can include the well-known USER variable and IBM user variables.
     QByteArray negotiation;
@@ -89,12 +91,16 @@ void TN5250Client::sendNewEnviron() {
     negotiation.append(static_cast<uint8_t>(0x00)); // IS
 
     const QString user = m_username.toUpper();
-    if (!user.isEmpty()) {
+    const bool validUser = includeUser && !user.isEmpty() && user.size() <= 10 &&
+        std::all_of(user.cbegin(), user.cend(), [](QChar character) {
+            return character.unicode() >= 0x21 && character.unicode() <= 0x7e;
+        });
+    if (validUser) {
         // RFC 4777 defines USER as a well-known RFC 1572 variable.
         negotiation.append(static_cast<uint8_t>(0x00)); // VAR
         negotiation.append("USER");
         negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
-        negotiation.append(IBMRSeed::escapeNewEnviron(user.toUtf8()));
+        negotiation.append(IBMRSeed::escapeNewEnviron(user.toLatin1()));
     }
 
     // DEVNAME - virtual device name (empty = server auto-assigns)
@@ -121,7 +127,7 @@ void TN5250Client::sendNewEnviron() {
     bool encrypted = false;
     QByteArray clientSeed;
     core::CodePage cp(m_codePage);
-    if (m_serverSeed.size() == 8 && !user.isEmpty() && !m_password.isEmpty()) {
+    if (m_serverSeed.size() == 8 && validUser && !m_password.isEmpty()) {
         clientSeed = IBMRSeed::generateClientSeed();
         QByteArray pwSub = IBMRSeed::encryptPassword(
             user, m_password, m_serverSeed, clientSeed, cp);
@@ -152,7 +158,7 @@ void TN5250Client::sendNewEnviron() {
         negotiation.append(static_cast<uint8_t>(0x01)); // VALUE
         // Empty value
 
-        if (m_serverSeed.size() == 8) {
+        if (includeUser && m_serverSeed.size() == 8) {
             logger::Logger::instance()->warning(
                 "[TN5250->Client]: Password substitute unavailable; continuing with manual sign-on");
         }
