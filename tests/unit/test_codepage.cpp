@@ -47,6 +47,7 @@ class TestCodePage : public QObject {
     void testIbmAnchors_data();
     void testIbmAnchors();
     void testGraphicRangeRoundTrips();
+    void testRegionalAndEuroPages();
     void testThaiToneMarksEncodeLikeIbm();
     void testNulEncodesToNul();
     void testUnmappableUnicode();
@@ -59,7 +60,7 @@ class TestCodePage : public QObject {
 
 void TestCodePage::testSupportedCodePages() {
     QList<CodePage::ID> pages = CodePage::supportedCodePages();
-    QCOMPARE(pages.size(), 13);
+    QCOMPARE(pages.size(), 30);
     QVERIFY(pages.contains(CodePage::ID::CP037));
     QVERIFY(pages.contains(CodePage::ID::CP273));
     QVERIFY(pages.contains(CodePage::ID::CP500));
@@ -327,6 +328,34 @@ void TestCodePage::testGraphicRangeRoundTrips() {
                                     .arg(int(ch.unicode()), 4, 16, QChar('0'))
                                     .arg(back, 2, 16, QChar('0'))));
         }
+    }
+}
+
+void TestCodePage::testRegionalAndEuroPages() {
+    using ID = CodePage::ID;
+    const struct { ID id; char16_t glyph; const char *keyboard; int charset; } regional[] = {
+        {ID::CP871,  u'\u00DE', "ICB",  697},
+        {ID::CP875,  u'\u0391', "GNB",  925},
+        {ID::CP1025, u'\u0416', "RUB", 1150},
+        {ID::CP1026, u'\u011E', "TKB", 1152},
+        {ID::CP1047, u'[', "USB",  697},
+        {ID::CP1112, u'\u0100', "LVB", 1305},
+        {ID::CP1122, u'\u0160', "ESB", 1307},
+    };
+    for (const auto &row : regional) {
+        const CodePage page(row.id);
+        const uint8_t encoded = page.fromUnicode(QChar(row.glyph));
+        QVERIFY(encoded > 0x40);
+        QCOMPARE(page.toUnicode(encoded), QChar(row.glyph));
+        QCOMPARE(CodePage::keyboardType(row.id), QString::fromLatin1(row.keyboard));
+        QCOMPARE(CodePage::characterSet(row.id), row.charset);
+    }
+    for (int id = 1140; id <= 1149; ++id) {
+        QVERIFY(CodePage::isKnownId(id));
+        const CodePage page(static_cast<ID>(id));
+        const uint8_t euro = page.fromUnicode(QChar(u'\u20AC'));
+        QVERIFY(euro > 0x40);
+        QCOMPARE(page.toUnicode(euro), QChar(u'\u20AC'));
     }
 }
 

@@ -93,6 +93,19 @@ PcCommandPolicy pcCommandPolicyFromString(const QString &s) {
 
 } // namespace
 
+void SessionConfig::setDeviceType(const QString &type) {
+    // Older profiles could select models whose double-byte presentation
+    // space is unsupported. Keep their 24x80 color/mono terminal choice.
+    const QString model = type.trimmed();
+    if (model.compare(QStringLiteral("IBM-5555-C01"), Qt::CaseInsensitive) == 0) {
+        m_deviceType = QStringLiteral("IBM-3179-2");
+    } else if (model.compare(QStringLiteral("IBM-5555-B01"), Qt::CaseInsensitive) == 0) {
+        m_deviceType = QStringLiteral("IBM-5291-1");
+    } else {
+        m_deviceType = type;
+    }
+}
+
 QJsonObject SessionConfig::toJson() const {
     QJsonObject json;
     json["name"] = m_name;
@@ -217,10 +230,10 @@ bool SessionConfig::fromJson(const QJsonObject &json) {
         m_allowInvalidCertificates = false;
     }
     if (json.contains("deviceType") && json["deviceType"].isString()) {
-        m_deviceType = json["deviceType"].toString();
+        setDeviceType(json["deviceType"].toString());
     } else if (json.contains("deviceName") && json["deviceName"].isString()) {
         // Backward compat: old configs stored the device type in "deviceName"
-        m_deviceType = json["deviceName"].toString();
+        setDeviceType(json["deviceName"].toString());
     }
     if (json.contains("deviceName") && json["deviceName"].isString()
         && json.contains("deviceType")) {

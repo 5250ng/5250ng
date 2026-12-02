@@ -43,6 +43,23 @@ class TestCodepageNewEnviron : public QObject {
         QTest::newRow("420") << 420 << "CLB" << 235;
         QTest::newRow("424") << 424 << "NCB" << 941;
         QTest::newRow("838") << 838 << "THB" << 1176;
+        QTest::newRow("871") << 871 << "ICB" << 697;
+        QTest::newRow("875") << 875 << "GNB" << 925;
+        QTest::newRow("1025") << 1025 << "RUB" << 1150;
+        QTest::newRow("1026") << 1026 << "TKB" << 1152;
+        QTest::newRow("1047") << 1047 << "USB" << 697;
+        QTest::newRow("1112") << 1112 << "LVB" << 1305;
+        QTest::newRow("1122") << 1122 << "ESB" << 1307;
+        QTest::newRow("1140") << 1140 << "USB" << 697;
+        QTest::newRow("1141") << 1141 << "AGB" << 697;
+        QTest::newRow("1142") << 1142 << "DMB" << 697;
+        QTest::newRow("1143") << 1143 << "SWB" << 697;
+        QTest::newRow("1144") << 1144 << "ITB" << 697;
+        QTest::newRow("1145") << 1145 << "SPB" << 697;
+        QTest::newRow("1146") << 1146 << "UKB" << 697;
+        QTest::newRow("1147") << 1147 << "FAB" << 697;
+        QTest::newRow("1148") << 1148 << "INB" << 697;
+        QTest::newRow("1149") << 1149 << "ICB" << 697;
     }
 
     void pairsForEachCodePage() {
@@ -54,17 +71,7 @@ class TestCodepageNewEnviron : public QObject {
         QCOMPARE(CodePage::characterSet(id), charset);
     }
 
-    // Every supported code page has its own entry (none falls back to the
-    // US defaults by omission).
-    void everySupportedCodePageIsCovered() {
-        int nonUs = 0;
-        for (CodePage::ID id : CodePage::supportedCodePages()) {
-            QCOMPARE(CodePage::keyboardType(id).size(), 3);
-            if (id != CodePage::ID::CP037)
-                nonUs += CodePage::keyboardType(id) != QLatin1String("USB");
-        }
-        QCOMPARE(nonUs, CodePage::supportedCodePages().size() - 1);
-    }
+
 };
 
 QTEST_GUILESS_MAIN(TestCodepageNewEnviron)

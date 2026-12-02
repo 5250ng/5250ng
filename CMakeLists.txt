@@ -41,6 +41,27 @@ endif()
 # Build options
 option(BUILD_TESTS "Build unit and integration tests" ON)
 
+option(REGENERATE_CODEPAGE_TABLES "Generate SBCS tables from ICU during the build" OFF)
+if(REGENERATE_CODEPAGE_TABLES)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    find_program(UCONV_EXECUTABLE uconv)
+    find_program(ICONV_EXECUTABLE iconv)
+    if(NOT UCONV_EXECUTABLE OR NOT ICONV_EXECUTABLE)
+        message(FATAL_ERROR "Regenerating code pages requires ICU uconv and iconv")
+    endif()
+    set(CODEPAGE_TABLE_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/generated/codepage_tables.inc")
+    add_custom_command(
+        OUTPUT "${CODEPAGE_TABLE_INCLUDE}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_codepage_tables.py"
+                --output "${CODEPAGE_TABLE_INCLUDE}"
+                --uconv "${UCONV_EXECUTABLE}" --iconv "${ICONV_EXECUTABLE}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_codepage_tables.py"
+        VERBATIM
+    )
+    add_compile_definitions(GENERATED_CODEPAGE_TABLES="${CODEPAGE_TABLE_INCLUDE}")
+endif()
+
 # Keep release bundles runnable on currently supported Intel and Apple Silicon
 # Macs.  Callers can override this when targeting a different deployment
 # baseline.
@@ -117,6 +138,7 @@ set(CORE_SOURCES
     src/core/ebcdic.cpp
     src/core/ebcdic.h
     src/core/codepage.cpp
+    ${CODEPAGE_TABLE_INCLUDE}
     src/core/codepage.h
     src/core/aid_key_map.h
     src/core/keyboard_encoder.cpp

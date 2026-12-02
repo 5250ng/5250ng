@@ -19,7 +19,11 @@
 
 namespace core {
 
+#ifdef GENERATED_CODEPAGE_TABLES
+#include GENERATED_CODEPAGE_TABLES
+#else
 #include "codepage_tables.inc"
+#endif
 
 CodePage::CodePage(ID id) : m_id(id) {
     // Initialize control character range (0x00-0x3F) - same for all code pages
@@ -44,6 +48,23 @@ CodePage::CodePage(ID id) : m_id(id) {
     case ID::CP420: loadGraphicRange(kCP420); break;
     case ID::CP424: loadGraphicRange(kCP424); break;
     case ID::CP838: loadGraphicRange(kCP838); break;
+    case ID::CP871: loadGraphicRange(kCP871); break;
+    case ID::CP875: loadGraphicRange(kCP875); break;
+    case ID::CP1025: loadGraphicRange(kCP1025); break;
+    case ID::CP1026: loadGraphicRange(kCP1026); break;
+    case ID::CP1047: loadGraphicRange(kCP1047); break;
+    case ID::CP1112: loadGraphicRange(kCP1112); break;
+    case ID::CP1122: loadGraphicRange(kCP1122); break;
+    case ID::CP1140: loadGraphicRange(kCP1140); break;
+    case ID::CP1141: loadGraphicRange(kCP1141); break;
+    case ID::CP1142: loadGraphicRange(kCP1142); break;
+    case ID::CP1143: loadGraphicRange(kCP1143); break;
+    case ID::CP1144: loadGraphicRange(kCP1144); break;
+    case ID::CP1145: loadGraphicRange(kCP1145); break;
+    case ID::CP1146: loadGraphicRange(kCP1146); break;
+    case ID::CP1147: loadGraphicRange(kCP1147); break;
+    case ID::CP1148: loadGraphicRange(kCP1148); break;
+    case ID::CP1149: loadGraphicRange(kCP1149); break;
     }
 }
 
@@ -64,6 +85,23 @@ QString CodePage::codepageName(ID id) {
     case ID::CP420: return "420 - Arabic";
     case ID::CP424: return "424 - Hebrew";
     case ID::CP838: return "838 - Thai";
+    case ID::CP871: return "871 - Icelandic";
+    case ID::CP875: return "875 - Greek";
+    case ID::CP1025: return "1025 - Multilingual Cyrillic";
+    case ID::CP1026: return "1026 - Turkish";
+    case ID::CP1047: return "1047 - Open Systems Latin-1";
+    case ID::CP1112: return "1112 - Latvian/Lithuanian";
+    case ID::CP1122: return "1122 - Estonian";
+    case ID::CP1140: return "1140 - US/Canada (Euro)";
+    case ID::CP1141: return "1141 - Germany/Austria (Euro)";
+    case ID::CP1142: return "1142 - Denmark/Norway (Euro)";
+    case ID::CP1143: return "1143 - Finland/Sweden (Euro)";
+    case ID::CP1144: return "1144 - Italy (Euro)";
+    case ID::CP1145: return "1145 - Spain/Latin America (Euro)";
+    case ID::CP1146: return "1146 - United Kingdom (Euro)";
+    case ID::CP1147: return "1147 - France (Euro)";
+    case ID::CP1148: return "1148 - International (Euro)";
+    case ID::CP1149: return "1149 - Icelandic (Euro)";
     }
     return "Unknown";
 }
@@ -85,6 +123,23 @@ QString CodePage::keyboardType(ID id) {
     case ID::CP420: return QStringLiteral("CLB");
     case ID::CP424: return QStringLiteral("NCB");
     case ID::CP838: return QStringLiteral("THB");
+    case ID::CP871: return QStringLiteral("ICB");
+    case ID::CP875: return QStringLiteral("GNB");
+    case ID::CP1025: return QStringLiteral("RUB");
+    case ID::CP1026: return QStringLiteral("TKB");
+    case ID::CP1047: return QStringLiteral("USB");
+    case ID::CP1112: return QStringLiteral("LVB");
+    case ID::CP1122: return QStringLiteral("ESB");
+    case ID::CP1140: return QStringLiteral("USB");
+    case ID::CP1141: return QStringLiteral("AGB");
+    case ID::CP1142: return QStringLiteral("DMB");
+    case ID::CP1143: return QStringLiteral("SWB");
+    case ID::CP1144: return QStringLiteral("ITB");
+    case ID::CP1145: return QStringLiteral("SPB");
+    case ID::CP1146: return QStringLiteral("UKB");
+    case ID::CP1147: return QStringLiteral("FAB");
+    case ID::CP1148: return QStringLiteral("INB");
+    case ID::CP1149: return QStringLiteral("ICB");
     }
     return QStringLiteral("USB");
 }
@@ -95,6 +150,11 @@ int CodePage::characterSet(ID id) {
     case ID::CP420: return 235;  // Arabic
     case ID::CP424: return 941;  // Hebrew
     case ID::CP838: return 1176; // Thai
+    case ID::CP875: return 925; // Greek
+    case ID::CP1025: return 1150; // Multilingual Cyrillic
+    case ID::CP1026: return 1152; // Turkish
+    case ID::CP1112: return 1305; // Latvian/Lithuanian
+    case ID::CP1122: return 1307; // Estonian
     default:        return 697;  // Latin-1
     }
 }
@@ -103,7 +163,10 @@ QList<CodePage::ID> CodePage::supportedCodePages() {
     return {
         ID::CP037, ID::CP273, ID::CP277, ID::CP278,
         ID::CP280, ID::CP284, ID::CP285, ID::CP297, ID::CP500,
-        ID::CP870, ID::CP420, ID::CP424, ID::CP838
+        ID::CP870, ID::CP420, ID::CP424, ID::CP838,
+        ID::CP871, ID::CP875, ID::CP1025, ID::CP1026, ID::CP1047, ID::CP1112, ID::CP1122,
+        ID::CP1140, ID::CP1141, ID::CP1142, ID::CP1143, ID::CP1144,
+        ID::CP1145, ID::CP1146, ID::CP1147, ID::CP1148, ID::CP1149
     };
 }
 
