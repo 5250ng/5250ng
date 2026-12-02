@@ -642,7 +642,9 @@ bool isDisplayCommand(quint8 code) {
     case CC_READ_MDT_FIELDS:
     case CC_READ_IMMEDIATE:
     case CC_READ_SCREEN:
-    case CC_READ_SCREEN_ALT:
+    case CC_READ_SCREEN_EXT_ATTR:
+    case CC_READ_SCREEN_TO_PRINT:
+    case CC_READ_SCREEN_TO_PRINT_EXT_ATTR:
     case CC_WRITE_STRUCTURED_FIELD:
         return true;
     default:

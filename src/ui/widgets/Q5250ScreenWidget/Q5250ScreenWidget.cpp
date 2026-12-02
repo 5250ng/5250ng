@@ -430,10 +430,11 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter) {
             const ScreenCell &cell = buffer->cell(row, col);
             if (cell.attributes.underline && !cell.attributes.nonDisplay) {
                 int runStart = col;
-                QColor ulColor = getColorForCode(cell.attributes.color);
+                const uint8_t colorCode = cell.attributes.color;
+                QColor ulColor = getColorForCode(colorCode);
                 while (col < cols) {
                     const ScreenCell &c = buffer->cell(row, col);
-                    if (!c.attributes.underline || c.attributes.nonDisplay)
+                    if (!c.attributes.underline || c.attributes.nonDisplay || c.attributes.color != colorCode)
                         break;
                     ++col;
                 }

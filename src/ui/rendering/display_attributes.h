@@ -20,6 +20,11 @@
 
 namespace ui::rendering {
 
+constexpr uint8_t kExtendedPrimary = 0x01;
+constexpr uint8_t kExtendedForeground = 0x03;
+constexpr uint8_t kExtendedIdeographic = 0x05;
+constexpr uint8_t kNormalExtendedAttribute = 0x80;
+
 // IBM 3179-2 full color attribute table (SA21-9247-6, Table 2-3)
 // Attribute byte format: 001X XXXX (0x20-0x3F), indexed by (attrByte & 0x1F)
 //
