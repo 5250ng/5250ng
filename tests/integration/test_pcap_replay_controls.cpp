@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QDataStream>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QLabel>
@@ -161,36 +162,31 @@ class TestPcapReplayControls : public QObject {
 
         MainWindow window;
         window.show();
-        QTimer interact;
-        bool configured = false;
-        connect(&interact, &QTimer::timeout, &window, [&] {
-            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog)
-                return;
-            if (auto *file = qobject_cast<QFileDialog *>(dialog)) {
-                file->selectFile(path);
-                QMetaObject::invokeMethod(file, "accept");
-            } else if (auto *streams = dialog->findChild<QComboBox *>("replayStream")) {
-                auto *codePage = dialog->findChild<QComboBox *>("replayCodePage");
-                auto *geometry = dialog->findChild<QComboBox *>("replayGeometry");
-                if (streams->count() == 2 && codePage && geometry) {
-                    streams->setCurrentIndex(1);
-                    codePage->setCurrentIndex(codePage->findData(500));
-                    geometry->setCurrentIndex(2);
-                    configured = true;
-                }
-                dialog->accept();
-            }
-        });
-        interact.start(10);
-        QTimer::singleShot(5000, &window, [] {
-            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
-                dialog->reject();
-        });
         QVERIFY(QMetaObject::invokeMethod(&window, "onReplayPcap"));
         QVERIFY(QMetaObject::invokeMethod(&window, "onReplayPcap"));
-        QTRY_VERIFY(configured);
-        interact.stop();
+        QCOMPARE(window.findChildren<QFileDialog *>().size(), 1);
+        auto *picker = window.findChild<QFileDialog *>();
+        QVERIFY(picker);
+        picker->setDirectory(directory.path());
+        picker->selectFile(QStringLiteral("streams.pcap"));
+        QTRY_COMPARE(picker->selectedFiles(), QStringList{path});
+        auto *fileButtons = picker->findChild<QDialogButtonBox *>();
+        QVERIFY(fileButtons && fileButtons->button(QDialogButtonBox::Open));
+        QTRY_VERIFY(fileButtons->button(QDialogButtonBox::Open)->isEnabled());
+        fileButtons->button(QDialogButtonBox::Open)->click();
+
+        QTRY_VERIFY(window.findChild<QComboBox *>("replayStream"));
+        auto *streams = window.findChild<QComboBox *>("replayStream");
+        auto *dialog = qobject_cast<QDialog *>(streams->window());
+        QVERIFY(dialog && dialog->isVisible());
+        QCOMPARE(streams->count(), 2);
+        auto *codePage = dialog->findChild<QComboBox *>("replayCodePage");
+        auto *geometry = dialog->findChild<QComboBox *>("replayGeometry");
+        QVERIFY(codePage && geometry);
+        streams->setCurrentIndex(1);
+        codePage->setCurrentIndex(codePage->findData(500));
+        geometry->setCurrentIndex(2);
+        dialog->accept();
         auto *tabs = window.findChild<QTabWidget *>();
         QTRY_COMPARE(tabs->count(), 1);
         auto *replay = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
