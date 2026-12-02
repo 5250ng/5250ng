@@ -724,8 +724,10 @@ session::SessionConfig ConnectDialog::getSessionConfig() const {
     config.setStartupScriptPath(m_currentConfig.startupScriptPath());
     // Match & Replace has no field here: keep the loaded session's rules,
     // or Connect and Save would drop them (#462)
+    config.setTerminalZoomPercent(m_currentConfig.terminalZoomPercent());
     config.setMatchReplaceEnabled(m_currentConfig.matchReplaceEnabled());
     config.setMatchReplaceRules(m_currentConfig.matchReplaceRules());
+    config.setViewOptions(m_currentConfig.viewOptions());
     config.setStartupScriptLinked(m_scriptLinkedCheck->isChecked());
     config.setStartupScriptTrigger(static_cast<session::StartupScriptTrigger>(
         m_scriptTriggerCombo->currentData().toInt()));
@@ -744,6 +746,18 @@ session::SessionConfig ConnectDialog::getSessionConfig() const {
 void ConnectDialog::setSessionConfig(const session::SessionConfig &config) {
     m_currentConfig = config;
     updateUI();
+}
+
+void ConnectDialog::prepareToEditSavedSessions(const QString &preferredName) {
+    setWindowTitle("Edit Saved Sessions");
+    m_connectButton->hide();
+    m_cancelButton->setText("Close");
+    m_cancelButton->setDefault(true);
+    const int preferred = m_sessionCombo->findText(preferredName);
+    if (preferred > 0)
+        m_sessionCombo->setCurrentIndex(preferred);
+    else if (m_sessionCombo->count() > 1)
+        m_sessionCombo->setCurrentIndex(1);
 }
 
 void ConnectDialog::loadSession(const QString &sessionName) {

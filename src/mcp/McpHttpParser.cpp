@@ -127,6 +127,10 @@ bool McpHttpParser::feed(const QByteArray &data) {
             const QString value = QString::fromLatin1(trimOws(line.mid(colon + 1)));
             if (key == QLatin1String("content-length") && m_request.headers.contains(key))
                 return fail(400, QStringLiteral("Repeated Content-Length header"));
+            if (key == QLatin1String("mcp-session-id") && m_request.headers.contains(key))
+                return fail(400, QStringLiteral("Repeated Mcp-Session-Id header"));
+            if (key == QLatin1String("authorization") && m_request.headers.contains(key))
+                return fail(400, QStringLiteral("Repeated Authorization header"));
             m_request.headers[key] = value;
         }
 

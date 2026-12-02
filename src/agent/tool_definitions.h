@@ -356,13 +356,15 @@ inline QJsonObject toolLoginSchema() {
 
 // create_session — create a new MCP-controlled TN5250 session
 inline const QString kToolCreateSession = QStringLiteral("create_session");
+inline constexpr int kMaxCreateSessionWaitSeconds = 60;
 
 inline const QString kToolCreateSessionDescription = QStringLiteral(
     "Create a new TN5250 terminal session and connect to an AS/400 host. "
     "Returns a session_id that must be used in subsequent tool calls to "
     "target this session. The session appears as a read-only tab in the UI. "
     "It returns once the tab exists, while the connection is still being "
-    "opened: poll read_screen until the host's screen appears. "
+    "opened. To wait for TN5250 negotiation to finish or fail, pass "
+    "await_ready_seconds. Use list_sessions to check the connection state. "
     "Pass either hostname, or profile with the name of a saved session from "
     "list_saved_sessions: the saved session's settings are used and its "
     "saved credentials sign the session on (encrypted sign-on, or login "
@@ -396,12 +398,21 @@ inline QJsonObject toolCreateSessionSchema() {
         "list_saved_sessions). Its connection settings and saved credentials "
         "are used; port, useTLS and deviceType are ignored.";
 
+    QJsonObject waitProp;
+    waitProp["type"] = "integer";
+    waitProp["description"] = "Maximum wait for a ready or failed connection. "
+                              "Omit or use 0 to return when the tab opens.";
+    waitProp["minimum"] = 0;
+    waitProp["maximum"] = kMaxCreateSessionWaitSeconds;
+    waitProp["default"] = 0;
+
     QJsonObject properties;
     properties["hostname"] = hostProp;
     properties["profile"] = profileProp;
     properties["port"] = portProp;
     properties["useTLS"] = tlsProp;
     properties["deviceType"] = deviceTypeProp;
+    properties["await_ready_seconds"] = waitProp;
 
     QJsonObject schema;
     schema["type"] = "object";

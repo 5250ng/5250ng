@@ -16,6 +16,7 @@
 
 #include "../dialogs/settings_dialog.h"
 #include "../main_window.h"
+#include "mcp/McpServer.h"
 #include "ui/themes/terminal_theme_manager.h"
 
 using namespace core;
@@ -34,6 +35,7 @@ static QString applyEditedTheme(SettingsDialog &dlg, const ui::themes::TerminalT
 
 void MainWindow::onOpenSettings() {
     SettingsDialog dlg(this);
+    dlg.setMcpBearerToken(m_mcpServer->bearerToken());
 
     // Pre-load the active session's terminal theme into the editor
     if (m_activeIndex >= 0 && m_activeIndex < m_sessions.size()) {

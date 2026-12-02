@@ -50,6 +50,7 @@ class ConnectDialog : public qt_ui_style::BaseFramelessDialog {
     // Get/set session configuration
     session::SessionConfig getSessionConfig() const;
     void setSessionConfig(const session::SessionConfig &config);
+    void prepareToEditSavedSessions(const QString &preferredName);
 
     // Session management
     void loadSession(const QString &sessionName);

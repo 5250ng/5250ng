@@ -21,7 +21,6 @@
 #include "logger/logger.h"
 #include "tn5250/protocol_constants.h"
 #include "ui/dialogs/pc_command_confirm_dialog.h"
-#include "utils/hex/hex.h"
 #include <QApplication>
 #include <algorithm>
 #include <vector>
@@ -249,15 +248,12 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     }
 
     if (!data.isEmpty()) {
+        m_displayWidget->hideOperatorErrorLine();
+        // The application log is available over MCP. Display bytes can
+        // contain values marked as non-display by the host.
         logger::Logger::instance()->debug(
             QString("CommandHandler: Handling raw screen data - %1 bytes")
                 .arg(data.size()));
-        std::vector<uint8_t> dumpBuf(reinterpret_cast<const uint8_t *>(data.constData()),
-                                      reinterpret_cast<const uint8_t *>(data.constData()) + data.size());
-        std::vector<std::string> hexLines = utils::hex::hexdump(dumpBuf);
-        for (const std::string &line : hexLines) {
-            logger::Logger::instance()->debug(QString::fromStdString(line));
-        }
 
         QByteArray graphicsData = data;
         if (!m_gddmDecoder.recognizes(data)) {
@@ -312,8 +308,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
                     QString("CommandHandler: 5292 graphics block %1: %2")
                         .arg(m_gddmDecoder.blockCount()).arg(graphics.warning));
             }
-            // One greppable line per block, carrying enough to reconstruct what
-            // the decoder saw and what it decided.
+            // Report the decoder's result without recording the graphics content.
             logger::Logger::instance()->debug(
                 QString("CommandHandler: 5292 block=%1 bytes=%2 mode=%3 display=%4 "
                         "lastOrder=0x%5 aid=0x%6%7")
@@ -324,11 +319,6 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
                     .arg(m_gddmDecoder.lastOrder(), 2, 16, QChar('0'))
                     .arg(aid, 2, 16, QChar('0'))
                     .arg(graphics.pacingSuppressed ? " suppressed=1" : ""));
-            if (graphics.error) {
-                logger::Logger::instance()->debug(
-                    QString("CommandHandler: 5292 raw block: %1")
-                        .arg(QString::fromLatin1(m_gddmDecoder.lastBlock().toHex())));
-            }
         } else if (m_renderer) {
             m_renderer->render(data);
         }
@@ -347,6 +337,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     // The decoder emits raw screen data at the end of each presentation record,
     // including records with only control commands and no display stream.
     m_displayWidget->captureHostScreen();
+    m_displayWidget->showOperatorErrorLine();
 }
 
 void TN5250CommandHandler::onClearScreenRequested() {
@@ -364,14 +355,15 @@ void TN5250CommandHandler::onClearScreenRequested() {
     // CMD_CLEAR_UNIT semantics): the host uses it to leave 132-column
     // mode, so the buffer geometry must follow or the session stays
     // stuck at 27x132 (issue #213).  setScreenSize() clears the buffer.
-    m_displayWidget->setScreenSize(24, 80);
+    const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(80, 24);
+    m_displayWidget->setScreenSize(size.height(), size.width());
     m_displayWidget->screenBuffer()->notifyCursor();
     m_displayWidget->setCursorBlinkRate(0);
 }
 
 void TN5250CommandHandler::onKeyboardUnlockRequested() {
     logger::Logger::instance()->debug("CommandHandler: Keyboard unlock requested by host");
-    if (m_displayWidget && m_displayWidget->isVisible()) {
+    if (!m_replayMode && m_displayWidget && m_displayWidget->isVisible()) {
         m_displayWidget->setFocus();
     }
 }
@@ -435,6 +427,7 @@ void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2)
     }
 
     if (nullNonBypass) {
+        m_displayWidget->hideOperatorErrorLine();
         for (const auto &field : screen->fields()) {
             if (!field.protected_field && !field.bypass) {
                 int addr = field.startRow * screen->cols() + field.startCol;
@@ -528,7 +521,7 @@ void TN5250CommandHandler::processDeferredCC2(uint8_t cc2) {
                 }
             }
         }
-        if (m_displayWidget->isVisible())
+        if (!m_replayMode && m_displayWidget->isVisible())
             m_displayWidget->setFocus();
     }
     // 0x10: Turn on cursor blink (cursor visible and blinking)
@@ -580,6 +573,7 @@ void TN5250CommandHandler::onRollRequested(uint8_t topRow, uint8_t botRow,
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
         return;
     }
+    m_displayWidget->hideOperatorErrorLine();
     auto *screen = m_displayWidget->screenBuffer();
     const auto &cells = screen->cells();
     const bool hasExtendedAttributes = std::any_of(cells.cbegin(), cells.cend(), [](const auto &cell) {
@@ -588,6 +582,7 @@ void TN5250CommandHandler::onRollRequested(uint8_t topRow, uint8_t botRow,
     screen->scrollRegion(topRow, botRow, lines, up);
     if (m_renderer && hasExtendedAttributes)
         m_renderer->resolveDisplayAttributes();
+    m_displayWidget->showOperatorErrorLine();
     logger::Logger::instance()->debug(
         QString("CommandHandler: Roll %1 rows=%2-%3 lines=%4")
             .arg(up ? "up" : "down").arg(topRow).arg(botRow).arg(lines));
@@ -601,11 +596,7 @@ void TN5250CommandHandler::onWriteErrorCode(const QByteArray &errorData) {
     int errRow = m_displayWidget->errorLineRow();
     if (errRow < 0 || errRow >= screen->rows()) errRow = screen->rows() - 1;
 
-    QVector<ui::widgets::ScreenCell> savedLine;
-    for (int c = 0; c < screen->cols(); ++c) {
-        savedLine.append(screen->cell(errRow, c));
-    }
-    m_displayWidget->setSavedErrorLine(savedLine);
+    m_displayWidget->saveErrorLine();
 
     for (int c = 0; c < screen->cols(); ++c) {
         screen->writeChar(errRow, c, 0x40);
@@ -763,7 +754,8 @@ void TN5250CommandHandler::onClearScreenAlternateRequested() {
     }
     m_displayWidget->clearICAddress();
     m_displayWidget->setCmdKeyMask(0, 0, 0);
-    m_displayWidget->setScreenSize(27, 132);
+    const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(132, 27);
+    m_displayWidget->setScreenSize(size.height(), size.width());
     if (m_displayWidget->screenBuffer()) {
         m_displayWidget->screenBuffer()->clear();
     }
@@ -821,9 +813,23 @@ void TN5250CommandHandler::onInviteReceived() {
     // Invite unlocks the keyboard for user input
     m_displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
     m_displayWidget->setCursorBlinkRate(250);
-    if (m_displayWidget->isVisible())
+    if (!m_replayMode && m_displayWidget->isVisible())
         m_displayWidget->setFocus();
     LOG_DEBUG("CommandHandler: Invite received - keyboard unlocked");
+}
+
+void TN5250CommandHandler::setReplayMode(const QSize &geometryOverride) {
+    m_replayMode = true;
+    m_replayGeometryOverride = geometryOverride;
+    m_pcCommandPolicy = session::PcCommandPolicy::Deny;
+}
+
+void TN5250CommandHandler::resetReplayState() {
+    m_gddmDecoder = Gddm5292Decoder();
+    m_pendingCC2 = 0;
+    m_errorCodeAfterCC2 = false;
+    m_errorCodeSetCursor = false;
+    m_readType = 0;
 }
 
 void TN5250CommandHandler::onCancelInviteReceived() {

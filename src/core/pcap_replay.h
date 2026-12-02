@@ -17,16 +17,16 @@
 #pragma once
 
 #include <QByteArray>
+#include <QMetaType>
 #include <QString>
 #include <QVector>
 #include <cstdint>
 
 namespace core::pcap {
 
-// One host→client TN5250 GDS record extracted from a capture. The telnet
-// layer (IAC negotiation, subnegotiations, IAC IAC escaping, IAC EOR record
-// terminators) has already been removed: `data` is exactly what the live
-// client would emit via TN5250Client::dataReceived for one record.
+// One host→client EOR frame (which may contain several GDS records), or the
+// application data left after the last EOR in the capture. Telnet commands
+// have been stripped and IAC data has been unescaped.
 struct ReplayRecord {
     qint64 timestampUsec = 0; // capture timestamp of the packet that completed the record
     QByteArray data;          // raw GDS record bytes
@@ -45,6 +45,9 @@ struct ReplaySession {
     QVector<ReplayGap> gaps;
     QString serverEndpoint; // "address:port" of the AS/400 side
     QString clientEndpoint; // "address:port" of the terminal side
+    QString deviceType;     // TERMINAL-TYPE IS, when captured
+    int codePage = 0;        // NEW-ENVIRON CODEPAGE, or 0 when unknown
+    bool incompleteCapture = false; // packet truncation or incomplete container tail
 };
 
 // Loads a TN5250 session from a packet capture.
@@ -69,6 +72,12 @@ class PcapReplayLoader {
 
     // Same as loadFile but operates on an in-memory capture image.
     static bool loadData(const QByteArray &data, ReplaySession *out, QString *error);
+
+    // Enumerates replayable streams in the same preference order as loadFile.
+    static bool loadAllFile(const QString &path, QVector<ReplaySession> *out, QString *error);
+    static bool loadAllData(const QByteArray &data, QVector<ReplaySession> *out, QString *error);
 };
 
 } // namespace core::pcap
+
+Q_DECLARE_METATYPE(core::pcap::ReplaySession)
