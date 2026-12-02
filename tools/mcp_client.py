@@ -528,9 +528,12 @@ class Client5250:
             args["path"] = path
         return self._call_tool("list_files", args)
 
-    def read_file(self, path: str) -> str:
-        """Read a file from the server host filesystem."""
-        return self._call_tool("read_file", {"path": path})
+    def read_file(self, path: str, *, encoding: str | None = None) -> str:
+        """Read text from a server-host file, detecting a Unicode BOM by default."""
+        args = {"path": path}
+        if encoding is not None:
+            args["encoding"] = encoding
+        return self._call_tool("read_file", args)
 
     def write_file(self, path: str, content: str) -> str:
         """Write *content* to a file on the server host filesystem."""

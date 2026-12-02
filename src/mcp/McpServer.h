@@ -106,7 +106,8 @@ class McpServer : public QObject {
     std::optional<QJsonObject> handleJsonRpc(const QJsonObject &request, QTcpSocket *socket,
                                              const QString &sessionId,
                                              McpToolHandler::DeferredResult deferredResult);
-    void logJsonRpcResponse(const QString &time, const QString &method, const QJsonObject &response);
+    void logJsonRpcResponse(const QString &time, const QString &method,
+                            const QJsonObject &response, bool includeToolPreview);
     static QJsonObject handleInitialize(const QString &version);
     QJsonObject handleToolsList(const QJsonObject &params);
     QJsonObject handlePing();

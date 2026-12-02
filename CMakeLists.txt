@@ -115,6 +115,8 @@ add_subdirectory(libs/5250script)
 
 # Source files organized by layer
 set(CORE_SOURCES
+    src/core/read_text_file.cpp
+    src/core/read_text_file.h
     src/core/ebcdic.cpp
     src/core/ebcdic.h
     src/core/codepage.cpp

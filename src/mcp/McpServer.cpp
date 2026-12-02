@@ -17,6 +17,7 @@
 #include "McpServer.h"
 #include "McpHttpParser.h"
 #include "mcp_request_guard.h"
+#include "agent/tool_definitions.h"
 #include "logger/logger.h"
 #include <QDateTime>
 #include <QJsonArray>
@@ -748,12 +749,17 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
     QJsonObject params = request.value("params").toObject();
 
     QString ts = QDateTime::currentDateTime().toString("hh:mm:ss");
+    const QString toolName = params.value("name").toString();
+    const bool includeToolPreview = toolName != agent::kToolReadFile;
+    const auto logResponse = [this, ts, method, includeToolPreview](const QJsonObject &response) {
+        logJsonRpcResponse(ts, method, response, includeToolPreview);
+    };
 
     // Build log prefix. The method and tool name come from the client, so
     // anything but short printable ASCII is escaped before it is logged.
     QString logMethod = logSafe(method);
     if (method == "tools/call")
-        logMethod += ": " + logSafe(params.value("name").toString());
+        logMethod += ": " + logSafe(toolName);
 
     emit requestLog(QString("[%1] -> %2").arg(ts, logMethod));
 
@@ -790,19 +796,19 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
         // An unknown tool is a protocol error (MCP tools "Error Handling"),
         // not a tool result with isError
         const QJsonValue nameValue = params.value("name");
-        const QString name = nameValue.toString();
+        const QString &name = toolName;
         if (!nameValue.isString() || !m_toolHandler->hasTool(name))
             response = jsonRpcError(id, -32602, McpToolHandler::unknownToolMessage(name));
         else {
             const QByteArray idKey = requestIdKey(id);
             if (idKey.isEmpty()) {
                 response = jsonRpcError(QJsonValue::Null, -32600, "Invalid Request: invalid request id");
-                logJsonRpcResponse(ts, method, response);
+                logResponse(response);
                 return response;
             }
             if (m_activeRequests.value(sessionId).contains(idKey)) {
                 response = jsonRpcError(id, -32600, "Invalid Request: this request id is already active");
-                logJsonRpcResponse(ts, method, response);
+                logResponse(response);
                 return response;
             }
             if (!socket || socket->state() != QAbstractSocket::ConnectedState)
@@ -815,7 +821,7 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
                 forgetRequest(sessionId, idKey, raw);
             });
             connect(socket, &QTcpSocket::disconnected, cancellation.get(), &McpRequestCancellation::cancel);
-            const auto finish = [this, ts, method, id, sessionId, idKey, cancellation,
+            const auto finish = [this, logResponse, id, sessionId, idKey, cancellation,
                                  callback = std::move(deferredResult)](const QJsonObject &result) {
                 forgetRequest(sessionId, idKey, cancellation.get());
                 if (cancellation->isCancelled()) {
@@ -823,7 +829,7 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
                     return;
                 }
                 const QJsonObject response = jsonRpcResult(id, result);
-                logJsonRpcResponse(ts, method, response);
+                logResponse(response);
                 callback(response);
             };
             const auto result = m_toolHandler->callTool(name, params.value("arguments").toObject(),
@@ -838,12 +844,12 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
     }
     else                               response = jsonRpcError(id, -32601, "Method not found: " + method);
 
-    logJsonRpcResponse(ts, method, response);
+    logResponse(response);
     return response;
 }
 
 void McpServer::logJsonRpcResponse(const QString &ts, const QString &method,
-                                   const QJsonObject &response) {
+                                   const QJsonObject &response, bool includeToolPreview) {
     bool isError = response.contains("error");
     if (isError) {
         QString errMsg = response["error"].toObject()["message"].toString();
@@ -853,11 +859,13 @@ void McpServer::logJsonRpcResponse(const QString &ts, const QString &method,
         if (method == "tools/call") {
             bool toolError = result.value("isError").toBool();
             QJsonArray content = result.value("content").toArray();
-            QString preview;
-            if (!content.isEmpty())
-                preview = sanitizeForLog(content[0].toObject()["text"].toString());
-            emit requestLog(QString("[%1] <- %2 (%3)")
-                .arg(ts, toolError ? "TOOL ERROR" : "OK", preview));
+            const QString status = toolError ? QStringLiteral("TOOL ERROR") : QStringLiteral("OK");
+            if (includeToolPreview && !content.isEmpty()) {
+                const QString preview = sanitizeForLog(content[0].toObject()["text"].toString());
+                emit requestLog(QString("[%1] <- %2 (%3)").arg(ts, status, preview));
+            } else {
+                emit requestLog(QString("[%1] <- %2").arg(ts, status));
+            }
         } else if (method == "tools/list") {
             int count = result.value("tools").toArray().size();
             emit requestLog(QString("[%1] <- OK (%2 tools)").arg(ts).arg(count));

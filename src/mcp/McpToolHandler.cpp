@@ -23,6 +23,7 @@
 #include "agent/agent_script_runner.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
+#include "core/read_text_file.h"
 #include "logger/logger.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
@@ -804,20 +805,15 @@ QJsonObject McpToolHandler::handleListFiles(const QJsonObject &args) {
 }
 
 QJsonObject McpToolHandler::handleReadFile(const QJsonObject &args) {
-    QString path = args.value("path").toString();
+    const QString path = args.value("path").toString();
     if (path.isEmpty())
         return makeResult("No file path provided.", true);
-
-    // Open without QIODevice::Text so bytes are returned verbatim; the Text
-    // flag translates CRLF/CR to LF on read, which corrupts binary files and
-    // makes a read/write round-trip lossy.
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return makeResult("Failed to read file: " + file.errorString(), true);
-
-    QString content = QString::fromUtf8(file.readAll());
-    file.close();
-    return makeResult(content);
+    const QJsonValue encoding = args.value("encoding");
+    if (!encoding.isUndefined() && !encoding.isString())
+        return makeResult("File encoding must be a string.", true);
+    QString error;
+    const auto text = core::readToolTextFile(path, encoding.toString(), error);
+    return text ? makeResult(*text) : makeResult(error, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -960,19 +956,18 @@ QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args, const Reque
     return {};
 }
 
+static const QSet<QString> &validKeyNames();
+static QString keyToScriptLine(const QString &key);
+
 QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args, const Request &request) {
     // Validate session_id first
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
 
-    QString keys = args.value("keys").toString();
-    if (keys.isEmpty())
+    const QString keys = args.value("keys").toString();
+    if (keys.trimmed().isEmpty())
         return makeResult("No keys provided.", true);
-
-    // Convert key names to a minimal 5250script
-    // Arrow key names map to MOVE CURSOR commands, not PRESS.
-    static const QSet<QString> arrowKeys = {"UP", "DOWN", "LEFT", "RIGHT"};
 
     QStringList scriptLines;
     QString firstKey;
@@ -986,11 +981,10 @@ QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args, const Reques
             QString text = escapeInterpolatedScriptString(match.captured(1));
             scriptLines << QString("TYPE \"%1\"").arg(text);
         } else {
-            QString key = match.captured(0).toUpper();
-            if (arrowKeys.contains(key))
-                scriptLines << QString("MOVE CURSOR %1").arg(key);
-            else
-                scriptLines << QString("PRESS %1").arg(key);
+            const QString key = match.captured(0).toUpper();
+            if (!validKeyNames().contains(key))
+                return makeResult("Unknown key: " + key, true);
+            scriptLines << keyToScriptLine(key);
         }
     }
 
@@ -1005,7 +999,7 @@ QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args, const Reques
     return handleRunScript(scriptArgs, request);
 }
 
-/// Valid key names for press_key / press_keys.
+/// Valid key names for send_keys, press_key, and press_keys.
 static const QSet<QString> &validKeyNames() {
     static const QSet<QString> keys = {
         // AID keys
