@@ -415,6 +415,7 @@ void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2)
     }
 
     if (nullNonBypass) {
+        m_displayWidget->hideOperatorErrorLine();
         for (const auto &field : screen->fields()) {
             if (!field.protected_field && !field.bypass) {
                 int addr = field.startRow * screen->cols() + field.startCol;
@@ -560,7 +561,9 @@ void TN5250CommandHandler::onRollRequested(uint8_t topRow, uint8_t botRow,
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
         return;
     }
+    m_displayWidget->hideOperatorErrorLine();
     m_displayWidget->screenBuffer()->scrollRegion(topRow, botRow, lines, up);
+    m_displayWidget->showOperatorErrorLine();
     logger::Logger::instance()->debug(
         QString("CommandHandler: Roll %1 rows=%2-%3 lines=%4")
             .arg(up ? "up" : "down").arg(topRow).arg(botRow).arg(lines));

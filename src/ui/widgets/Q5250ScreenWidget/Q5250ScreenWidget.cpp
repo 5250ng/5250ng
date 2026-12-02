@@ -868,6 +868,7 @@ static bool samePresentationCell(const ScreenCell &left, const ScreenCell &right
 }
 
 void Q5250ScreenWidget::beginHostScreenUpdate() {
+    hideOperatorErrorLine();
     m_hostScreenUpdateInProgress = true;
     m_hostComparisonGrid = QSize(m_screenBuffer->cols(), m_screenBuffer->rows());
     m_hostComparisonCells = m_screenBuffer->cells();
@@ -898,6 +899,7 @@ void Q5250ScreenWidget::endHostScreenUpdate() {
     m_hostScreenUpdateInProgress = false;
     m_hostComparisonCells.clear();
     m_hostComparisonGraphics = {};
+    showOperatorErrorLine();
 }
 
 /**

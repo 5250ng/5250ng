@@ -643,7 +643,7 @@ void Q5250ScreenWidget::resetOperatorError() {
 }
 
 void Q5250ScreenWidget::showOperatorErrorLine() {
-    if (m_operatorErrorCode == 0 || !m_savedErrorLine.isEmpty())
+    if (m_operatorErrorCode == 0 || m_hostScreenUpdateInProgress || !m_savedErrorLine.isEmpty())
         return;
     captureErrorLine();
     const QString code = QStringLiteral("%1").arg(m_operatorErrorCode, 4, 10, QLatin1Char('0'));

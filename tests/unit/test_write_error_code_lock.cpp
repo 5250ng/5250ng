@@ -115,6 +115,29 @@ class TestWriteErrorCodeLock : public QObject {
         QCOMPARE(screen->character(23, 0), uint8_t(0xC2));
     }
 
+    void rollAndNullUseHostCellsWhileOperatorErrorIsUp() {
+        m_widget->setKeyboardState(KeyboardState::Unlocked);
+        auto *screen = m_widget->screenBuffer();
+        screen->writeChar(23, 0, 0xC2);
+        m_widget->moveCursor(0, 0);
+        m_widget->dispatchCharacter('A');
+        QCOMPARE(m_widget->operatorErrorCode(), 5);
+        m_handler->onRollRequested(22, 23, 1, true);
+        QCOMPARE(screen->character(22, 0), uint8_t(0xC2));
+        QCOMPARE(screen->character(23, 3), uint8_t(0xF5));
+        m_widget->dispatchMappedAction(core::MappedAction::Reset);
+        QCOMPARE(screen->character(23, 0), uint8_t(0x40));
+
+        screen->setField(23, 0, 5, false);
+        screen->writeChar(23, 0, 0xC3);
+        m_widget->dispatchCharacter('A');
+        QCOMPARE(m_widget->operatorErrorCode(), 5);
+        m_handler->onControlCharactersReceived(0x80, 0x00);
+        QCOMPARE(screen->character(23, 0), uint8_t(0x00));
+        QCOMPARE(m_widget->keyboardState(), KeyboardState::Locked);
+        QCOMPARE(m_widget->operatorErrorCode(), 0);
+    }
+
     // The WTD's cursor placement still applies when the error data does
     // not place the cursor: the first input field
     void cursorGoesToFirstFieldWithoutErrorIc() {
