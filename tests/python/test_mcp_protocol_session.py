@@ -20,7 +20,7 @@ def response(status, body=None, session_id=None):
 class McpProtocolSessionTest(unittest.TestCase):
     def test_initialize_notification_and_delete_use_the_session_header(self):
         client = Client5250()
-        info = {"protocolVersion": "2025-03-26"}
+        info = {"protocolVersion": "2025-06-18"}
         with patch("tools.mcp_client.http.client.HTTPConnection") as factory:
             connection = factory.return_value
             connection.getresponse.side_effect = [
@@ -36,6 +36,8 @@ class McpProtocolSessionTest(unittest.TestCase):
 
             initialize, initialized, ping, terminate = connection.request.call_args_list
             self.assertNotIn("Mcp-Session-Id", initialize.kwargs["headers"])
+            self.assertNotIn("MCP-Protocol-Version", initialize.kwargs["headers"])
+            self.assertEqual(json.loads(initialize.kwargs["body"])["params"]["protocolVersion"], "2025-03-26")
             self.assertIn("text/event-stream", initialize.kwargs["headers"]["Accept"])
             notification = json.loads(initialized.kwargs["body"])
             self.assertEqual(notification["method"], "notifications/initialized")
@@ -44,16 +46,17 @@ class McpProtocolSessionTest(unittest.TestCase):
             self.assertIsNone(terminate.kwargs["body"])
             for request in (initialized, ping, terminate):
                 self.assertEqual(request.kwargs["headers"]["Mcp-Session-Id"], "mcp-test-session")
+                self.assertEqual(request.kwargs["headers"]["MCP-Protocol-Version"], "2025-06-18")
 
     def test_expired_session_is_reported_and_can_be_reinitialized(self):
         client = Client5250()
         with patch("tools.mcp_client.http.client.HTTPConnection") as factory:
             connection = factory.return_value
             connection.getresponse.side_effect = [
-                response(200, {"result": {}}, "first"),
+                response(200, {"result": {"protocolVersion": "2025-03-26"}}, "first"),
                 response(202),
                 response(404, {"error": "MCP protocol session not found"}),
-                response(200, {"result": {}}, "second"),
+                response(200, {"result": {"protocolVersion": "2025-03-26"}}, "second"),
                 response(202),
             ]
             client.initialize()
@@ -65,6 +68,7 @@ class McpProtocolSessionTest(unittest.TestCase):
 
             requests = connection.request.call_args_list
             self.assertNotIn("Mcp-Session-Id", requests[3].kwargs["headers"])
+            self.assertNotIn("MCP-Protocol-Version", requests[3].kwargs["headers"])
             self.assertEqual(requests[4].kwargs["headers"]["Mcp-Session-Id"], "second")
 
     def test_cli_deletes_protocol_session_when_tool_call_fails(self):
@@ -72,7 +76,8 @@ class McpProtocolSessionTest(unittest.TestCase):
         with patch("http.client.HTTPConnection") as factory:
             connection = factory.return_value
             connection.getresponse.side_effect = [
-                response(200, {"result": {"serverInfo": {"name": "5250ng", "version": "test"}}},
+                response(200, {"result": {"protocolVersion": "2025-03-26",
+                                          "serverInfo": {"name": "5250ng", "version": "test"}}},
                          "cleanup-session"),
                 response(202),
                 response(200, {"result": error_result}),
@@ -93,7 +98,7 @@ class McpProtocolSessionTest(unittest.TestCase):
         with patch("tools.mcp_client.http.client.HTTPConnection") as factory:
             connection = factory.return_value
             connection.getresponse.side_effect = [
-                response(200, {"result": {}}, "mcp-test-session"),
+                response(200, {"result": {"protocolVersion": "2025-03-26"}}, "mcp-test-session"),
                 response(202),
                 response(200, {"result": {}}),
                 response(202),
@@ -103,6 +108,21 @@ class McpProtocolSessionTest(unittest.TestCase):
             client.close()
             for request in connection.request.call_args_list:
                 self.assertEqual(request.kwargs["headers"]["Authorization"], "Bearer synthetic-env-token")
+
+    def test_incompatible_negotiation_closes_without_sending_initialized(self):
+        client = Client5250()
+        with patch("tools.mcp_client.http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.side_effect = [
+                response(200, {"result": {"protocolVersion": "unsupported"}}, "incompatible"),
+                response(202),
+            ]
+            with self.assertRaises(McpError):
+                client.initialize(protocol_version="2025-06-18")
+            initialize, terminate = connection.request.call_args_list
+            self.assertEqual(json.loads(initialize.kwargs["body"])["params"]["protocolVersion"], "2025-06-18")
+            self.assertEqual(terminate.args, ("DELETE", "/mcp"))
+            self.assertNotIn("MCP-Protocol-Version", terminate.kwargs["headers"])
 
     def test_explicit_token_overrides_environment_and_is_not_reported_on_401(self):
         with patch.dict(os.environ, {"MCP_5250NG_TOKEN": "synthetic-env-token"}):

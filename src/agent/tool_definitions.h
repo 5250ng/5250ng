@@ -87,15 +87,22 @@ inline const QString kToolReadFile = QStringLiteral("read_file");
 
 inline const QString kToolReadFileDescription = QStringLiteral(
     "Read the contents of a file from the local filesystem. "
-    "Returns the full text content of the file.");
+    "Returns text from a regular file up to 16 MiB. Defaults to UTF-8 and "
+    "detects Unicode byte order marks. Pass encoding for other supported encodings.");
 
 inline QJsonObject toolReadFileSchema() {
     QJsonObject pathProp;
     pathProp["type"] = "string";
     pathProp["description"] = "The absolute or relative path to the file to read";
 
+    QJsonObject encodingProp;
+    encodingProp["type"] = "string";
+    encodingProp["description"] = "Text encoding such as UTF-8, UTF-16LE, UTF-32BE, or ISO-8859-1. "
+                                  "Omit to detect a Unicode byte order mark and otherwise use UTF-8.";
+
     QJsonObject properties;
     properties["path"] = pathProp;
+    properties["encoding"] = encodingProp;
 
     QJsonObject schema;
     schema["type"] = "object";

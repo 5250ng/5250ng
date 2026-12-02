@@ -21,7 +21,6 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
-#include <QSet>
 #include <functional>
 
 namespace ui::widgets { class Q5250ScreenWidget; }
@@ -30,6 +29,24 @@ namespace mcp {
 
 class McpSessionRegistry;
 struct McpSessionInfo;
+
+class McpRequestCancellation : public QObject {
+    Q_OBJECT
+  public:
+    bool isCancelled() const { return m_cancelled; }
+    void cancel() {
+        if (m_cancelled)
+            return;
+        m_cancelled = true;
+        emit cancelled();
+    }
+
+  signals:
+    void cancelled();
+
+  private:
+    bool m_cancelled = false;
+};
 
 /// Executes MCP tool calls, accessing terminal sessions and the filesystem.
 class McpToolHandler : public QObject {
@@ -48,9 +65,16 @@ class McpToolHandler : public QObject {
     static QString unknownToolMessage(const QString &name);
 
     using DeferredResult = std::function<void(const QJsonObject &)>;
-    /// Execute a tool. An empty object means the result will arrive via deferredResult.
+    struct Request {
+        QObject *lifetime;
+        McpRequestCancellation *cancellation;
+        DeferredResult finish;
+    };
+    /// Execute a tool. An empty object means the result will arrive via request.finish.
     QJsonObject callTool(const QString &name, const QJsonObject &arguments,
-                         QObject *requestContext = nullptr, DeferredResult deferredResult = {});
+                         const Request &request);
+    /// Execute a tool from an in-process caller that needs its result directly.
+    QJsonObject callTool(const QString &name, const QJsonObject &arguments);
 
     QJsonObject makeResult(const QString &text, bool isError = false) const;
 
@@ -64,7 +88,8 @@ class McpToolHandler : public QObject {
     using PasswordPrompt = std::function<bool(const QString &sessionId,
                                               const QString &hostname,
                                               const QString &username,
-                                              QString *password)>;
+                                              QString *password,
+                                              McpRequestCancellation *cancellation)>;
     void setPasswordPrompt(PasswordPrompt prompt) { m_passwordPrompt = std::move(prompt); }
 
     /// Returns the user's saved sessions. Defaults to session::SessionManager;
@@ -84,8 +109,7 @@ class McpToolHandler : public QObject {
                                                     QJsonObject &errorResult);
 
     // Session lifecycle tools
-    QJsonObject handleCreateSession(const QJsonObject &args, QObject *requestContext,
-                                    DeferredResult deferredResult);
+    QJsonObject handleCreateSession(const QJsonObject &args, const Request &request);
     QJsonObject createSessionResult(const QString &sessionId, const McpSessionInfo &info,
                                     bool waitRequested, bool expired) const;
     QJsonObject handleCloseSession(const QJsonObject &args);
@@ -106,16 +130,16 @@ class McpToolHandler : public QObject {
     QJsonObject handleScreenshot(const QJsonObject &args);
 
     // Script tools (session-aware)
-    QJsonObject handleSendKeys(const QJsonObject &args);
-    QJsonObject handlePressKey(const QJsonObject &args);
-    QJsonObject handlePressKeys(const QJsonObject &args);
-    QJsonObject handleTypeText(const QJsonObject &args);
-    QJsonObject handleSetCursorPosition(const QJsonObject &args);
-    QJsonObject handleMoveCursor(const QJsonObject &args);
-    QJsonObject handleWaitForText(const QJsonObject &args);
-    QJsonObject handleRunScript(const QJsonObject &args);
-    QJsonObject handleLogin(const QJsonObject &args);
-    QJsonObject handleClearInputs(const QJsonObject &args);
+    QJsonObject handleSendKeys(const QJsonObject &args, const Request &request);
+    QJsonObject handlePressKey(const QJsonObject &args, const Request &request);
+    QJsonObject handlePressKeys(const QJsonObject &args, const Request &request);
+    QJsonObject handleTypeText(const QJsonObject &args, const Request &request);
+    QJsonObject handleSetCursorPosition(const QJsonObject &args, const Request &request);
+    QJsonObject handleMoveCursor(const QJsonObject &args, const Request &request);
+    QJsonObject handleWaitForText(const QJsonObject &args, const Request &request);
+    QJsonObject handleRunScript(const QJsonObject &args, const Request &request);
+    QJsonObject handleLogin(const QJsonObject &args, const Request &request);
+    QJsonObject handleClearInputs(const QJsonObject &args, const Request &request);
 
     // Filesystem tools (session-independent)
     QJsonObject handleListFiles(const QJsonObject &args);
@@ -141,11 +165,8 @@ class McpToolHandler : public QObject {
     };
     QHash<QString, SavedCredentials> m_savedCredentials;
 
-    // Per-session busy guard: tracks which sessions are inside a nested
-    // event loop (e.g. handleRunScript, handleCreateSession).  Tool calls
-    // targeting a different session, or session-independent tools, proceed
-    // without blocking.
-    QSet<QString> m_busySessions;
+    enum class BusyOperation { Create, PasswordPrompt, Script };
+    QHash<QString, BusyOperation> m_busySessions;
 };
 
 } // namespace mcp

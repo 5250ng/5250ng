@@ -154,7 +154,7 @@ void TestMcpLogin::testCancelledPromptTypesNothing() {
     showSignOnScreen();
     QString seenSession, seenHost, seenUser;
     m_handler->setPasswordPrompt([&](const QString &sessionId, const QString &hostname,
-                                     const QString &username, QString *) {
+                                     const QString &username, QString *, mcp::McpRequestCancellation *) {
         seenSession = sessionId;
         seenHost = hostname;
         seenUser = username;
@@ -177,7 +177,7 @@ void TestMcpLogin::testPromptedPasswordIsTypedButNotReturned() {
     const QString secret = QStringLiteral("S3CRETPW");
     int prompts = 0;
     m_handler->setPasswordPrompt([&](const QString &, const QString &, const QString &,
-                                     QString *password) {
+                                     QString *password, mcp::McpRequestCancellation *) {
         ++prompts;
         *password = secret;
         return true;
@@ -195,7 +195,7 @@ void TestMcpLogin::testExplicitPasswordSkipsPrompt() {
     showSignOnScreen();
     int prompts = 0;
     m_handler->setPasswordPrompt([&](const QString &, const QString &, const QString &,
-                                     QString *) {
+                                     QString *, mcp::McpRequestCancellation *) {
         ++prompts;
         return false;
     });
@@ -358,7 +358,7 @@ void TestMcpLogin::testLoginUsesSavedCredentials() {
     QVERIFY(!createSession({{"profile", "PROD"}}, &sessionId).value("isError").toBool());
     int prompts = 0;
     m_handler->setPasswordPrompt([&](const QString &, const QString &, const QString &,
-                                     QString *) {
+                                     QString *, mcp::McpRequestCancellation *) {
         ++prompts;
         return false;
     });
@@ -380,7 +380,7 @@ void TestMcpLogin::testLoginAsOtherUserPrompts() {
     QVERIFY(!createSession({{"profile", "PROD"}}, &sessionId).value("isError").toBool());
     QString promptedUser;
     m_handler->setPasswordPrompt([&](const QString &, const QString &,
-                                     const QString &username, QString *) {
+                                     const QString &username, QString *, mcp::McpRequestCancellation *) {
         promptedUser = username;
         return false;
     });
@@ -401,7 +401,7 @@ void TestMcpLogin::testExplicitCredentialsOverrideSavedOnes() {
     QVERIFY(!createSession({{"profile", "PROD"}}, &sessionId).value("isError").toBool());
     int prompts = 0;
     m_handler->setPasswordPrompt([&](const QString &, const QString &, const QString &,
-                                     QString *) {
+                                     QString *, mcp::McpRequestCancellation *) {
         ++prompts;
         return false;
     });

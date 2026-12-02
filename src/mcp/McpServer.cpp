@@ -17,6 +17,7 @@
 #include "McpServer.h"
 #include "McpHttpParser.h"
 #include "mcp_request_guard.h"
+#include "agent/tool_definitions.h"
 #include "logger/logger.h"
 #include <QDateTime>
 #include <QJsonArray>
@@ -78,6 +79,17 @@ static QString logSafe(const QString &s) {
 }
 
 namespace mcp {
+
+namespace {
+
+const QString kMarchProtocol = QStringLiteral("2025-03-26");
+const QString kJuneProtocol = QStringLiteral("2025-06-18");
+
+bool isSupportedProtocol(const QString &version) {
+    return version == kMarchProtocol || version == kJuneProtocol;
+}
+
+} // namespace
 
 static QByteArray generateBearerToken() {
     constexpr int tokenBytes = 32;
@@ -171,16 +183,44 @@ void McpServer::setProtocolSessionLimits(int capacity, int idleTimeoutMs) {
     m_protocolSessionIdleTimeoutMs = qMax(0, idleTimeoutMs);
 }
 
-bool McpServer::touchProtocolSession(const QString &sessionId) {
-    auto *deadline = m_protocolSessions.object(sessionId);
-    if (!deadline)
-        return false;
-    if (deadline->hasExpired()) {
+QString McpServer::touchProtocolSession(const QString &sessionId) {
+    auto *stored = m_protocolSessions.object(sessionId);
+    if (!stored)
+        return {};
+    if (stored->idleDeadline.hasExpired()) {
         m_protocolSessions.remove(sessionId);
-        return false;
+        cancelSessionRequests(sessionId);
+        return {};
     }
-    deadline->setRemainingTime(m_protocolSessionIdleTimeoutMs);
-    return true;
+    stored->idleDeadline.setRemainingTime(m_protocolSessionIdleTimeoutMs);
+    return stored->version;
+}
+
+static QByteArray requestIdKey(const QJsonValue &id) {
+    if (!id.isString() && !id.isDouble())
+        return {};
+    return QJsonDocument(QJsonArray{id}).toJson(QJsonDocument::Compact);
+}
+
+void McpServer::forgetRequest(const QString &sessionId, const QByteArray &id,
+                              const McpRequestCancellation *request) {
+    auto activeSession = m_activeRequests.find(sessionId);
+    if (activeSession == m_activeRequests.end())
+        return;
+    auto activeRequest = activeSession->find(id);
+    if (activeRequest != activeSession->end() &&
+        (activeRequest->isNull() || *activeRequest == request))
+        activeSession->erase(activeRequest);
+    if (activeSession->isEmpty())
+        m_activeRequests.erase(activeSession);
+}
+
+void McpServer::cancelSessionRequests(const QString &sessionId) {
+    const auto requests = m_activeRequests.value(sessionId);
+    for (const auto &request : requests) {
+        if (request)
+            request->cancel();
+    }
 }
 
 bool McpServer::hasValidBearerToken(const QString &authorization) const {
@@ -375,7 +415,7 @@ void McpServer::continueBatch(const std::shared_ptr<BatchRequest> &batch) {
             batch->respond(batch->responses.isEmpty() ? QJsonDocument() : QJsonDocument(batch->responses));
             break;
         }
-        if (!touchProtocolSession(batch->sessionId)) {
+        if (touchProtocolSession(batch->sessionId).isEmpty()) {
             batch->rejectUnknownSession();
             break;
         }
@@ -395,10 +435,11 @@ void McpServer::continueBatch(const std::shared_ptr<BatchRequest> &batch) {
             continue;
         }
         const auto deferredResult = [this, batch](const QJsonObject &response) {
-            batch->responses.append(response);
+            if (!response.isEmpty())
+                batch->responses.append(response);
             continueBatch(batch);
         };
-        const auto response = handleJsonRpc(request, socket, deferredResult);
+        const auto response = handleJsonRpc(request, socket, batch->sessionId, deferredResult);
         if (!response) {
             if (socket)
                 socket->setProperty("_mcp_pending", true);
@@ -501,9 +542,19 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     const auto rejectUnknownSession = [refuse] {
         refuse(404, QStringLiteral("Not Found"), QStringLiteral("MCP protocol session not found"));
     };
-    if (!sessionId.isEmpty() && !touchProtocolSession(sessionId)) {
+    const QString sessionVersion = sessionId.isEmpty() ? QString() : touchProtocolSession(sessionId);
+    if (!sessionId.isEmpty() && sessionVersion.isEmpty()) {
         rejectUnknownSession();
         return;
+    }
+    const QString versionHeader = QStringLiteral("mcp-protocol-version");
+    if (req.headers.contains(versionHeader)) {
+        const QString version = req.headers.value(versionHeader);
+        if (!isSupportedProtocol(version) || (!sessionVersion.isEmpty() && version != sessionVersion)) {
+            refuse(400, QStringLiteral("Bad Request"),
+                   QStringLiteral("MCP-Protocol-Version must match a supported negotiated version"));
+            return;
+        }
     }
 
     // DELETE terminates this protocol session, independently of terminal tabs.
@@ -513,6 +564,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
             return;
         }
         m_protocolSessions.remove(sessionId);
+        cancelSessionRequests(sessionId);
         HttpResponse resp;
         resp.statusCode = 202;
         resp.statusText = "Accepted";
@@ -619,6 +671,11 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     // each member is handled in order, and the responses that are not to
     // notifications are returned as one array
     if (doc.isArray() && !doc.array().isEmpty()) {
+        if (sessionVersion != kMarchProtocol) {
+            refuse(400, QStringLiteral("Bad Request"),
+                   QStringLiteral("The negotiated MCP version requires one JSON-RPC message per request"));
+            return;
+        }
         // Each member costs a response, so a body of tiny members would
         // otherwise make the GUI thread build a response many times its size
         if (doc.array().size() > kMaxBatchSize) {
@@ -648,11 +705,11 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     const auto deferredResult = [this, socket, respond](const QJsonObject &response) {
         if (!socket || !m_server->isListening() || socket->state() != QAbstractSocket::ConnectedState)
             return;
-        respond(QJsonDocument(response));
+        respond(response.isEmpty() ? QJsonDocument() : QJsonDocument(response));
         if (socket)
             finishPendingRequest(socket);
     };
-    const auto rpcResponse = handleJsonRpc(request, socket, deferredResult);
+    const auto rpcResponse = handleJsonRpc(request, socket, sessionId, deferredResult);
     if (!rpcResponse) {
         if (socket)
             socket->setProperty("_mcp_pending", true);
@@ -674,13 +731,17 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
             newSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         } while (m_protocolSessions.contains(newSessionId));
         // The least recently used entry is discarded when the cache is full.
-        m_protocolSessions.insert(newSessionId, new QDeadlineTimer(m_protocolSessionIdleTimeoutMs));
+        m_protocolSessions.insert(newSessionId, new ProtocolSession{
+            QDeadlineTimer(m_protocolSessionIdleTimeoutMs),
+            rpcResponse->value("result").toObject().value("protocolVersion").toString(),
+        });
         MCP_LOG("Initialized MCP protocol session");
     }
     respond(rpcResponse->isEmpty() ? QJsonDocument() : QJsonDocument(*rpcResponse), newSessionId);
 }
 
 std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, QTcpSocket *client,
+                                                   const QString &sessionId,
                                                    McpToolHandler::DeferredResult deferredResult) {
     QPointer<QTcpSocket> socket(client);
     QString method = request.value("method").toString();
@@ -688,53 +749,107 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
     QJsonObject params = request.value("params").toObject();
 
     QString ts = QDateTime::currentDateTime().toString("hh:mm:ss");
+    const QString toolName = params.value("name").toString();
+    const bool includeToolPreview = toolName != agent::kToolReadFile;
+    const auto logResponse = [this, ts, method, includeToolPreview](const QJsonObject &response) {
+        logJsonRpcResponse(ts, method, response, includeToolPreview);
+    };
 
     // Build log prefix. The method and tool name come from the client, so
     // anything but short printable ASCII is escaped before it is logged.
     QString logMethod = logSafe(method);
     if (method == "tools/call")
-        logMethod += ": " + logSafe(params.value("name").toString());
+        logMethod += ": " + logSafe(toolName);
 
     emit requestLog(QString("[%1] -> %2").arg(ts, logMethod));
 
-    // Notifications (no id) — no response expected
+    // Cancellation targets an in-progress request owned by the authenticated
+    // protocol session. A late or malformed notification is still one-way.
+    if (method == "notifications/cancelled" && id.isUndefined()) {
+        if (request.value("jsonrpc").toString() == QLatin1String("2.0")) {
+            const auto cancellation = m_activeRequests.value(sessionId)
+                                          .value(requestIdKey(params.value("requestId")));
+            if (cancellation)
+                cancellation->cancel();
+        }
+        return QJsonObject();
+    }
+
+    // Other notifications have no response.
     if (id.isUndefined() || id.isNull()) {
         return QJsonObject();
     }
 
     QJsonObject response;
-    if (method == "initialize")        response = jsonRpcResult(id, handleInitialize());
-    else if (method == "ping")         response = jsonRpcResult(id, handlePing());
+    if (method == "initialize") {
+        const QJsonValue requested = params.value("protocolVersion");
+        if (!requested.isUndefined() && (!requested.isString() || requested.toString().isEmpty())) {
+            response = jsonRpcError(id, -32602, QStringLiteral("Invalid protocolVersion"));
+        } else {
+            // Legacy callers that omit a version retain the March behavior.
+            const QString version = requested.toString(kMarchProtocol);
+            response = jsonRpcResult(id, handleInitialize(isSupportedProtocol(version) ? version : kJuneProtocol));
+        }
+    } else if (method == "ping")       response = jsonRpcResult(id, handlePing());
     else if (method == "tools/list")   response = jsonRpcResult(id, handleToolsList(params));
     else if (method == "tools/call") {
         // An unknown tool is a protocol error (MCP tools "Error Handling"),
         // not a tool result with isError
         const QJsonValue nameValue = params.value("name");
-        const QString name = nameValue.toString();
+        const QString &name = toolName;
         if (!nameValue.isString() || !m_toolHandler->hasTool(name))
             response = jsonRpcError(id, -32602, McpToolHandler::unknownToolMessage(name));
         else {
-            const auto finish = [this, ts, method, id, callback = std::move(deferredResult)](
-                const QJsonObject &result) {
-                const auto response = jsonRpcResult(id, result);
-                logJsonRpcResponse(ts, method, response);
+            const QByteArray idKey = requestIdKey(id);
+            if (idKey.isEmpty()) {
+                response = jsonRpcError(QJsonValue::Null, -32600, "Invalid Request: invalid request id");
+                logResponse(response);
+                return response;
+            }
+            if (m_activeRequests.value(sessionId).contains(idKey)) {
+                response = jsonRpcError(id, -32600, "Invalid Request: this request id is already active");
+                logResponse(response);
+                return response;
+            }
+            if (!socket || socket->state() != QAbstractSocket::ConnectedState)
+                return QJsonObject();
+
+            const auto cancellation = std::make_shared<McpRequestCancellation>();
+            m_activeRequests[sessionId].insert(idKey, cancellation.get());
+            connect(cancellation.get(), &QObject::destroyed, this,
+                    [this, sessionId, idKey, raw = cancellation.get()] {
+                forgetRequest(sessionId, idKey, raw);
+            });
+            connect(socket, &QTcpSocket::disconnected, cancellation.get(), &McpRequestCancellation::cancel);
+            const auto finish = [this, logResponse, id, sessionId, idKey, cancellation,
+                                 callback = std::move(deferredResult)](const QJsonObject &result) {
+                forgetRequest(sessionId, idKey, cancellation.get());
+                if (cancellation->isCancelled()) {
+                    callback({});
+                    return;
+                }
+                const QJsonObject response = jsonRpcResult(id, result);
+                logResponse(response);
                 callback(response);
             };
             const auto result = m_toolHandler->callTool(name, params.value("arguments").toObject(),
-                                                       socket, finish);
+                                                       {socket, cancellation.get(), finish});
             if (result.isEmpty())
                 return std::nullopt;
+            forgetRequest(sessionId, idKey, cancellation.get());
+            if (cancellation->isCancelled())
+                return QJsonObject();
             response = jsonRpcResult(id, result);
         }
     }
     else                               response = jsonRpcError(id, -32601, "Method not found: " + method);
 
-    logJsonRpcResponse(ts, method, response);
+    logResponse(response);
     return response;
 }
 
 void McpServer::logJsonRpcResponse(const QString &ts, const QString &method,
-                                   const QJsonObject &response) {
+                                   const QJsonObject &response, bool includeToolPreview) {
     bool isError = response.contains("error");
     if (isError) {
         QString errMsg = response["error"].toObject()["message"].toString();
@@ -744,11 +859,13 @@ void McpServer::logJsonRpcResponse(const QString &ts, const QString &method,
         if (method == "tools/call") {
             bool toolError = result.value("isError").toBool();
             QJsonArray content = result.value("content").toArray();
-            QString preview;
-            if (!content.isEmpty())
-                preview = sanitizeForLog(content[0].toObject()["text"].toString());
-            emit requestLog(QString("[%1] <- %2 (%3)")
-                .arg(ts, toolError ? "TOOL ERROR" : "OK", preview));
+            const QString status = toolError ? QStringLiteral("TOOL ERROR") : QStringLiteral("OK");
+            if (includeToolPreview && !content.isEmpty()) {
+                const QString preview = sanitizeForLog(content[0].toObject()["text"].toString());
+                emit requestLog(QString("[%1] <- %2 (%3)").arg(ts, status, preview));
+            } else {
+                emit requestLog(QString("[%1] <- %2").arg(ts, status));
+            }
         } else if (method == "tools/list") {
             int count = result.value("tools").toArray().size();
             emit requestLog(QString("[%1] <- OK (%2 tools)").arg(ts).arg(count));
@@ -759,7 +876,7 @@ void McpServer::logJsonRpcResponse(const QString &ts, const QString &method,
 
 }
 
-QJsonObject McpServer::handleInitialize() {
+QJsonObject McpServer::handleInitialize(const QString &version) {
     QJsonObject capabilities;
     QJsonObject toolsCap;
     toolsCap["listChanged"] = false;
@@ -770,7 +887,7 @@ QJsonObject McpServer::handleInitialize() {
     serverInfo["version"] = "1.0.0";
 
     QJsonObject result;
-    result["protocolVersion"] = "2025-03-26";
+    result["protocolVersion"] = version;
     result["capabilities"] = capabilities;
     result["serverInfo"] = serverInfo;
     return result;

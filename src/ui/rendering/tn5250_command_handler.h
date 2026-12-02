@@ -83,7 +83,7 @@ class TN5250CommandHandler : public QObject {
     void onCancelInviteReceived();
     void onMessageLightOn();
     void onMessageLightOff();
-    void onReadScreenRequested(bool includeAttributes);
+    void onReadScreenRequested(bool includeExtendedAttributes);
     void onWriteStructuredFieldReceived(const QByteArray &data);
     // STRPCCMD: host has asked us to run a workstation-side command. Receives
     // the wait flag and raw EBCDIC command bytes consumed by the protocol
@@ -97,6 +97,7 @@ class TN5250CommandHandler : public QObject {
 
     QByteArray buildFieldResponse(uint8_t aidByte, bool includeModifiedFields = true);
     QByteArray buildReadScreenResponse(bool includeAttributes);
+    QByteArray buildReadScreenWithExtendedAttributesResponse();
     QByteArray buildQueryResponse();
     // Bytes in the Query reply: cursor address and AID, then a 58-byte
     // structured field

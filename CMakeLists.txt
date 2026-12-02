@@ -137,6 +137,8 @@ add_subdirectory(libs/5250script)
 
 # Source files organized by layer
 set(CORE_SOURCES
+    src/core/read_text_file.cpp
+    src/core/read_text_file.h
     src/core/ebcdic.cpp
     src/core/ebcdic.h
     src/core/codepage.cpp
@@ -687,6 +689,16 @@ if(BUILD_TESTS)
     target_link_libraries(test_start_field PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_start_field COMMAND test_start_field)
+
+    add_executable(test_extended_attributes
+        tests/unit/test_extended_attributes.cpp
+        src/ui/rendering/tn5250_command_handler.cpp
+        src/ui/rendering/tn5250_stream_renderer.cpp
+        src/ui/dialogs/pc_command_confirm_dialog.cpp
+    )
+    target_link_libraries(test_extended_attributes PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_extended_attributes COMMAND test_extended_attributes)
 
     # STRPCCMD on unattended (read-only) sessions (issue #251)
     add_executable(test_strpccmd_unattended

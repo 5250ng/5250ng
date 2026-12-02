@@ -75,7 +75,8 @@ class McpSavedProfileCliTest(unittest.TestCase):
             def respond():
                 request = requests[-1]
                 if request["method"] == "initialize":
-                    result = {"serverInfo": {"name": "5250ng", "version": "test"}}
+                    result = {"protocolVersion": "2025-03-26",
+                              "serverInfo": {"name": "5250ng", "version": "test"}}
                 elif request["method"] == "notifications/initialized":
                     return b""
                 else:

@@ -227,10 +227,8 @@ bool ScreenBuffer::isProtected(int row, int col) const {
 void ScreenBuffer::clear() {
     LOG_DEBUG(QString("[ScreenBuffer] clear: clearing %1x%2 buffer, %3 fields")
         .arg(m_rows).arg(m_cols).arg(m_fields.size()));
-    for (ScreenCell &cell : m_buffer) {
-        cell.character = 0x40; // EBCDIC space
-        cell.attributes = CellAttributes();
-    }
+    for (ScreenCell &cell : m_buffer)
+        cell = ScreenCell();
     m_fields.clear();
     // Reset cursor to top-left (row 0, col 0)
     setCursorPosition(0, 0);
@@ -242,10 +240,8 @@ void ScreenBuffer::clearRow(int row) {
         return;
     }
 
-    for (int col = 0; col < m_cols; ++col) {
-        cell(row, col).character = 0x40;
-        cell(row, col).attributes = CellAttributes();
-    }
+    for (int col = 0; col < m_cols; ++col)
+        cell(row, col) = ScreenCell();
 
     // Remove fields in this row
     for (int i = m_fields.size() - 1; i >= 0; --i) {

@@ -319,6 +319,18 @@ protocol session. Send `DELETE /mcp` with
 the header when the protocol session is no longer needed. Terminal tabs use
 their own `session_id` values and remain open when the protocol session ends.
 
+The server negotiates MCP versions `2025-03-26` and `2025-06-18`. Include
+the selected version in `MCP-Protocol-Version` on subsequent requests.
+March sessions accept JSON-RPC batches. June sessions accept one message
+per HTTP request. The Python client defaults to March and accepts a
+`protocol_version` argument to `initialize()`.
+
+To cancel a pending tool call, send `notifications/cancelled` over a
+separate HTTP connection using the same `Mcp-Session-Id`. Set
+`params.requestId` to the original JSON-RPC ID, with the same JSON type.
+A cancellation receives HTTP 202. An in-progress terminal script stops
+when its tab closes.
+
 `create_session` normally returns as soon as the terminal tab opens. Set
 `await_ready_seconds` to an integer from 1 to 60 to wait for TN5250
 negotiation, or use `Client5250.create_session_and_wait()` in Python.
