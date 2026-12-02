@@ -32,6 +32,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest/QtTest>
 
 namespace {
@@ -216,6 +217,31 @@ class TestMenuCheckState : public QObject {
         QVERIFY(enabled->isChecked());
         QVERIFY(cfg.mcpServerEnabled());
         enabled->trigger();
+    }
+
+    void quitActionStopsApplicationFromEmptyWindow() {
+        MainWindow window;
+        window.show();
+        QAction *quit = nullptr;
+        for (auto *candidate : window.findChildren<QAction *>()) {
+            if (candidate->menuRole() == QAction::QuitRole) {
+                quit = candidate;
+                break;
+            }
+        }
+        QVERIFY(quit);
+        const bool quitOnLastWindow = QApplication::quitOnLastWindowClosed();
+        const auto restorePolicy = qScopeGuard([&] {
+            QApplication::setQuitOnLastWindowClosed(quitOnLastWindow);
+        });
+        QApplication::setQuitOnLastWindowClosed(false);
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        connect(&timeout, &QTimer::timeout, &window, [] { QCoreApplication::exit(24); });
+        timeout.start(3000);
+        QTimer::singleShot(0, quit, &QAction::trigger);
+        QCOMPARE(QApplication::exec(), 0);
+        QVERIFY(!window.isVisible());
     }
 
   private:

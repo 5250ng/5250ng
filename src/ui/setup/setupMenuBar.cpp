@@ -17,6 +17,7 @@
 #include "../main_window.h"
 #include "logger/logger.h"
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -73,7 +74,9 @@ void MainWindow::setupMenuBar() {
     mcpMenu->addSeparator();
     mcpMenu->addAction("Show &Logs...", this, &MainWindow::onMcpShowLogs);
     fileMenu->addSeparator();
-    m_exitAction = fileMenu->addAction("E&xit", this, &QWidget::close);
+    // Request application quit so Qt also handles the native Quit role.
+    // Qt closes the windows first, allowing their close events to veto it.
+    m_exitAction = fileMenu->addAction("E&xit", this, &QCoreApplication::quit);
     m_exitAction->setMenuRole(QAction::QuitRole);
     m_exitAction->setShortcut(QKeySequence::Quit);
 
