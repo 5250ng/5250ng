@@ -301,6 +301,7 @@ class Q5250ScreenWidget : public QWidget {
     ScreenBuffer::Field findPreviousField(int startRow, int startCol) const;
     bool isValidEditPosition(int row, int col) const;
     QByteArray buildAIDResponse(uint8_t aidByte);
+    bool checkMandatoryEnter(uint8_t aidByte);
     // True for keys the encoder turns into an AID (F-keys, Enter, Roll, ...)
     bool isEncoderAidChord(int key, Qt::KeyboardModifiers mods) const;
     // The chord whose binding an unbound modifier variant of such a key follows
@@ -313,6 +314,7 @@ class Q5250ScreenWidget : public QWidget {
     void writeSign(const ScreenBuffer::Field &field, uint8_t sign);
     enum class OperatorError {
         Protected = 5,
+        MandatoryEnter = 7,
         AlphabeticOnly = 8,
         NumericOnly = 9,
         SignedDigitsOnly = 10,

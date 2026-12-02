@@ -696,6 +696,9 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
             return;
         }
 
+        if (!checkMandatoryEnter(firstByte))
+            return;
+
         // Right-adjust the current field before sending (per spec)
         QPoint cursor = m_screenBuffer->cursorPosition();
         rightAdjustField(cursor.y(), cursor.x());
@@ -984,7 +987,10 @@ void Q5250ScreenWidget::moveCursorDown() {
 // host receives the Enter AID. 0x3F is the selector light pen auto-enter
 // AID and is rejected for keyboard input (CPF5257).
 void Q5250ScreenWidget::sendAutoEnter() {
-    emit inputReady(buildAIDResponse(0xF1));
+    constexpr uint8_t enter = 0xF1;
+    if (!checkMandatoryEnter(enter))
+        return;
+    emit inputReady(buildAIDResponse(enter));
     setKeyboardState(KeyboardState::Locked);
     if (m_insertMode) {
         m_insertMode = false;
@@ -1003,6 +1009,31 @@ bool Q5250ScreenWidget::aidSendsNoFieldData(const uint8_t mask[3], uint8_t aidBy
     const int byte = 2 - (pf - 1) / 8;
     const uint8_t bit = uint8_t(1u << ((pf - 1) % 8));
     return (mask[byte] & bit) != 0;
+}
+
+bool Q5250ScreenWidget::checkMandatoryEnter(uint8_t aidByte) {
+    // Clear, Help, Print and SOH command-attention keys do not require field entry.
+    if (aidByte == 0xBD || aidByte == 0xF3 || aidByte == 0xF6
+        || aidSendsNoFieldData(m_cmdKeyMask, aidByte))
+        return true;
+
+    const ScreenBuffer::Field *first = nullptr;
+    for (const auto &field : m_screenBuffer->fields()) {
+        if (field.length <= 0 || !field.mandatoryEnter || field.modified
+            || field.protected_field || field.bypass)
+            continue;
+        if (!first || field.startRow < first->startRow
+            || (field.startRow == first->startRow && field.startCol < first->startCol))
+            first = &field;
+    }
+    if (!first)
+        return true;
+
+    m_screenBuffer->setCursorPosition(first->startRow, first->startCol);
+    // IBM 5494 User’s Guide, operator error 0007 for a display with
+    // unentered mandatory input when submitting its data to the host.
+    raiseOperatorError(OperatorError::MandatoryEnter);
+    return false;
 }
 
 QByteArray Q5250ScreenWidget::buildAIDResponse(uint8_t aidByte) {
