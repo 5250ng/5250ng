@@ -121,16 +121,19 @@ class TestPrinterSession : public QObject {
         QTest::addColumn<int>("format");
         QTest::addColumn<QString>("extension");
         QTest::addColumn<bool>("doubleByte");
-        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false;
-        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false;
+        QTest::addColumn<bool>("closeAfterFinalRecord");
+        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false;
+        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false;
+        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true;
         if (ScsPrinter::supportsDbcs("ibm-930"))
-            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true;
+            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false;
     }
 
     void printerSessionWritesOnlyAfterHostCompletesTheJob() {
         QFETCH(int, format);
         QFETCH(QString, extension);
         QFETCH(bool, doubleByte);
+        QFETCH(bool, closeAfterFinalRecord);
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         QTcpServer host;
@@ -184,7 +187,12 @@ class TestPrinterSession : public QObject {
         QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
 
         sendRecord(peer, printRecord(QByteArray(1, '\0')));
-        QTRY_COMPARE(readPeer().count(ack), 2);
+        if (closeAfterFinalRecord) {
+            peer->disconnectFromHost();
+            QTRY_COMPARE(start->text(), QStringLiteral("Connect"));
+        } else {
+            QTRY_COMPARE(readPeer().count(ack), 2);
+        }
         const auto files = outputDirectory.entryList({extension}, QDir::Files);
         QCOMPARE(files.size(), 1);
         QFile handle(outputDirectory.filePath(files.first()));
@@ -194,8 +202,10 @@ class TestPrinterSession : public QObject {
             QCOMPARE(content, doubleByte ? QStringLiteral("日本\n").toUtf8() : QByteArray("HELLO\n"));
         else
             QVERIFY(content.startsWith("%PDF-"));
-        start->click();
-        QCOMPARE(status->text(), QStringLiteral("Disconnected"));
+        if (!closeAfterFinalRecord) {
+            start->click();
+            QCOMPARE(status->text(), QStringLiteral("Disconnected"));
+        }
     }
 };
 

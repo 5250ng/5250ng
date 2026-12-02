@@ -186,8 +186,10 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
             stop();
     });
     connect(&m_client, &tn5250::client::TN5250Client::errorOccurred, m_status, &QLabel::setText);
+    // Both live in the GUI thread. Complete a delivered record before a
+    // following disconnect can discard the job or a new connection starts.
     connect(&m_client, &tn5250::client::TN5250Client::dataReceived, this,
-            &PrinterSessionDialog::receive, Qt::QueuedConnection);
+            &PrinterSessionDialog::receive);
     connect(this, &QDialog::finished, this, &PrinterSessionDialog::stop);
     resize(490, sizeHint().height());
 }
