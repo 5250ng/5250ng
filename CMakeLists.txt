@@ -173,6 +173,8 @@ set(TELNET_SOURCES
     src/network/tn5250_qt/telnet/commands.h
     src/network/tn5250_qt/telnet/options.cpp
     src/network/tn5250_qt/telnet/options.h
+    src/network/tn5250_qt/telnet/stream_reader.cpp
+    src/network/tn5250_qt/telnet/stream_reader.h
     src/network/tn5250_qt/telnet/client.cpp
     src/network/tn5250_qt/telnet/client.h
     src/network/tn5250_qt/devices/devices.cpp
