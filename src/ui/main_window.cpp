@@ -1471,9 +1471,8 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
 
             menu.addSeparator();
             QAction *close = menu.addAction("Close");
-            // The menu runs its own event loop, in which an MCP client can
-            // open or close tabs: keep the session, not just its index
-            Session *target = tabIndex < m_sessions.size() ? m_sessions[tabIndex] : nullptr;
+            // A tab can be closed or moved while the context menu is open.
+            const QPointer<QWidget> targetTab = m_tabWidget->widget(tabIndex);
             QAction *chosen = menu.exec(ce->globalPos());
             if (chosen == rename) {
                 onRenameTabRequested(tabIndex);
@@ -1482,10 +1481,12 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
             } else if (chosen && chosen->parent() == themeSubMenu) {
                 // Theme was chosen from context menu
                 QString themeId = chosen->data().toString();
-                if (!themeId.isEmpty() && target && m_sessions.contains(target)) {
+                const int targetIndex = targetTab ? m_tabWidget->indexOf(targetTab) : -1;
+                if (!themeId.isEmpty() && targetIndex >= 0 && targetIndex < m_sessions.size()) {
+                    Session *target = m_sessions[targetIndex];
                     applyThemeToSession(target, themeId);
                     persistThemeChoice(target);
-                    if (m_sessions.indexOf(target) == m_activeIndex) {
+                    if (targetIndex == m_activeIndex) {
                         m_currentSession.setTerminalThemeId(themeId);
                     }
                 }

@@ -55,8 +55,9 @@ void MainWindow::rebuildQuickThemeMenu() {
 }
 
 static void persistSessionTheme(const session::SessionConfig &config) {
-    if (config.name().isEmpty() || config.name() == "Current Session"
-        || config.name() == "Command Line Session") return;
+    if (!config.replayPcapFile().isEmpty() || config.name().isEmpty()
+        || config.name() == "Current Session" || config.name() == "Command Line Session")
+        return;
     session::SessionManager mgr;
     session::SessionConfig saved;
     if (mgr.loadSession(config.name(), saved)) {

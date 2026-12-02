@@ -23,6 +23,8 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QFile>
+#include <QScopeGuard>
 #include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
@@ -30,6 +32,7 @@
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest/QtTest>
 
@@ -51,6 +54,7 @@ class TestSaveSessionProfileEdits : public QObject {
     void saveAsksBeforeReplacingEditedProfile();
     void editBeforeQuickThemeStillAsks();
     void settingsApplyToAllSavesTheme();
+    void replayThemeDoesNotChangeSameNamedProfile();
     // Last: a reopened tab's teardown is still pending when its window goes
     void editBeforeReconnectStillAsks();
 
@@ -227,6 +231,40 @@ void TestSaveSessionProfileEdits::settingsApplyToAllSavesTheme() {
     QCOMPARE(savedTheme(), applied);
     save();
     QCOMPARE(m_questions.size(), 0);
+}
+
+void TestSaveSessionProfileEdits::replayThemeDoesNotChangeSameNamedProfile() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString name = QStringLiteral("profile-edits-replay.pcap");
+    QFile capture(directory.filePath(name));
+    QVERIFY(capture.open(QIODevice::WriteOnly));
+    // Little-endian PCAP header with no packets.
+    const QByteArray header = QByteArray::fromHex("d4c3b2a1020004000000000000000000ffff000001000000");
+    QCOMPARE(capture.write(header), header.size());
+    capture.close();
+
+    session::SessionManager manager;
+    session::SessionConfig profile;
+    profile.setName(name);
+    profile.setHostname(QStringLiteral("localhost"));
+    profile.setTerminalThemeId(QStringLiteral("ibm_3179"));
+    QVERIFY(manager.saveSession(profile));
+    const auto deleteProfile = qScopeGuard([&] { manager.deleteSession(name); });
+
+    auto *tabs = m_window->findChild<QTabWidget *>();
+    QVERIFY(tabs);
+    const int initialTabCount = tabs->count();
+    m_window->startPcapReplay(capture.fileName());
+    QCOMPARE(tabs->count(), initialTabCount + 1);
+    QCOMPARE(tabs->currentIndex(), tabs->count() - 1);
+    QAction theme;
+    theme.setData(QStringLiteral("ibm_infowindow_ii"));
+    QVERIFY(QMetaObject::invokeMethod(m_window, "onQuickThemeChosen", Q_ARG(QAction *, &theme)));
+
+    session::SessionConfig saved;
+    QVERIFY(manager.loadSession(name, saved));
+    QCOMPARE(saved.terminalThemeId(), profile.terminalThemeId());
 }
 
 QTEST_MAIN(TestSaveSessionProfileEdits)
