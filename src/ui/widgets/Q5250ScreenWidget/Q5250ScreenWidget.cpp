@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <type_traits>
+#include <utility>
 #include "logger/logger.h"
 #include <QApplication>
 #include <QClipboard>
@@ -76,7 +77,13 @@ Q5250ScreenWidget::Q5250ScreenWidget(QWidget *parent)
     m_blinkTimer->start(m_cursorBlinkRate);
 
     // Connect screen buffer signals
-    connect(m_screenBuffer, &ScreenBuffer::screenChanged, this, &Q5250ScreenWidget::onScreenChanged);
+    connect(m_screenBuffer, &ScreenBuffer::screenChanged, this, [this] {
+        onScreenChanged();
+        if (m_hostScreenUpdateInProgress)
+            m_hostScreenChangePending = true;
+        else
+            emit screenContentsChanged();
+    });
     connect(m_screenBuffer, &ScreenBuffer::cursorMoved, this, &Q5250ScreenWidget::onCursorMoved);
 
     // Setup integrated input handling
@@ -114,7 +121,7 @@ Q5250ScreenWidget::~Q5250ScreenWidget() {}
  * @param state New keyboard state.
  * @param awaitingHost Whether the lock follows terminal input sent to the host.
  *
- * Exits insert mode when locking. Emits terminalStateChanged() and schedules a repaint.
+ * Exits insert mode when locking and schedules a repaint. Host records publish state on completion.
  */
 void Q5250ScreenWidget::setKeyboardState(KeyboardState state, bool awaitingHost) {
     const bool waiting = state == KeyboardState::Locked && awaitingHost;
@@ -141,10 +148,10 @@ void Q5250ScreenWidget::setKeyboardState(KeyboardState state, bool awaitingHost)
                 m_screenBuffer->setCursorVisible(false);
             updateCursorWidget();
         }
-        emit terminalStateChanged();
+        notifyTerminalStateChanged();
         update();
     } else if (waitChanged) {
-        emit terminalStateChanged();
+        notifyTerminalStateChanged();
     }
 }
 
@@ -909,15 +916,43 @@ static bool samePresentationCell(const ScreenCell &left, const ScreenCell &right
 void Q5250ScreenWidget::beginHostScreenUpdate() {
     hideOperatorErrorLine();
     m_hostScreenUpdateInProgress = true;
+    rememberHostScreen();
+}
+
+void Q5250ScreenWidget::rememberHostScreen() {
     m_hostComparisonGrid = QSize(m_screenBuffer->cols(), m_screenBuffer->rows());
     m_hostComparisonCells = m_screenBuffer->cells();
     m_hostComparisonGraphics = m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage();
 }
 
-void Q5250ScreenWidget::captureHostScreen() {
+void Q5250ScreenWidget::notifyTerminalStateChanged() {
+    if (m_hostScreenUpdateInProgress) {
+        m_hostTerminalStateChangePending = true;
+        return;
+    }
+    emit terminalStateChanged();
+}
+
+void Q5250ScreenWidget::finishHostScreenRecord() {
     if (!m_hostScreenUpdateInProgress)
         return;
+    captureHostScreen();
+    publishPendingHostChanges();
+    // Synchronous observers can change the screen. The next record should
+    // compare against what is on screen after those observers return.
+    rememberHostScreen();
+}
 
+void Q5250ScreenWidget::publishPendingHostChanges() {
+    const bool terminalChanged = std::exchange(m_hostTerminalStateChangePending, false);
+    const bool screenChanged = std::exchange(m_hostScreenChangePending, false);
+    if (terminalChanged)
+        emit terminalStateChanged();
+    if (screenChanged)
+        emit screenContentsChanged();
+}
+
+void Q5250ScreenWidget::captureHostScreen() {
     const QSize grid(m_screenBuffer->cols(), m_screenBuffer->rows());
     const auto &cells = m_screenBuffer->cells();
     const QImage graphics = m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage();
@@ -926,20 +961,19 @@ void Q5250ScreenWidget::captureHostScreen() {
     const bool changed = grid != m_hostComparisonGrid || graphics != m_hostComparisonGraphics ||
         (cells.constData() != m_hostComparisonCells.constData() &&
          !std::equal(cells.cbegin(), cells.cend(), m_hostComparisonCells.cbegin(), samePresentationCell));
-    m_hostComparisonGrid = grid;
-    m_hostComparisonCells = cells;
-    m_hostComparisonGraphics = graphics;
     if (changed) {
         pushScreenToHistory();
         emit hostPresentationChanged();
     }
 }
 
-void Q5250ScreenWidget::endHostScreenUpdate() {
-    captureHostScreen();
+void Q5250ScreenWidget::endHostScreenUpdate(bool captureFinalScreen) {
+    if (captureFinalScreen)
+        finishHostScreenRecord();
     m_hostScreenUpdateInProgress = false;
     m_hostComparisonCells.clear();
     m_hostComparisonGraphics = {};
+    publishPendingHostChanges();
     showOperatorErrorLine();
 }
 

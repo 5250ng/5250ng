@@ -15,9 +15,13 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/ebcdic.h"
+#include "network/tn5250_qt/client/decoder_adapter.h"
 #include "ui/rendering/tn5250_command_handler.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
+#include "ui/widgets/Q5250ScreenWidget/screen_buffer_adapter.h"
+#include <5250script/script_executor.h>
+#include <5250script/script_parser.h>
 #include <QtTest/QtTest>
 
 using ui::rendering::TN5250CommandHandler;
@@ -34,8 +38,7 @@ class TestWriteErrorCodeLock : public QObject {
     Q5250ScreenWidget *m_widget = nullptr;
     TN5250CommandHandler *m_handler = nullptr;
 
-    // The order the decoder emits one such record in: WTD control
-    // characters, the Write Error Code, then the WTD's display data
+    // Exercise the fallback for an error while a keyboard unlock is pending.
     void receiveWtdThenErrorCode(const QByteArray &errorData) {
         m_handler->onControlCharactersReceived(0x00, 0x08);
         m_handler->onWriteErrorCode(errorData);
@@ -71,6 +74,102 @@ class TestWriteErrorCodeLock : public QObject {
         const uint8_t before = screen->cell(4, 9).character;
         m_widget->dispatchCharacter('x');
         QCOMPARE(screen->cell(4, 9).character, before);
+    }
+
+    void chainedWritesApplyFieldChangesBeforeUnlock() {
+        tn5250::client::DecoderAdapter decoder;
+        m_handler->connectDecoder(&decoder);
+
+        // The first WTD writes A into the input field. The next WTD has
+        // no data and asks to null that field before unlocking the keyboard.
+        decoder.parseData(QByteArray::fromHex("001612a0000004000002"
+                                              "0411000011050ac1"
+                                              "04118008"));
+        QCOMPARE(m_widget->screenBuffer()->character(4, 9), uint8_t(0x00));
+        QCOMPARE(m_widget->keyboardState(), KeyboardState::Unlocked);
+    }
+
+    void writeWithoutAddressContinuesWithinRecord() {
+        tn5250::client::DecoderAdapter decoder;
+        m_handler->connectDecoder(&decoder);
+        decoder.parseData(QByteArray::fromHex("001712a0000004000002"
+                                              "0411000011050ac1"
+                                              "04110000c2"));
+        const auto *screen = m_widget->screenBuffer();
+        QCOMPARE(screen->character(4, 9), uint8_t(0xC1));
+        QCOMPARE(screen->character(4, 10), uint8_t(0xC2));
+
+        decoder.parseData(QByteArray::fromHex("000f12a000000400000204110000c3"));
+        QCOMPARE(screen->character(0, 0), uint8_t(0xC3));
+    }
+
+    void recordsPublishOnlyTheirFinalScreens() {
+        tn5250::client::DecoderAdapter decoder;
+        m_handler->connectDecoder(&decoder);
+        auto *history = m_widget->screenHistory();
+        history->clear();
+
+        // The first record replaces A with B. The next writes C, then clears.
+        decoder.parseData(QByteArray::fromHex("001a12a0000004000002"
+                                              "04110000110101c1"
+                                              "04110000110101c2"
+                                              "001412a0000004000002"
+                                              "04110000110101c3"
+                                              "0440"));
+        QCOMPARE(history->count(), 2);
+        QVERIFY(history->at(1).cellData.startsWith('B'));
+        QVERIFY(history->at(0).cellData.startsWith(' '));
+    }
+
+    void scriptExpectIgnoresTextOverwrittenInTheSameRecord() {
+        tn5250::client::DecoderAdapter decoder;
+        m_handler->connectDecoder(&decoder);
+        core::scripting::ScreenBufferAdapter screen(m_widget);
+        core::scripting::ScriptExecutor executor;
+        executor.setScreen(&screen);
+        executor.setDefaults({500, 0, 0, 0});
+        connect(m_widget, &Q5250ScreenWidget::screenContentsChanged,
+                &executor, &core::scripting::ScriptExecutor::notifyScreenChanged);
+        connect(m_widget, &Q5250ScreenWidget::terminalStateChanged,
+                &executor, &core::scripting::ScriptExecutor::notifyTerminalStateChanged);
+        QSignalSpy log(&executor, &core::scripting::ScriptExecutor::logMessage);
+        core::scripting::ScriptParser parser;
+        const auto script = parser.parse("EXPECT TEXT \"A\" AT 1 1\nLOG \"$EXPECT_RESULT\"\n");
+        QVERIFY(!script.hasErrors());
+        executor.execute(script);
+        QTest::qWait(25);
+        QVERIFY(executor.isRunning());
+
+        decoder.parseData(QByteArray::fromHex("001a12a0000004000002"
+                                              "04110000110101c1"
+                                              "04110000110101c2"));
+        QTRY_COMPARE_WITH_TIMEOUT(log.count(), 1, 2000);
+        QCOMPARE(log.at(0).at(0).toString(), QStringLiteral("TIMEOUT"));
+    }
+
+    void trailingErrorDoesNotPublishTemporaryUnlock() {
+        tn5250::client::DecoderAdapter decoder;
+        m_handler->connectDecoder(&decoder);
+        QList<KeyboardState> states;
+        connect(m_widget, &Q5250ScreenWidget::terminalStateChanged, &decoder, [&] {
+            states.append(m_widget->keyboardState());
+        });
+        decoder.parseData(QByteArray::fromHex("001912a0000004000002041100080421")
+                          + ebcdic("Bad value"));
+        QCOMPARE(m_widget->keyboardState(), KeyboardState::ErrorLocked);
+        QCOMPARE(states, QList<KeyboardState>{KeyboardState::ErrorLocked});
+    }
+
+    void hidingLocalErrorOverlayOnlyRepaints() {
+        m_widget->setKeyboardState(KeyboardState::Unlocked);
+        m_widget->moveCursor(0, 0);
+        m_widget->dispatchCharacter('A');
+        QCOMPARE(m_widget->operatorErrorCode(), 5);
+        QSignalSpy screenChanges(m_widget, &Q5250ScreenWidget::screenContentsChanged);
+
+        m_widget->beginHostScreenUpdate();
+        QCOMPARE(screenChanges.count(), 0);
+        m_widget->endHostScreenUpdate();
     }
 
     void hostRefreshPreservesOperatorHelpAndNewMessageLine() {

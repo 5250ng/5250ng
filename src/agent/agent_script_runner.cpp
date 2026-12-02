@@ -138,7 +138,7 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
 
     // Screen change notifications
     m_connections.append(
-        connect(m_display->screenBuffer(), &ui::widgets::ScreenBuffer::screenChanged,
+        connect(m_display, &ui::widgets::Q5250ScreenWidget::screenContentsChanged,
             m_executor, &core::scripting::ScriptExecutor::notifyScreenChanged));
 
     m_connections.append(

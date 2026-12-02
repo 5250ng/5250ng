@@ -44,6 +44,7 @@ class DecoderAdapter : public QObject {
     void commandReceived(TN5250Command cmd, const QByteArray &data);
     void structuredFieldReceived(StructuredFieldType type, const QByteArray &data);
     void rawScreenDataReceived(const QByteArray &data);
+    void recordCompleted();
     void clearScreenRequested();
     void clearScreenAlternateRequested();
     void keyboardUnlockRequested();
