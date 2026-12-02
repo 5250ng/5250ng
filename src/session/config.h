@@ -98,6 +98,8 @@ class SessionConfig : public QObject {
     // Empty = server auto-assigns (recommended).
     QString deviceName() const { return m_deviceName; }
     void setDeviceName(const QString &name) { m_deviceName = name; }
+    QString associatedPrinter() const { return m_associatedPrinter; }
+    void setAssociatedPrinter(const QString &name);
 
     // Display settings
     int screenRows() const { return m_screenRows; }
@@ -257,6 +259,7 @@ class SessionConfig : public QObject {
     bool m_allowInvalidCertificates = false;
     QString m_deviceType;
     QString m_deviceName;
+    QString m_associatedPrinter;
     int m_screenRows;
     int m_screenCols;
     core::CodePage::ID m_codePage;

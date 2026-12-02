@@ -42,6 +42,10 @@ void MainWindow::setupMenuBar() {
 
     // File menu
     QMenu *fileMenu = bar->addMenu("&File");
+    m_printScreenAction = fileMenu->addAction(tr("&Print Screen…"), this, &MainWindow::onPrintScreen);
+    m_printScreenAction->setShortcut(QKeySequence::Print);
+    fileMenu->addAction(tr("New Printer Session…"), this, &MainWindow::onNewPrinterSession);
+    fileMenu->addSeparator();
     QAction *settingsAction =
         fileMenu->addAction("&Settings...", this, &MainWindow::onOpenSettings);
     settingsAction->setMenuRole(QAction::PreferencesRole);

@@ -130,12 +130,22 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
     };
 
     bool encrypted = false;
-    if (!deviceNameOnly) {
+    if (deviceNameOnly) {
+        append("DEVNAME", requestedDevice.toUtf8());
+    } else if (isPrinterTerminal()) {
+        append("DEVNAME", requestedDevice.toUtf8());
+        append("IBMSENDCONFREC", QByteArrayLiteral("YES"));
+        append("IBMTRANSFORM", QByteArrayLiteral("0")); // Receive SCS rather than device-specific data.
+        if (!m_printerIgcFeature.isEmpty())
+            append("IBMIGCFEAT", m_printerIgcFeature);
+    } else {
         const QString user = m_username.toUpper();
         const bool validUser = includeUser && isAsciiValue(user, 10) && !user.contains(QLatin1Char(' '));
         if (validUser)
             append("USER", user.toLatin1(), true);
         append("DEVNAME", requestedDevice.toUtf8());
+        if (!m_associatedPrinter.isEmpty())
+            append("IBMASSOCPRT", m_associatedPrinter.toLatin1());
 
         if (validUser && !m_password.isEmpty() && m_serverSeed.size() == 8) {
             const QByteArray clientSeed = IBMRSeed::generateClientSeed();
@@ -175,8 +185,6 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
         append("CHARSET", QByteArray::number(core::CodePage::characterSet(m_codePage)));
         // Request the actual device and system names (RFC 4777 §10).
         append("IBMSENDCONFREC", QByteArrayLiteral("YES"));
-    } else {
-        append("DEVNAME", requestedDevice.toUtf8());
     }
 
     negotiation.append(static_cast<uint8_t>(TelnetCommand::IAC));

@@ -118,7 +118,7 @@ void TN5250Client::flushRecord() {
                            "using the record boundary at %1 bytes").arg(record.size()));
     }
     m_recordBuffer.clear();
-    if (processStartupResponse(record))
+    if (!isPrinterTerminal() && processStartupResponse(record))
         return;
     logger::Logger::instance()->debug(
         QString("[TN5250->Client]: Received %1 bytes of application data")

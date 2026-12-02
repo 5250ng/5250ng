@@ -79,6 +79,7 @@ find_package(Qt6 REQUIRED COMPONENTS
     Core
     Widgets
     Network
+    PrintSupport
 )
 
 find_package(QtUiStyle 0.1.2 CONFIG QUIET)
@@ -100,6 +101,7 @@ if(APPLE)
     set(OPENSSL_USE_STATIC_LIBS TRUE)
 endif()
 find_package(OpenSSL REQUIRED)
+find_package(ICU QUIET COMPONENTS uc)
 
 # TLS support gate. QSslSocket ships inside Qt6::Network (there is no
 # separate Qt6::Ssl module), but some Qt builds are compiled without SSL.
@@ -142,6 +144,7 @@ set(CORE_SOURCES
     src/core/codepage.cpp
     ${CODEPAGE_TABLE_INCLUDE}
     src/core/codepage.h
+    src/core/printing/scs_printer.cpp
     src/core/aid_key_map.h
     src/core/keyboard_encoder.cpp
     src/core/keyboard_encoder.h
@@ -393,6 +396,8 @@ set(UI_SOURCES
     src/ui/actions/onSavedSessionChosen.cpp
     src/ui/actions/onTabMoved.cpp
     src/ui/actions/onTakeScreenshot.cpp
+    src/ui/actions/onPrintScreen.cpp
+    src/ui/dialogs/printer_session_dialog.cpp
     src/ui/actions/onReconnect.cpp
     src/ui/actions/onDuplicateSession.cpp
     src/ui/actions/onSaveSession.cpp
@@ -485,6 +490,7 @@ target_link_libraries(5250ng
         Qt6::Core
         Qt6::Widgets
         Qt6::Network
+        Qt6::PrintSupport
         OpenSSL::Crypto
         tn5250::tn5250
         5250script
@@ -494,6 +500,10 @@ target_link_libraries(5250ng
 # QSslSocket lives in Qt6::Network (already linked); only the define is needed
 if(HAVE_QT6_SSL)
     target_compile_definitions(5250ng PRIVATE HAVE_QT6_SSL)
+endif()
+if(ICU_FOUND)
+    target_link_libraries(5250ng PRIVATE ICU::uc)
+    target_compile_definitions(5250ng PRIVATE HAVE_ICU)
 endif()
 
 # Include directories
@@ -535,10 +545,15 @@ if(BUILD_TESTS)
             Qt6::Core
             Qt6::Network
             Qt6::Widgets
+            Qt6::PrintSupport
             OpenSSL::Crypto
             tn5250::tn5250
             5250script
     )
+    if(ICU_FOUND)
+        target_link_libraries(tn5250_core PRIVATE ICU::uc)
+        target_compile_definitions(tn5250_core PRIVATE HAVE_ICU)
+    endif()
     if(HAVE_QT6_SSL)
         target_compile_definitions(tn5250_core PUBLIC HAVE_QT6_SSL)
     endif()
@@ -596,6 +611,8 @@ if(BUILD_TESTS)
     add_tn5250_test(test_logger tests/unit/test_logger.cpp)
     add_tn5250_test(test_session_log_file_names tests/unit/test_session_log_file_names.cpp)
     add_tn5250_test(test_codepage tests/unit/test_codepage.cpp)
+    add_tn5250_test(test_printer_session tests/integration/test_printer_session.cpp)
+    target_sources(test_printer_session PRIVATE src/ui/dialogs/printer_session_dialog.cpp)
     add_tn5250_test(test_codepage_new_environ tests/unit/test_codepage_new_environ.cpp)
 
     add_tn5250_test(test_terminal_theme tests/unit/test_terminal_theme.cpp)

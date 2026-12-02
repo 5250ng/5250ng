@@ -30,6 +30,7 @@
 #include <QMouseEvent>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 #include <memory>
 #include "Q5250Cursor.h"
 
@@ -207,6 +208,10 @@ class Q5250ScreenWidget : public QWidget {
     void showOperatorErrorLine();
     int operatorErrorCode() const { return m_operatorErrorCode; }
 
+    // Returns whether the tab handles Print locally. The handler opens the
+    // dialog only when activate is true.
+    void setLocalPrintHandler(std::function<bool(bool activate)> handler);
+
   public slots:
     void updateScreen();
     // Input processing (integrated)
@@ -283,6 +288,8 @@ class Q5250ScreenWidget : public QWidget {
     void onBlinkTimer();
 
   private:
+    bool handleLocalPrint(const QKeyEvent &event, core::MappedAction action) const;
+
     // Rendering
     void renderScreen(QPainter &painter);
     void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell, bool graphicsVisible);
@@ -447,6 +454,7 @@ class Q5250ScreenWidget : public QWidget {
     bool m_operatorHelpPending = false;
     QPoint m_pendingFieldExit{-1, -1};
     core::KeyChord m_modifierTap;
+    std::function<bool(bool)> m_localPrintHandler;
     int m_hexDigitsRemaining = 0;
     uint8_t m_hexByte = 0;
     uint8_t m_readType = 0x52; // 0x52=READ_MDT (default), 0x42=READ_INPUT

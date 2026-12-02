@@ -203,6 +203,10 @@ void ConnectDialog::setupUI() {
     m_deviceNameEdit->setPlaceholderText("(auto-assigned by server)");
     m_deviceNameEdit->setMaxLength(10); // IBM i device names max 10 chars
     formLayout->addRow("Device Name:", m_deviceNameEdit);
+    m_associatedPrinterEdit = new QLineEdit(this);
+    m_associatedPrinterEdit->setMaxLength(10);
+    m_associatedPrinterEdit->setToolTip(tr("Optional printer device that already exists on the host"));
+    formLayout->addRow(tr("Associated printer"), m_associatedPrinterEdit);
 
     // Try the connection (TCP + TLS) with the settings from every page
     QHBoxLayout *testLayout = new QHBoxLayout();
@@ -686,6 +690,7 @@ void ConnectDialog::updateUI() {
 
     // Device name (workstation identifier)
     m_deviceNameEdit->setText(m_currentConfig.deviceName());
+    m_associatedPrinterEdit->setText(m_currentConfig.associatedPrinter());
 
     // Code page
     int cpIdx = m_codePageCombo->findData(static_cast<int>(m_currentConfig.codePage()));
@@ -748,6 +753,7 @@ session::SessionConfig ConnectDialog::getSessionConfig() const {
         config.setDeviceType(m_deviceCombo->currentText());
     }
     config.setDeviceName(m_deviceNameEdit->text().trimmed());
+    config.setAssociatedPrinter(m_associatedPrinterEdit->text());
     config.setScreenRows(m_rowsSpin->value());
     config.setScreenCols(m_colsSpin->value());
     config.setUsername(m_usernameEdit->text());

@@ -633,6 +633,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
 
     // Keep overlay sized to terminalContainer
     session->terminalContainer->installEventFilter(this);
+    session->displayWidget->installEventFilter(this);
 
     const auto &viewOptions = config.viewOptions();
     // MCP-controlled sessions: read-only for user input, but MCP-injected
@@ -1036,6 +1037,25 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Match & Replace rules saved with the session (#462)
     applySavedMatchReplace(session);
 
+    auto *display = session->displayWidget;
+    display->setLocalPrintHandler([this, display](bool activate) {
+        const auto *current = m_sessions.value(m_activeIndex);
+        if (!current || current->displayWidget != display)
+            return false;
+        using State = tn5250::client::TN5250Client::ConnectionState;
+        const auto state = current->connectionStatus->state();
+        if (!current->config.isReplay() && state != State::Disconnected && state != State::Error)
+            return false;
+        if (activate) {
+            // Let the key event finish before the printer dialog starts its event loop.
+            QTimer::singleShot(0, display, [this, display] {
+                if (m_displayWidget == display && !QApplication::activeModalWidget())
+                    onPrintScreen();
+            });
+        }
+        return true;
+    });
+
     // Wire display input - per-session, routes directly to this session's worker
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::inputReady, this,
         [session](const QByteArray &data) {
@@ -1415,6 +1435,7 @@ void MainWindow::syncSessionActions(Session *s) {
     updateKeypadActions();
     auto *display = s ? s->displayWidget : nullptr;
     syncHistoryActions(display);
+    m_printScreenAction->setEnabled(display != nullptr);
     auto set = [](QAction *action, bool enabled, bool checked) {
         if (!action) return;
         action->setEnabled(enabled);

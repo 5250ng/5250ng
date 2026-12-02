@@ -118,6 +118,8 @@ class MainWindow : public MainWindowBase {
     void onEditSavedSessions();
     void onAbout();
     void onTakeScreenshot();
+    void onPrintScreen();
+    void onNewPrinterSession();
     void onToggleCursorRules();
     void onToggleFieldProtection();
     void onToggleInputFields();
@@ -343,6 +345,7 @@ class MainWindow : public MainWindowBase {
     QAction *m_historyBackAction = nullptr;
     QAction *m_historyForwardAction = nullptr;
     QAction *m_historyExitAction = nullptr;
+    QAction *m_printScreenAction = nullptr;
     QAction *m_historyExportAction = nullptr;
     QAction *m_historyImportAction = nullptr;
     QToolBar *m_keypadBar = nullptr;
