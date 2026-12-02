@@ -22,6 +22,7 @@
 #include "core/macro_recorder.h"
 #include <5250script/script_executor.h>
 #include "core/session_logger.h"
+#include "core/screen_history.h"
 #include "logger/logger.h"
 #include "network/tn5250_qt/client/client.h"
 #include "network/tn5250_qt/client/decoder_adapter.h"
@@ -278,6 +279,10 @@ class MainWindow : public MainWindowBase {
         core::SessionLogger::Verbosity logVerbosity = core::SessionLogger::ScreensAndKeys;
         QPointer<ui::widgets::QAgentPanelWidget> agentPanel;
         bool agentPanelVisible = false;
+        bool readOnly = false;
+        bool hotspots = false;
+        bool cursorRules = false;
+        std::optional<core::ScreenHistory> history;
     };
     std::optional<ReopenedTab> m_reopenTabOnce;
     // The MCP tab onReconnect() is closing to reopen under the same id: the

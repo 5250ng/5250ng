@@ -809,6 +809,15 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         applyThemeToSession(session, themeId);
     }
 
+    if (reopened && reopened->history) {
+        auto *display = session->displayWidget;
+        display->setReadOnly(display->isReadOnly() || reopened->readOnly);
+        display->setHotspotsEnabled(reopened->hotspots);
+        display->setShowCursorRules(reopened->cursorRules);
+        // Keep archived screens available while starting the new connection live.
+        *display->screenHistory() = *reopened->history;
+    }
+
     // Match & Replace rules saved with the session (#462)
     applySavedMatchReplace(session);
 

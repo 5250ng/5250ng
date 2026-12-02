@@ -321,7 +321,7 @@ SessionConfig SessionManager::defaultSession() const {
     config.setHostname("localhost");
     config.setPort(23);
     config.setUseTLS(false);
-    config.setDeviceName("IBM-3179-2");
+    config.setDeviceType("IBM-3179-2");
     config.setScreenRows(24);
     config.setScreenCols(80);
     return config;

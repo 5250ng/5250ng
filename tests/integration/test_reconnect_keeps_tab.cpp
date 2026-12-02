@@ -91,6 +91,17 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->tabText(0), tabLabel);
         QWidget *second = tabs->widget(1);
         tabs->setCurrentIndex(0);
+        auto *display = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(display);
+        display->setReadOnly(true);
+        display->setShowCursorRules(true);
+        display->setHotspotsEnabled(false);
+        core::ScreenSnapshot archived;
+        archived.cellData = "pre-reconnect screen";
+        archived.rows = 24;
+        archived.cols = 80;
+        display->screenHistory()->push(archived);
+
         auto *panel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
         QVERIFY(panel);
         panel->show();
@@ -111,6 +122,13 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->tabText(0), tabLabel);
         QCOMPARE(tabs->widget(1), second); // the other tab did not move
         QCOMPARE(tabs->currentIndex(), 0);
+        auto *reopenedDisplay = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(reopenedDisplay);
+        QVERIFY(reopenedDisplay->isReadOnly());
+        QVERIFY(reopenedDisplay->showCursorRules());
+        QVERIFY(!reopenedDisplay->hotspotsEnabled());
+        QVERIFY(!reopenedDisplay->screenHistory()->search(QStringLiteral("pre-reconnect screen")).isEmpty());
+        QVERIFY(!reopenedDisplay->isViewingHistory());
         auto *reopenedPanel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
         QCOMPARE(reopenedPanel, panel);
         QVERIFY(!reopenedPanel->isHidden());
