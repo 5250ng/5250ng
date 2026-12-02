@@ -91,6 +91,20 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->tabText(0), tabLabel);
         QWidget *second = tabs->widget(1);
         tabs->setCurrentIndex(0);
+        auto *display = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(display);
+        display->setReadOnly(true);
+        display->setShowCursorRules(true);
+        display->setShowFieldProtection(true);
+        display->setShowInputFields(true);
+        display->setShowCellGrid(true);
+        display->setHotspotsEnabled(false);
+        core::ScreenSnapshot archived;
+        archived.cellData = "pre-reconnect screen";
+        archived.rows = 24;
+        archived.cols = 80;
+        display->screenHistory()->push(archived);
+
         auto *panel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
         QVERIFY(panel);
         panel->show();
@@ -111,6 +125,16 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->tabText(0), tabLabel);
         QCOMPARE(tabs->widget(1), second); // the other tab did not move
         QCOMPARE(tabs->currentIndex(), 0);
+        auto *reopenedDisplay = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(reopenedDisplay);
+        QVERIFY(reopenedDisplay->isReadOnly());
+        QVERIFY(reopenedDisplay->showCursorRules());
+        QVERIFY(reopenedDisplay->showFieldProtection());
+        QVERIFY(reopenedDisplay->showInputFields());
+        QVERIFY(reopenedDisplay->showCellGrid());
+        QVERIFY(!reopenedDisplay->hotspotsEnabled());
+        QVERIFY(!reopenedDisplay->screenHistory()->search(QStringLiteral("pre-reconnect screen")).isEmpty());
+        QVERIFY(!reopenedDisplay->isViewingHistory());
         auto *reopenedPanel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
         QCOMPARE(reopenedPanel, panel);
         QVERIFY(!reopenedPanel->isHidden());
@@ -163,6 +187,9 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->count(), 2);
         QVERIFY(tabs->tabToolTip(1).contains(QStringLiteral("mcp-reconnect-id")));
         tabs->setCurrentIndex(1);
+        auto *display = tabs->widget(1)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(display && display->isReadOnly());
+        display->setReadOnly(false);
 
         QVERIFY(QMetaObject::invokeMethod(window, "onReconnect"));
         QTRY_COMPARE_WITH_TIMEOUT(connections, 3, 15000);
@@ -170,6 +197,8 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->count(), 2);
         QCOMPARE(tabs->currentIndex(), 1);
         QVERIFY(tabs->tabToolTip(1).contains(QStringLiteral("mcp-reconnect-id")));
+        auto *reopenedDisplay = tabs->widget(1)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(reopenedDisplay && !reopenedDisplay->isReadOnly());
 
         QTest::qWait(200);
         delete window;
