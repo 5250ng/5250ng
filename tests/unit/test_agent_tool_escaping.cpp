@@ -314,6 +314,8 @@ void TestAgentToolEscaping::keyboardCanCopyExactScriptText() {
     window.resize(520, 360);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
     QCOMPARE(transcript->focusPolicy(), Qt::StrongFocus);
