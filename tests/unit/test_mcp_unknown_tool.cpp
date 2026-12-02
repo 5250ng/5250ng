@@ -14,12 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-#include "mcp/McpServer.h"
+#include "mcp_test_transport.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
-#include <QTcpSocket>
 #include <QtTest/QtTest>
 
 // Regression tests for issue #428: tools/call with an unknown or missing
@@ -28,30 +27,14 @@
 class TestMcpUnknownTool : public QObject {
     Q_OBJECT
 
-    // POST one JSON-RPC request and return the parsed response body
-    static QJsonObject call(mcp::McpServer &server, const QJsonObject &request) {
+    static QJsonObject call(mcp::McpServer &server, const QByteArray &sessionId,
+                            const QJsonObject &request) {
         const QByteArray body = QJsonDocument(request).toJson(QJsonDocument::Compact);
-        QTcpSocket client;
-        client.connectToHost(QHostAddress::LocalHost, server.port());
-        if (!client.waitForConnected(5000))
+        const auto response = mcp_test::post(server, body, sessionId);
+        const auto split = response.indexOf("\r\n\r\n");
+        if (split < 0)
             return {};
-        client.write("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
-                     "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
-        QByteArray reply;
-        QElapsedTimer t;
-        t.start();
-        while (t.elapsed() < 3000) {
-            QTest::qWait(20);
-            reply += client.readAll();
-            const int end = reply.indexOf("\r\n\r\n");
-            if (end < 0)
-                continue;
-            const int lenPos = reply.indexOf("Content-Length: ");
-            const int len = reply.mid(lenPos + 16, reply.indexOf("\r\n", lenPos) - lenPos - 16).toInt();
-            if (reply.size() >= end + 4 + len)
-                return QJsonDocument::fromJson(reply.mid(end + 4, len)).object();
-        }
-        return {};
+        return QJsonDocument::fromJson(response.mid(split + 4)).object();
     }
 
     static QJsonObject toolsCall(const QJsonValue &name) {
@@ -79,7 +62,9 @@ class TestMcpUnknownTool : public QObject {
         QFETCH(QString, message);
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        const QJsonObject r = call(server, toolsCall(name));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        const QJsonObject r = call(server, sessionId, toolsCall(name));
         QVERIFY2(!r.contains("result"), QJsonDocument(r).toJson().constData());
         const QJsonObject error = r.value("error").toObject();
         QCOMPARE(error.value("code").toInt(), -32602);
@@ -93,13 +78,15 @@ class TestMcpUnknownTool : public QObject {
     void knownToolsStillRun() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        const QJsonObject list = call(server, QJsonObject{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/list"}});
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        const QJsonObject list = call(server, sessionId, QJsonObject{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/list"}});
         const QJsonArray tools = list.value("result").toObject().value("tools").toArray();
         QVERIFY(tools.size() > 10);
-        const QJsonObject r = call(server, toolsCall("list_sessions"));
+        const QJsonObject r = call(server, sessionId, toolsCall("list_sessions"));
         QVERIFY2(r.contains("result"), QJsonDocument(r).toJson().constData());
         // A known session tool without its session gets a tool error result
-        const QJsonObject e = call(server, toolsCall("read_screen"));
+        const QJsonObject e = call(server, sessionId, toolsCall("read_screen"));
         QVERIFY2(e.contains("result") && e.value("result").toObject().value("isError").toBool(),
                  QJsonDocument(e).toJson().constData());
     }
