@@ -20,6 +20,7 @@
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer_adapter.h"
+#include <QClipboard>
 #include <QJsonArray>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
@@ -42,6 +43,8 @@ class TestNonDisplayExports : public QObject {
     void testFindTextSkipsNonDisplayCells();
     void testScriptReadsBlankNonDisplayCells();
     void testHostStillGetsFieldData();
+    void testClipboardExportsBlankNonDisplayCells();
+    void testWordAndSingleCellSelection();
 
   private:
     QString call(const QString &tool, QJsonObject args);
@@ -126,6 +129,50 @@ void TestNonDisplayExports::testHostStillGetsFieldData() {
     auto *buf = m_widget->screenBuffer();
     const QByteArray raw = buf->getFieldData(buf->getField(4, 20));
     QVERIFY(core::EBCDIC::ebcdicToString(raw).startsWith(QStringLiteral("SECRET")));
+}
+
+void TestNonDisplayExports::testClipboardExportsBlankNonDisplayCells() {
+    auto *buffer = m_widget->screenBuffer();
+    buffer->setField(4, 33, 5, false);
+    buffer->setField(6, 20, 5, false);
+    for (const QPoint cell : {QPoint(33, 4), QPoint(20, 6)})
+        buffer->writeChar(cell.y(), cell.x(), core::EBCDIC::charToEBCDIC(QLatin1Char('V')));
+
+    auto *clipboard = QApplication::clipboard();
+    m_widget->copyScreen();
+    const QStringList screenLines = clipboard->text().split(QLatin1Char('\n'));
+    QCOMPARE(screenLines.size(), 24);
+    QCOMPARE(screenLines.at(4).size(), 80);
+    QCOMPARE(screenLines.at(4).mid(5, 8), QStringLiteral("Password"));
+    QCOMPARE(screenLines.at(4).mid(20, 10), QString(10, QLatin1Char(' ')));
+
+    m_widget->copyFieldsAsTable();
+    QCOMPARE(clipboard->text(), QStringLiteral("\tV\nV\t"));
+    QCOMPARE(buffer->getFieldData(buffer->getField(4, 20)).left(6),
+             core::EBCDIC::stringToEBCDIC("SECRET"));
+}
+
+void TestNonDisplayExports::testWordAndSingleCellSelection() {
+    m_widget->setGridMode(ui::themes::TerminalTheme::Wide);
+    m_widget->resize(800, 480);
+    m_widget->show();
+    QCoreApplication::processEvents();
+    auto position = [&](int row, int col) {
+        return QPoint(qRound((col + 0.5) * m_widget->cellWidthF()),
+                      qRound((row + 0.5) * m_widget->cellHeightF()));
+    };
+    auto *clipboard = QApplication::clipboard();
+    QTest::mouseDClick(m_widget, Qt::LeftButton, Qt::NoModifier, position(4, 7));
+    m_widget->copySelection();
+    QCOMPARE(clipboard->text(), QStringLiteral("Password"));
+
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::AltModifier, position(4, 5));
+    m_widget->copySelection();
+    QCOMPARE(clipboard->text(), QStringLiteral("P"));
+
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::AltModifier, position(4, 20));
+    m_widget->copySelection();
+    QCOMPARE(clipboard->text(), QStringLiteral(" "));
 }
 
 QTEST_MAIN(TestNonDisplayExports)
