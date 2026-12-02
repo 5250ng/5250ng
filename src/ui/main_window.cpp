@@ -1471,6 +1471,8 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
 
             menu.addSeparator();
             QAction *close = menu.addAction("Close");
+            // A tab can be closed or moved while the context menu is open.
+            const QPointer<QWidget> targetTab = m_tabWidget->widget(tabIndex);
             QAction *chosen = menu.exec(ce->globalPos());
             if (chosen == rename) {
                 onRenameTabRequested(tabIndex);
@@ -1479,9 +1481,12 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
             } else if (chosen && chosen->parent() == themeSubMenu) {
                 // Theme was chosen from context menu
                 QString themeId = chosen->data().toString();
-                if (!themeId.isEmpty() && tabIndex >= 0 && tabIndex < m_sessions.size()) {
-                    applyThemeToSession(m_sessions[tabIndex], themeId);
-                    if (tabIndex == m_activeIndex) {
+                const int targetIndex = targetTab ? m_tabWidget->indexOf(targetTab) : -1;
+                if (!themeId.isEmpty() && targetIndex >= 0 && targetIndex < m_sessions.size()) {
+                    Session *target = m_sessions[targetIndex];
+                    applyThemeToSession(target, themeId);
+                    persistThemeChoice(target);
+                    if (targetIndex == m_activeIndex) {
                         m_currentSession.setTerminalThemeId(themeId);
                     }
                 }

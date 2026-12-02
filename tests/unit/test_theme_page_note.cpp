@@ -19,10 +19,8 @@
 #include <QPushButton>
 #include <QtTest/QtTest>
 
-// Regression test for issue #355: the Settings 5250 Theme page's Save
-// applies its theme to the open sessions only, without saying so, and the
-// page offers no Apply-to-current control. The embedded page says what
-// Save does.
+// The Settings 5250 Theme page describes how Save updates open
+// sessions and their saved profiles (issues #355 and #472).
 class TestThemePageNote : public QObject {
     Q_OBJECT
 
@@ -33,7 +31,7 @@ class TestThemePageNote : public QObject {
         page.show();
         QLabel *note = nullptr;
         for (QLabel *l : page.findChildren<QLabel *>())
-            if (l->text().contains(QStringLiteral("open now only")))
+            if (l->text().contains(QStringLiteral("updates their saved profiles")))
                 note = l;
         QVERIFY(note);
         QVERIFY(note->isVisible());
@@ -46,7 +44,7 @@ class TestThemePageNote : public QObject {
         SessionSettingsDialog dialog;
         dialog.show();
         for (QLabel *l : dialog.findChildren<QLabel *>())
-            if (l->text().contains(QStringLiteral("open now only")))
+            if (l->text().contains(QStringLiteral("updates their saved profiles")))
                 QVERIFY(!l->isVisible());
     }
 };
