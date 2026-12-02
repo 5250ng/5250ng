@@ -41,6 +41,7 @@
 #include <QStandardPaths>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QIcon>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -68,6 +69,28 @@
 #include <QScreen>
 #include <QStyleOptionTab>
 #include <climits>
+
+static QString formatCursorPosition(const QPoint &cursor) {
+    return QStringLiteral("%1/%2").arg(cursor.y() + 1, 2, 10, QLatin1Char('0'))
+                                 .arg(cursor.x() + 1, 3, 10, QLatin1Char('0'));
+}
+
+static QIcon tlsLockIcon(const QColor &color) {
+    QIcon icon;
+    for (int scale : {1, 2}) {
+        QPixmap pixmap(16 * scale, 16 * scale);
+        pixmap.setDevicePixelRatio(scale);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(color, 1.5));
+        painter.drawArc(QRectF(4.5, 2.5, 7, 9), 0, 180 * 16);
+        painter.drawRoundedRect(QRectF(3, 7, 10, 7), 1.5, 1.5);
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
 
 // ---------------------------------------------------------------------------
 // Custom tab bar style: custom-paints ALL tabs with rounded top corners,
@@ -468,15 +491,52 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->connectionStatus = new ui::widgets::QConnectionStatusWidget(session->terminalContainer);
     session->connectionStatus->setState(tn5250::client::TN5250Client::ConnectionState::Disconnected);
     session->connectionStatus->setVisible(false);
-    // Keyboard state indicator
-    session->kbdStateLabel = new QLabel("", session->terminalContainer);
-    session->kbdStateLabel->setStyleSheet("padding: 0px 4px;");
-    footerLayout->addWidget(session->kbdStateLabel);
+    // Operator information for this tab, including a keyboard-accessible TLS action.
+    session->tlsDetailsButton = new QToolButton(session->terminalContainer);
+    session->tlsDetailsButton->setObjectName("oiaTls");
+    session->tlsDetailsButton->setText("TLS");
+    session->tlsDetailsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    session->tlsDetailsButton->setAccessibleName("TLS connection details");
+    session->tlsDetailsButton->setToolTip("Show certificate and cipher");
+    session->tlsDetailsButton->setFocusPolicy(Qt::StrongFocus);
+    session->tlsDetailsButton->setAutoRaise(true);
+    session->tlsDetailsButton->hide();
+    footerLayout->addWidget(session->tlsDetailsButton);
+    auto *tlsButton = session->tlsDetailsButton;
+    connect(tlsButton, &QToolButton::clicked, this, [this, tlsButton] {
+        const QString details = tlsButton->property("tlsDetails").toString();
+        if (details.isEmpty()) return;
+        QMessageBox dialog(QMessageBox::Information, "TLS Connection", details, QMessageBox::Ok, this);
+        dialog.setTextFormat(Qt::PlainText);
+        dialog.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        dialog.exec();
+    });
 
-    // System name indicator (detected from screen content)
-    session->systemNameLabel = new QLabel("", session->terminalContainer);
-    session->systemNameLabel->setStyleSheet("padding: 0px 4px;");
+    session->systemNameLabel = new QLabel(session->terminalContainer);
+    session->systemNameLabel->setObjectName("oiaSystemName");
+    session->systemNameLabel->setTextFormat(Qt::PlainText);
+    session->systemNameLabel->setAccessibleName("System name");
+    session->systemNameLabel->hide();
     footerLayout->addWidget(session->systemNameLabel);
+
+    session->deviceNameLabel = new QLabel(session->terminalContainer);
+    session->deviceNameLabel->setObjectName("oiaDevice");
+    session->deviceNameLabel->setTextFormat(Qt::PlainText);
+    session->deviceNameLabel->setAccessibleName("Device name");
+    session->deviceNameLabel->hide();
+    footerLayout->addWidget(session->deviceNameLabel);
+
+    session->codePageLabel = new QLabel(
+        QStringLiteral("CP %1").arg(static_cast<int>(config.codePage()), 3, 10, QLatin1Char('0')),
+        session->terminalContainer);
+    session->codePageLabel->setObjectName("oiaCodePage");
+    session->codePageLabel->setToolTip(core::CodePage::codepageName(config.codePage()));
+    footerLayout->addWidget(session->codePageLabel);
+
+    session->kbdStateLabel = new QLabel(session->terminalContainer);
+    session->kbdStateLabel->setObjectName("oiaState");
+    session->kbdStateLabel->setAccessibleName("Operator information");
+    footerLayout->addWidget(session->kbdStateLabel);
 
     // Screen history position indicator
     session->historyLabel = new QLabel("", session->terminalContainer);
@@ -489,7 +549,9 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     footerLayout->addWidget(session->macroLabel);
 
     footerLayout->addStretch();
-    session->coordinatesLabel = new QLabel("0/0", session->terminalContainer);
+    session->coordinatesLabel = new QLabel(formatCursorPosition(QPoint()), session->terminalContainer);
+    session->coordinatesLabel->setObjectName("oiaCursor");
+    session->coordinatesLabel->setAccessibleName("Cursor row and column");
     session->coordinatesLabel->setStyleSheet("padding: 0px;");
     footerLayout->addWidget(session->coordinatesLabel);
     QWidget *footerWidget = new QWidget(session->terminalContainer);
@@ -620,6 +682,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             }
             if (session->connectionStatus) {
                 session->connectionStatus->setState(state);
+                if (state == tn5250::client::TN5250Client::ConnectionState::Connecting ||
+                    state == tn5250::client::TN5250Client::ConnectionState::Disconnected ||
+                    state == tn5250::client::TN5250Client::ConnectionState::Error) {
+                    session->confirmedSystemName = false;
+                    session->systemNameLabel->clear();
+                    session->systemNameLabel->hide();
+                    session->deviceNameLabel->clear();
+                    session->deviceNameLabel->hide();
+                    session->tlsDetailsButton->setProperty("tlsDetails", QString());
+                    session->tlsDetailsButton->hide();
+                }
+                updateOperatorStatus(session);
                 switch (state) {
                 case tn5250::client::TN5250Client::ConnectionState::Connected:
                     session->connectionStatus->setStatusText(
@@ -674,6 +748,31 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 m_mcpServer->updateSessionStatus(session->mcpSessionId, isConnected);
             }
         });
+    connect(session->worker, &tn5250::session::Worker::tlsDetailsReceived,
+            tlsButton, [tlsButton](const QString &details) {
+                tlsButton->setProperty("tlsDetails", details);
+                tlsButton->show();
+            });
+    connect(session->worker, &tn5250::session::Worker::deviceNameRequested, this,
+            [session](const QString &name) {
+                if (!session->connectionStatus) return;
+                session->deviceNameLabel->setText(name.isEmpty()
+                    ? QString() : QObject::tr("Device %1 (requested)").arg(name));
+                session->deviceNameLabel->setVisible(!name.isEmpty());
+            });
+    connect(session->worker, &tn5250::session::Worker::deviceConfirmed, this,
+            [session](const QString &name, const QString &system) {
+                if (!session->connectionStatus) return;
+                if (!name.isEmpty()) {
+                    session->deviceNameLabel->setText(QObject::tr("Device %1").arg(name));
+                    session->deviceNameLabel->show();
+                }
+                if (!system.isEmpty()) {
+                    session->confirmedSystemName = true;
+                    session->systemNameLabel->setText(system);
+                    session->systemNameLabel->show();
+                }
+            });
     // Automatic reconnect after a dropped connection: show progress in the
     // status bar and let the startup script run again if the session wants it.
     connect(session->worker, &tn5250::session::Worker::reconnectScheduled, this,
@@ -847,13 +946,11 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     if (session->displayWidget->screenBuffer()) {
         connect(session->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::cursorMoved, this,
             [this, session]() {
-                if (m_sessions.indexOf(session) != m_activeIndex) return;
-                if (!session->displayWidget || !session->displayWidget->screenBuffer()
-                    || !session->coordinatesLabel) return;
-                updateCursorCoordinatesFont();
-                QPoint pos = session->displayWidget->screenBuffer()->cursorPosition();
-                session->coordinatesLabel->setText(
-                    QString("%1/%2").arg(pos.y() + 1).arg(pos.x() + 1));
+                if (!session->coordinatesLabel) return;
+                if (m_sessions.indexOf(session) == m_activeIndex)
+                    updateCursorCoordinatesFont();
+                const QPoint pos = session->displayWidget->screenBuffer()->cursorPosition();
+                session->coordinatesLabel->setText(formatCursorPosition(pos));
             });
     }
 
@@ -872,51 +969,34 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         QPointer<QLabel> label = session->systemNameLabel;
         auto pending = std::make_shared<bool>(false);
         connect(session->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::screenChanged,
-                session->displayWidget, [display, label, pending]() {
+                this, [this, session, display, label, pending]() {
             if (*pending) return;
             *pending = true;
-            QTimer::singleShot(100, display.data(), [display, label, pending]() {
+            QTimer::singleShot(100, display.data(), [this, session, display, label, pending]() {
                 *pending = false;
-                if (!display || !label || !display->screenBuffer()) return;
+                if (!display || !label || !m_sessions.contains(session) ||
+                    session->confirmedSystemName || !display->screenBuffer())
+                    return;
                 auto *buf = display->screenBuffer();
                 QStringList rows;
                 for (int r = 0; r < qMin(buf->rows(), 8); ++r) {
                     QByteArray row;
                     for (int c = 0; c < buf->cols(); ++c)
-                        row.append(static_cast<char>(buf->character(r, c)));
+                        row.append(static_cast<char>(buf->displayedCharacter(r, c)));
                     rows << display->codePage().toUnicode(row);
                 }
                 const QString systemName = core::signOnSystemName(rows);
-                if (!systemName.isEmpty())
+                if (!systemName.isEmpty()) {
                     label->setText(systemName);
+                    label->show();
+                }
             });
         });
     }
 
     // Wire terminal state to status bar indicators
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::terminalStateChanged, this,
-        [session]() {
-            if (!session->displayWidget || !session->kbdStateLabel) return;
-            QString state;
-            switch (session->displayWidget->keyboardState()) {
-            case ui::widgets::KeyboardState::Locked:
-                state = "KBD LOCKED";
-                break;
-            case ui::widgets::KeyboardState::ErrorLocked:
-                state = "ERROR";
-                break;
-            case ui::widgets::KeyboardState::SystemRequest:
-                state = "SYSREQ";
-                break;
-            default:
-                if (session->displayWidget->insertMode())
-                    state = "INS";
-                break;
-            }
-            session->kbdStateLabel->setText(state);
-            if (session->displayWidget->messageWaiting())
-                session->kbdStateLabel->setText(state.isEmpty() ? "MW" : state + " MW");
-        });
+        [session]() { updateOperatorStatus(session); });
 
     // Wire history view changes
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::historyViewChanged, this,
@@ -1105,12 +1185,7 @@ void MainWindow::updateCursorCoordinates() {
     // Update font to match display widget (in case it changed due to resize)
     updateCursorCoordinatesFont();
 
-    QPoint cursorPos = m_displayWidget->screenBuffer()->cursorPosition();
-    // Display as 1-based (row/col) as terminals typically do
-    int row = cursorPos.y() + 1;
-    int col = cursorPos.x() + 1;
-
-    m_cursorCoordinates->setText(QString("%1/%2").arg(row).arg(col));
+    m_cursorCoordinates->setText(formatCursorPosition(m_displayWidget->screenBuffer()->cursorPosition()));
 }
 
 /**
@@ -1284,11 +1359,12 @@ void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {
             QString("color: %1; background-color: %2; padding: 0px 4px;")
                 .arg(kbdColor.name(QColor::HexRgb), bgRgba));
     }
-    if (session->systemNameLabel) {
-        session->systemNameLabel->setStyleSheet(
-            QString("color: %1; background-color: %2; padding: 0px 4px;")
-                .arg(sysColor.name(QColor::HexRgb), bgRgba));
+    for (auto *label : {session->systemNameLabel, session->deviceNameLabel, session->codePageLabel}) {
+        label->setStyleSheet(QString("color: %1; background-color: %2;")
+                                 .arg(sysColor.name(QColor::HexRgb), bgRgba));
     }
+    session->tlsDetailsButton->setStyleSheet(QString("color: %1;").arg(sysColor.name(QColor::HexRgb)));
+    session->tlsDetailsButton->setIcon(tlsLockIcon(sysColor));
     if (session->historyLabel) {
         session->historyLabel->setStyleSheet(
             QString("color: %1; background-color: %2; padding: 0px 4px;")

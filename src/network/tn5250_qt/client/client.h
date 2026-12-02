@@ -128,6 +128,9 @@ class TN5250Client : public QObject {
     void connected();
     void disconnected();
     void dataReceived(const QByteArray &data);
+    void tlsDetailsReceived(const QString &details);
+    void deviceNameRequested(const QString &name);
+    void deviceConfirmed(const QString &name, const QString &system);
     void errorOccurred(const QString &error);
     void stateChanged(ConnectionState state);
 
@@ -160,6 +163,7 @@ class TN5250Client : public QObject {
     void sendDeviceName();
     void sendNewEnviron();
     void processHandshakeData(const QByteArray &data);
+    bool processStartupResponse(const QByteArray &record);
     void checkHandshakeComplete();
 
     // TLS (implicit, from the first byte; telnet START_TLS is refused)
@@ -168,6 +172,9 @@ class TN5250Client : public QObject {
     bool applyTlsFiles(QString *error);
 
     bool m_allowInvalidCertificates = false;
+#ifdef HAVE_QT6_SSL
+    bool m_ignoredTlsErrors = false;
+#endif
     int m_connectTimeoutMs = 30000;
     int m_keepaliveIntervalMs = 30000;
     QString m_tlsCaCertificateFile;

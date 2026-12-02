@@ -49,6 +49,7 @@
 #include <QTabWidget>
 #include <QThread>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
@@ -196,6 +197,10 @@ class MainWindow : public MainWindowBase {
         QLabel *coordinatesLabel;
         QLabel *kbdStateLabel;     // Keyboard lock/insert indicator
         QLabel *systemNameLabel;   // Detected system name
+        QLabel *deviceNameLabel;
+        QLabel *codePageLabel;
+        QToolButton *tlsDetailsButton;
+        bool confirmedSystemName = false;
         QLabel *historyLabel;      // Screen history position
         QLabel *macroLabel;        // Macro recording/playback indicator
         QWidget *statusBar;
@@ -230,6 +235,7 @@ class MainWindow : public MainWindowBase {
     static void setAgentPanelVisible(Session *session, bool visible);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
+    static void updateOperatorStatus(Session *session);
     // The tab configuration as Session > Save writes it
     static session::SessionConfig savedConfig(const Session *s);
     // The saved profile of the tab's session as serialized JSON, or empty

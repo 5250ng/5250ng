@@ -112,10 +112,14 @@ Q5250ScreenWidget::~Q5250ScreenWidget() {}
 /**
  * @brief Sets the 5250 keyboard state (Unlocked, Locked, ErrorLocked, SystemRequest).
  * @param state New keyboard state.
+ * @param awaitingHost Whether the lock follows terminal input sent to the host.
  *
  * Exits insert mode when locking. Emits terminalStateChanged() and schedules a repaint.
  */
-void Q5250ScreenWidget::setKeyboardState(KeyboardState state) {
+void Q5250ScreenWidget::setKeyboardState(KeyboardState state, bool awaitingHost) {
+    const bool waiting = state == KeyboardState::Locked && awaitingHost;
+    const bool waitChanged = m_awaitingHost != waiting;
+    m_awaitingHost = waiting;
     if (m_keyboardState != state) {
         const char *names[] = {"Unlocked", "Locked", "ErrorLocked", "SystemRequest"};
         int oldIdx = static_cast<int>(m_keyboardState);
@@ -138,6 +142,8 @@ void Q5250ScreenWidget::setKeyboardState(KeyboardState state) {
         }
         emit terminalStateChanged();
         update();
+    } else if (waitChanged) {
+        emit terminalStateChanged();
     }
 }
 

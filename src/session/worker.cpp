@@ -84,6 +84,9 @@ void Worker::createClientAndConnect() {
     connect(m_client, &tn5250::client::TN5250Client::disconnected, this, &Worker::disconnected);
     connect(m_client, &tn5250::client::TN5250Client::errorOccurred, this, &Worker::onClientError);
     connect(m_client, &tn5250::client::TN5250Client::stateChanged, this, &Worker::onClientStateChanged);
+    connect(m_client, &tn5250::client::TN5250Client::tlsDetailsReceived, this, &Worker::tlsDetailsReceived);
+    connect(m_client, &tn5250::client::TN5250Client::deviceNameRequested, this, &Worker::deviceNameRequested);
+    connect(m_client, &tn5250::client::TN5250Client::deviceConfirmed, this, &Worker::deviceConfirmed);
     connect(m_client, &tn5250::client::TN5250Client::dataReceived, this, &Worker::onClientData, Qt::QueuedConnection);
 
     logger::Logger::instance()->debug(

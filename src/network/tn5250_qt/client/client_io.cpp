@@ -18,6 +18,9 @@
 #include "logger/logger.h"
 
 #ifdef HAVE_QT6_SSL
+#include <QCryptographicHash>
+#include <QtNetwork/QSslCertificate>
+#include <QtNetwork/QSslCipher>
 #include <QtNetwork/QSslError>
 #include <QtNetwork/QSslSocket>
 #endif
@@ -26,17 +29,45 @@
 
 namespace tn5250::client {
 
+#ifdef HAVE_QT6_SSL
+static QString negotiatedTlsDetails(const QSslSocket *socket, bool ignoredErrors) {
+    const auto cipher = socket->sessionCipher();
+    QString protocol;
+    switch (socket->sessionProtocol()) {
+    case QSsl::TlsV1_2: protocol = QStringLiteral("TLS 1.2"); break;
+    case QSsl::TlsV1_3: protocol = QStringLiteral("TLS 1.3"); break;
+    default: protocol = cipher.protocolString(); break;
+    }
+
+    const auto certificate = socket->peerCertificate();
+    const QString validation = ignoredErrors ? QStringLiteral("Certificate errors were ignored")
+                                               : QStringLiteral("Certificate verified");
+    QString details = QStringLiteral("Protocol %1\nCipher %2").arg(protocol, cipher.name());
+    if (certificate.isNull())
+        return details + QStringLiteral("\n\nNo peer certificate available");
+    return details + QStringLiteral(
+        "\n\n%1\nSubject %2\nIssuer %3\nValid from %4\nValid until %5\nSHA-256 %6")
+        .arg(validation,
+             certificate.subjectDisplayName(),
+             certificate.issuerDisplayName(),
+             certificate.effectiveDate().toUTC().toString(Qt::ISODate),
+             certificate.expiryDate().toUTC().toString(Qt::ISODate),
+             QString::fromLatin1(certificate.digest(QCryptographicHash::Sha256).toHex(':')));
+}
+#endif
+
 void TN5250Client::onSocketConnected() {
     logger::Logger::instance()->debug("[TN5250->Client]: Socket connected");
 
 #ifdef HAVE_QT6_SSL
     if (m_useTLS && m_sslSocket) {
-        if (!static_cast<QSslSocket *>(m_sslSocket)->isEncrypted()) {
+        if (!m_sslSocket->isEncrypted()) {
             // TLS handshake in progress.
             return;
         }
         logger::Logger::instance()->debug("[TN5250->Client]: TLS connection established");
         m_tlsStarted = true;
+        emit tlsDetailsReceived(negotiatedTlsDetails(m_sslSocket, m_ignoredTlsErrors));
     }
 #endif
 
@@ -100,7 +131,8 @@ void TN5250Client::onSslErrors(const QList<QSslError> &errors) {
     logger::Logger::instance()->warning(
         "[TN5250->Client]: Ignoring SSL errors (allowInvalidCertificates=true)");
     if (m_sslSocket) {
-        static_cast<QSslSocket *>(m_sslSocket)->ignoreSslErrors();
+        m_ignoredTlsErrors = true;
+        m_sslSocket->ignoreSslErrors();
     }
 }
 #endif

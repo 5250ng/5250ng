@@ -48,6 +48,9 @@ class Worker : public QObject {
     void errorOccurred(const QString &error);
     void stateChanged(tn5250::client::TN5250Client::ConnectionState state);
     void appData(const QByteArray &data);
+    void tlsDetailsReceived(const QString &details);
+    void deviceNameRequested(const QString &name);
+    void deviceConfirmed(const QString &name, const QString &system);
     // Emitted by replay sessions once the last captured record was delivered.
     void replayFinished();
     // Emitted when a dropped session will be reconnected automatically.

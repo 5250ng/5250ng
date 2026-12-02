@@ -170,6 +170,59 @@ class TestMenuCheckState : public QObject {
         QVERIFY(hotspots && !hotspots->isEnabled());
     }
 
+    void operatorInformationReflectsLiveSessionState() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+
+        MainWindow window;
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        config.setCodePage(core::CodePage::ID::CP273);
+        config.setDeviceName(QStringLiteral("REQUESTED"));
+        window.autoConnect(config);
+        QTRY_VERIFY(host.hasPendingConnections());
+        auto *peer = host.nextPendingConnection();
+        peer->write(QByteArray::fromHex("fffa2701fff0fffb19fffb00fffa1801fff0"));
+
+        auto *state = window.findChild<QLabel *>("oiaState");
+        auto *codePage = window.findChild<QLabel *>("oiaCodePage");
+        auto *device = window.findChild<QLabel *>("oiaDevice");
+        auto *system = window.findChild<QLabel *>("oiaSystemName");
+        auto *cursor = window.findChild<QLabel *>("oiaCursor");
+        auto *tls = window.findChild<QToolButton *>("oiaTls");
+        auto *screen = window.findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(state && codePage && device && system && cursor && tls && screen);
+        QTRY_COMPARE(state->text(), QStringLiteral("SA"));
+        QCOMPARE(codePage->text(), QStringLiteral("CP 273"));
+        QTRY_COMPARE(device->text(), QStringLiteral("Device REQUESTED (requested)"));
+        QVERIFY(tls->isHidden());
+
+        const QByteArray confirmation = QByteArray::fromHex(
+            "004912a090000560060020c0003d0000c9f9f0f2e3c1d9c7c5e34040"
+            "d8d7c1c4c5e5f0f0f0f1") + QByteArray(35, '\0');
+        peer->write(confirmation + QByteArray::fromHex("ffef"));
+        QTRY_COMPARE(device->text(), QStringLiteral("Device QPADEV0001"));
+        QCOMPARE(system->text(), QStringLiteral("TARGET"));
+
+        screen->moveCursor(4, 19);
+        QCOMPARE(cursor->text(), QStringLiteral("05/020"));
+        screen->setMessageWaiting(true);
+        screen->setInsertMode(true);
+        QVERIFY(state->text().contains("MW") && state->text().contains("INS"));
+        screen->dispatchMappedAction(core::MappedAction::Enter);
+        QVERIFY(state->text().contains("X CLOCK") && !state->text().contains("INS"));
+        screen->setKeyboardState(ui::widgets::KeyboardState::Locked);
+        QVERIFY(state->text().contains("X SYSTEM") && !state->text().contains("X CLOCK"));
+
+        screen->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        screen->dispatchCharacter('a'); // A display with no editable fields is protected.
+        QVERIFY(state->text().contains("X ERR 0005"));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
+        QTRY_VERIFY(!state->text().contains("SA"));
+        QVERIFY(device->isHidden() && system->isHidden() && tls->isHidden());
+    }
+
     void mcpListenFailureClearsCheckedState() {
         QTcpServer blocker;
         QVERIFY(blocker.listen(QHostAddress::LocalHost, 0));
