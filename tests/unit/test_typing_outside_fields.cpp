@@ -72,6 +72,14 @@ class TestTypingOutsideFields : public QObject {
         QCOMPARE(widget.operatorErrorCode(), 18);
         QCOMPARE(buf->character(3, 12), uint8_t(0xF3));
 
+        QSignalSpy aide(&widget, &Q5250ScreenWidget::inputReady);
+        QSignalSpy help(&widget, &Q5250ScreenWidget::operatorHelpRequested);
+        widget.dispatchMappedAction(core::MappedAction::Help);
+        widget.dispatchMappedAction(core::MappedAction::Help);
+        QCOMPARE(help.count(), 1);
+        QCOMPARE(help.at(0).at(0).toByteArray(), QByteArray::fromHex("0018"));
+        QCOMPARE(aide.count(), 0);
+
         widget.dispatchMappedAction(core::MappedAction::FieldExit);
         QCOMPARE(buf->cursorPosition(), QPoint(12, 3));
         widget.dispatchMappedAction(core::MappedAction::Reset);

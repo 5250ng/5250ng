@@ -279,6 +279,18 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
         return;
     }
     case MappedAction::Help: {
+        if (m_operatorErrorCode != 0) {
+            if (!m_operatorHelpPending) {
+                // RFC 1205 sends the four-digit operator code in packed decimal.
+                const int code = m_operatorErrorCode;
+                const char high = static_cast<char>(((code / 1000) << 4) | ((code / 100) % 10));
+                const char low = static_cast<char>((((code / 10) % 10) << 4) | (code % 10));
+                const char packed[] {high, low};
+                m_operatorHelpPending = true;
+                emit operatorHelpRequested(QByteArray(packed, sizeof(packed)));
+            }
+            return;
+        }
         // 5250 Help AID (0xF3). KeyboardEncoder has no action enum for it yet,
         // so emit the AID byte directly through the same AID response path.
         QByteArray aid;
@@ -576,6 +588,7 @@ void Q5250ScreenWidget::processKeyEvent(QKeyEvent *event) {
 
 void Q5250ScreenWidget::saveErrorLine() {
     m_operatorErrorCode = 0;
+    m_operatorHelpPending = false;
     if (!m_screenBuffer || !m_savedErrorLine.isEmpty())
         return;
     m_savedErrorLineRow = m_errorLineRow < 0 || m_errorLineRow >= m_screenBuffer->rows()
@@ -595,6 +608,7 @@ void Q5250ScreenWidget::restoreErrorLine() {
     m_savedErrorLine.clear();
     m_savedErrorLineRow = -1;
     m_operatorErrorCode = 0;
+    m_operatorHelpPending = false;
     onScreenChanged();
 }
 

@@ -233,6 +233,7 @@ class Q5250ScreenWidget : public QWidget {
   signals:
     void screenSizeChanged(int rows, int cols);
     void inputReady(const QByteArray &data);
+    void operatorHelpRequested(const QByteArray &packedErrorCode);
     void attentionRequested();
     void systemRequestRequested();
     void terminalStateChanged();
@@ -407,6 +408,7 @@ class Q5250ScreenWidget : public QWidget {
     QVector<ScreenCell> m_savedErrorLine; // Saved error line contents for Error Reset
     int m_savedErrorLineRow = -1;
     int m_operatorErrorCode = 0;
+    bool m_operatorHelpPending = false;
     QPoint m_pendingFieldExit{-1, -1};
     uint8_t m_readType = 0x52; // 0x52=READ_MDT (default), 0x42=READ_INPUT
 
