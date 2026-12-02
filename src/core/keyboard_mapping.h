@@ -24,6 +24,8 @@
 #include <Qt>
 #include <optional>
 
+class QKeyEvent;
+
 namespace core {
 
 // Every 5250 action a user can bind a host key chord to.
@@ -63,9 +65,22 @@ enum class MappedAction : int {
     Dup,
     // Misc
     Reset,
+    FieldMark,
+    CursorSelect,
+    RecordBackspace,
+    TestRequest,
+    HexInput,
+    NewLine,
 };
 
 struct KeyChord {
+    static constexpr int LeftControl = 0x02000001;
+    static constexpr int RightControl = 0x02000002;
+    static constexpr auto BindingModifiers = Qt::ShiftModifier | Qt::ControlModifier
+        | Qt::AltModifier | Qt::MetaModifier | Qt::KeypadModifier;
+
+    bool isControlTap() const { return key == LeftControl || key == RightControl; }
+    static KeyChord fromEvent(const QKeyEvent &event);
     int key = 0;                                 // Qt::Key value
     Qt::KeyboardModifiers modifiers = Qt::NoModifier;
 
@@ -94,7 +109,8 @@ class KeyboardMapping {
 
     // Defaults mirror the hardcoded behavior of
     // KeyboardEncoder / Q5250ScreenWidget so existing users see no change.
-    void resetToDefaults();
+    enum class Profile { Standard, Ibm122Key };
+    void resetToDefaults(Profile profile = Profile::Standard);
 
     // Lookup a chord; returns None when no binding is set.
     MappedAction lookup(int key, Qt::KeyboardModifiers modifiers) const;

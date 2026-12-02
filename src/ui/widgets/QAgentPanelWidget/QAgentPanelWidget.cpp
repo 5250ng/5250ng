@@ -21,26 +21,29 @@
 #include "agent/auth/oauth_auth.h"
 #include "agent/config.h"
 #include "agent/markdown_converter.h"
+#include "agent/screen_context.h"
 #include "agent/script_generator.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
 #include "core/read_text_file.h"
+#include "core/script_config.h"
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include "ui/widgets/QScriptEditorWidget/ScriptSyntaxHighlighter.h"
+#include <algorithm>
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #include <QTextTable>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QPointer>
 #include <QScopeGuard>
+#include <QSaveFile>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QShortcut>
@@ -88,7 +91,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    // --- Header with title + clear button ---
+    // --- Header ---
     auto *headerLayout = new QHBoxLayout();
     headerLayout->setContentsMargins(6, 6, 6, 6);
     headerLayout->setSpacing(4);
@@ -98,6 +101,19 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     headerLayout->addWidget(m_headerLabel);
 
     headerLayout->addStretch();
+
+    m_stopButton = new QPushButton("Stop", this);
+    m_stopButton->setFixedHeight(22);
+    m_stopButton->setStyleSheet("font-size: 11px; padding: 2px 8px;");
+    m_stopButton->setToolTip("Stop the current response and any running tool.");
+    m_stopButton->setEnabled(false);
+    connect(m_stopButton, &QPushButton::clicked, this, [this] {
+        cancelActiveWork();
+        removeThinkingIndicator();
+        appendToolStatus("Stopped");
+        setInputEnabled(true);
+    });
+    headerLayout->addWidget(m_stopButton);
 
     m_clearButton = new QPushButton("Clear", this);
     m_clearButton->setFixedHeight(22);
@@ -112,23 +128,9 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
         m_collapsibleBlocks.clear();
         m_copyableContent.clear();
         m_thinkingTimer->stop();
-        // Nothing from the cleared conversation may answer afterwards: drop
-        // the pending tool call before stopping the runner (stop() reports
-        // finished synchronously, which would send its result), and abort
-        // the provider's request in flight, whose reply could otherwise be
-        // shown, or run as a tool call, in the new conversation
-        m_pendingToolCall.reset();
-        m_pendingAuthMessage.reset();
-        if (m_scriptRunner && m_scriptRunner->isRunning())
-            m_scriptRunner->stop();
-        disconnectScriptGeneration();
-        if (m_scriptGenerator)
-            m_scriptGenerator->cancel();
-        m_toolCallBar->setVisible(false);
-        if (m_provider) {
-            m_provider->cancel();
+        cancelActiveWork();
+        if (m_provider)
             m_provider->clearHistory();
-        }
         setInputEnabled(true);
     });
     headerLayout->addWidget(m_clearButton);
@@ -274,16 +276,13 @@ void QAgentPanelWidget::submitMessage() {
 
     setInputEnabled(false);
     showThinkingIndicator();
-    QString systemContext = agent::AgentConfig::instance().systemPrompt();
-    if (!m_screenContext.isEmpty()) {
-        systemContext += "\n\n--- 5250 screen when the user sent their message ---\n";
-        systemContext += "This is a snapshot. Use read_screen for the current screen if available.\n";
-        systemContext += m_screenContext;
-    }
+    const QString systemContext = agent::AgentConfig::instance().systemPrompt()
+        + agent::kUntrustedScreenInstructions;
+    const QString userMessage = agent::userMessageWithScreen(text, m_screenContext);
     if (ready) {
-        m_provider->sendMessage(text, systemContext);
+        m_provider->sendMessage(userMessage, systemContext);
     } else {
-        m_pendingAuthMessage = AuthenticatedMessage{text, systemContext};
+        m_pendingAuthMessage = AuthenticatedMessage{userMessage, systemContext};
         oauth->refreshAccessToken();
     }
 }
@@ -310,6 +309,7 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
         m_toolCallBar->hide();
         removeThinkingIndicator();
         m_inputField->setEnabled(true);
+        m_stopButton->setEnabled(false);
     }
     m_provider = provider;
     if (m_provider) {
@@ -366,6 +366,7 @@ void QAgentPanelWidget::refreshProviderSettings() {
         removeThinkingIndicator();
         appendError("Authentication settings changed. Send the message again.");
         m_inputField->setEnabled(true);
+        m_stopButton->setEnabled(false);
     }
     m_providerSettingsPending = true;
     if (m_inputField->isEnabled() && !m_pendingToolCall)
@@ -689,6 +690,15 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         appendAssistantMessage(call.textBefore);
     }
 
+    const auto &tools = agent::providerToolDefinitions();
+    const bool advertised = std::any_of(tools.cbegin(), tools.cend(), [&call](const auto &tool) {
+        return tool.name == call.name;
+    });
+    if (!advertised || !agent::AgentConfig::instance().toolConfig(call.name).enabled) {
+        sendToolResult({call.id, false, QStringLiteral("This tool is unavailable in the Agent panel.")});
+        return;
+    }
+
     if (call.name == agent::kToolGenerateScript) {
         onGenerateScriptToolCall(call);
         return;
@@ -696,21 +706,6 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
 
     if (call.name == agent::kToolReadFile) {
         onReadFileToolCall(call);
-        return;
-    }
-
-    if (call.name == agent::kToolConnect || call.name == agent::kToolLogin) {
-        // connect and login are only available via MCP, not the built-in agent
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = call.name + " is only available via the MCP server.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
         return;
     }
 
@@ -784,20 +779,17 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         return;
     }
 
-    // run_5250script: display the script and show Run/Cancel buttons
-    QString script = call.scriptText();
+    if (call.name == agent::kToolRunScript) {
+        onRunScriptToolCall(call);
+        return;
+    }
+    sendToolResult({call.id, false, QStringLiteral("This tool has no Agent panel handler.")});
+}
+
+void QAgentPanelWidget::onRunScriptToolCall(const agent::ToolCall &call) {
+    const QString script = call.scriptText();
     if (script.isEmpty()) {
-        appendError("Agent requested a tool call but no script was provided.");
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No script text provided in tool call arguments.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, QStringLiteral("No script text provided in tool call arguments.")});
         return;
     }
 
@@ -832,7 +824,8 @@ void QAgentPanelWidget::onRunScriptClicked() {
         onScriptFinished(false, "The terminal session is not connected.");
         return;
     }
-    if (m_displayWidget->keyboardState() == KeyboardState::ErrorLocked) {
+    if (m_pendingToolCall->call.name != agent::kToolWaitForText &&
+        m_displayWidget->keyboardState() == KeyboardState::ErrorLocked) {
         onScriptFinished(false, "The terminal keyboard is in an error state. Reset it and try again.");
         return;
     }
@@ -1004,109 +997,97 @@ void QAgentPanelWidget::onScriptGenerationError(const QString &toolCallId,
 // File tool call handling
 // ---------------------------------------------------------------------------
 
-void QAgentPanelWidget::onReadFileToolCall(const agent::ToolCall &call) {
-    QString path = call.filePath();
-    if (path.isEmpty()) {
-        appendError("Agent requested read_file but no path was provided.");
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No file path provided.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
+static QString resolvedFileToolPath(const QString &path, bool allowNew, QString &error) {
+    if (path.isEmpty() || path.contains(QChar::Null)) {
+        error = QStringLiteral("A valid file or folder path is required.");
+        return {};
+    }
+    QFileInfo target(QFileInfo(path).absoluteFilePath());
+    QString canonical = target.canonicalFilePath();
+    if (!canonical.isEmpty())
+        return canonical;
+
+    QStringList suffix;
+    while (!target.exists()) {
+        if (target.isSymLink()) {
+            error = QStringLiteral("The path contains an unresolved symbolic link.");
+            return {};
         }
+        if (!allowNew) {
+            error = QStringLiteral("The file or folder does not exist.");
+            return {};
+        }
+        suffix.prepend(target.fileName());
+        const QString parent = target.absolutePath();
+        if (parent == target.absoluteFilePath())
+            break;
+        target = QFileInfo(parent);
+    }
+    canonical = target.canonicalFilePath();
+    if (canonical.isEmpty() || !target.isDir()) {
+        error = QStringLiteral("The destination does not have an existing parent folder.");
+        return {};
+    }
+    return QDir(canonical).filePath(suffix.join('/'));
+}
+
+static QString filePathForTranscript(QString path) {
+    return path.replace('\r', QStringLiteral("\\r")).replace('\n', QStringLiteral("\\n"))
+               .replace('\t', QStringLiteral("\\t")).toHtmlEscaped();
+}
+
+void QAgentPanelWidget::onReadFileToolCall(const agent::ToolCall &call) {
+    requestFileReadOrList(call, false);
+}
+
+void QAgentPanelWidget::requestFileReadOrList(const agent::ToolCall &call, bool directory) {
+    const QString requested = directory && call.filePath().isEmpty() ? QStringLiteral(".") : call.filePath();
+    QString error;
+    const QString path = resolvedFileToolPath(requested, false, error);
+    const QFileInfo target(path);
+    if (!path.isEmpty() && !agent::AgentConfig::instance().allowsFilePath(path)) {
+        error = QStringLiteral("The requested path is outside the allowed folders.");
+    } else if (error.isEmpty() && (directory ? !target.isDir() : !target.isFile())) {
+        error = directory ? QStringLiteral("The path must refer to a folder.")
+                          : QStringLiteral("The path must refer to a regular file.");
+    }
+    if (!error.isEmpty()) {
+        sendToolResult({call.id, false, error});
         return;
     }
 
-    appendToolStatus("Reading file:", QStringLiteral(" ") + path.toHtmlEscaped());
-
-    agent::ToolResult result;
-    result.toolCallId = call.id;
-    const auto encoding = QJsonDocument::fromJson(call.arguments.toUtf8()).object().value("encoding");
-    QString error;
-    std::optional<QString> text;
-    if (encoding.isUndefined() || encoding.isString())
-        text = core::readToolTextFile(path, encoding.toString(), error);
-    else
-        error = QStringLiteral("File encoding must be a string.");
-    if (text) {
-        result.success = true;
-        result.output = *text;
-    } else {
-        result.success = false;
-        result.output = error;
-        appendError(result.output);
-    }
-
-    if (m_provider) {
-        showThinkingIndicator();
-        m_provider->sendToolResult(result);
-    } else {
-        setInputEnabled(true);
-    }
+    appendToolStatus(directory ? "List folder for the AI provider" : "Read file for the AI provider",
+                     QStringLiteral(" ") + filePathForTranscript(path));
+    queueFileApproval(call, path, directory ? QStringLiteral("List Folder") : QStringLiteral("Read File"));
 }
 
 void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
-    const QString path = call.filePath();
-    const QString content = call.fileContent();
-    // A call without "content" (as the MCP tool checks) would otherwise
-    // truncate the file to nothing once accepted
-    auto arguments = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
-    const bool hasContent = arguments.value("content").isString();
-    const QFileInfo target(path.isEmpty() ? QString() : QFileInfo(path).absoluteFilePath());
+    const QJsonObject arguments = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    if (!arguments.value("content").isString()) {
+        sendToolResult({call.id, false, QStringLiteral("No file content provided.")});
+        return;
+    }
     QString error;
-    if (path.isEmpty())
-        error = "No file path provided.";
-    else if (!hasContent)
-        error = "No file content provided.";
-    else if (target.isSymLink() && target.canonicalFilePath().isEmpty())
-        error = "The file destination is an unresolved symbolic link.";
+    const QString destination = resolvedFileToolPath(call.filePath(), true, error);
+    const QFileInfo actualTarget(destination);
+    if (!destination.isEmpty() && !agent::AgentConfig::instance().allowsFilePath(destination)) {
+        error = QStringLiteral("The requested path is outside the allowed folders.");
+    } else if (error.isEmpty() && actualTarget.exists() && !actualTarget.isFile()) {
+        error = QStringLiteral("The destination must refer to a regular file.");
+    }
     if (!error.isEmpty()) {
-        appendError(error);
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = error;
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, error});
         return;
     }
 
-    const QString requestedPath = target.absoluteFilePath();
-    QString destination = target.canonicalFilePath();
-    if (destination.isEmpty()) {
-        // A new leaf has no canonical path. Resolve the nearest existing
-        // directory first so the approved destination does not depend on aliases.
-        QString ancestor = target.absolutePath();
-        while (!QDir(ancestor).exists()) {
-            const QString parent = QFileInfo(ancestor).absolutePath();
-            if (parent == ancestor)
-                break;
-            ancestor = parent;
-        }
-        const QString canonical = QDir(ancestor).canonicalPath();
-        destination = canonical.isEmpty() ? requestedPath
-            : QDir(canonical).filePath(QDir(ancestor).relativeFilePath(requestedPath));
-    }
-
-    const auto displayPath = [](QString value) {
-        return value.replace('\r', QStringLiteral("\\r")).replace('\n', QStringLiteral("\\n"))
-                    .replace('\t', QStringLiteral("\\t")).toHtmlEscaped();
-    };
-    const QFileInfo actualTarget(destination);
+    const QString requestedPath = QFileInfo(call.filePath()).absoluteFilePath();
+    const bool fileExisted = actualTarget.exists();
     QStringList details;
-    details << (actualTarget.exists()
+    details << (fileExisted
         ? QStringLiteral("Overwrite existing file (%1 bytes).").arg(actualTarget.size())
         : QStringLiteral("Create new file."));
     if (destination != requestedPath)
-        details << QStringLiteral("Resolved destination: %1").arg(displayPath(destination));
+        details << QStringLiteral("Resolved destination: %1").arg(filePathForTranscript(destination));
 
     QStringList missingDirectories;
     QString directory = actualTarget.absolutePath();
@@ -1118,77 +1099,74 @@ void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
         directory = parent;
     }
     for (const QString &missing : missingDirectories)
-        details << QStringLiteral("Create directory: %1").arg(displayPath(missing));
+        details << QStringLiteral("Create directory: %1").arg(filePathForTranscript(missing));
 
     appendTranscript(
         QStringLiteral("<span style='white-space:pre-wrap;'><b>Write file:</b> %1<br/>%2</span>")
-            .arg(displayPath(requestedPath), details.join(QStringLiteral("<br/>"))));
-    appendCollapsibleBlock("File content", content);
+            .arg(filePathForTranscript(requestedPath), details.join(QStringLiteral("<br/>"))));
+    appendCollapsibleBlock("File content", call.fileContent());
+    queueFileApproval(call, destination, QStringLiteral("Write File"), fileExisted);
+}
 
-    arguments["path"] = destination;
+void QAgentPanelWidget::queueFileApproval(const agent::ToolCall &call, const QString &path,
+                                          const QString &buttonText, bool fileExisted) {
+    QJsonObject arguments = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    arguments["path"] = path;
     agent::ToolCall approvedCall = call;
     approvedCall.arguments = QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
-    m_pendingToolCall = PendingToolCall{approvedCall};
+    m_pendingToolCall = PendingToolCall{approvedCall, fileExisted};
 
-    // Auto-accept if enabled in settings
-    if (agent::AgentConfig::instance().autoAcceptFileEdits()) {
-        onAcceptFileWriteClicked();
-        return;
-    }
-
-    // Wire up buttons for file write
     QObject::disconnect(m_acceptButton, &QAbstractButton::clicked, nullptr, nullptr);
     QObject::disconnect(m_cancelButton, &QAbstractButton::clicked, nullptr, nullptr);
-    connect(m_acceptButton, &QPushButton::clicked, this, &QAgentPanelWidget::onAcceptFileWriteClicked, Qt::SingleShotConnection);
-    connect(m_cancelButton, &QPushButton::clicked, this, &QAgentPanelWidget::onCancelFileWriteClicked, Qt::SingleShotConnection);
+    connect(m_acceptButton, &QPushButton::clicked, this, &QAgentPanelWidget::onAcceptFileToolClicked,
+            Qt::SingleShotConnection);
+    connect(m_cancelButton, &QPushButton::clicked, this, &QAgentPanelWidget::onCancelFileToolClicked,
+            Qt::SingleShotConnection);
     m_acceptButton->setEnabled(true);
-    m_acceptButton->setText("Write File");
+    m_acceptButton->setText(buttonText);
     m_cancelButton->setEnabled(true);
-    m_toolCallBar->setVisible(true);
+    m_toolCallBar->show();
 }
 
-void QAgentPanelWidget::onAcceptFileWriteClicked() {
-    if (!m_pendingToolCall) return;
+void QAgentPanelWidget::onAcceptFileToolClicked() {
+    if (!m_pendingToolCall)
+        return;
 
-    QString path = m_pendingToolCall->call.filePath();
-    QString content = m_pendingToolCall->call.fileContent();
-    QString toolCallId = m_pendingToolCall->call.id;
+    const auto call = m_pendingToolCall->call;
+    const bool fileExisted = m_pendingToolCall->fileExisted;
+    m_pendingToolCall.reset();
+    m_toolCallBar->hide();
 
-    m_acceptButton->setEnabled(false);
-    m_acceptButton->setText("Writing...");
-    m_cancelButton->setEnabled(false);
-
-    // Ensure parent directories exist
-    QFileInfo fi(path);
-    QDir().mkpath(fi.absolutePath());
-
-    QFile file(path);
-    agent::ToolResult result;
-    result.toolCallId = toolCallId;
-
-    // Binary mode: the content is written byte for byte (no newline
-    // translation), and a short or failed write is reported as a failure
-    const QByteArray payload = content.toUtf8();
-    bool written = file.open(QIODevice::WriteOnly | QIODevice::Truncate)
-                   && file.write(payload) == payload.size() && file.flush();
-    if (written) {
-        file.close();
-        written = file.error() == QFileDevice::NoError;
-    }
-    if (written) {
-        result.success = true;
-        result.output = "File written successfully: " + path;
-
-        appendToolStatus("File written:", QStringLiteral(" ") + path.toHtmlEscaped());
+    const QString path = call.filePath();
+    const bool write = call.name == agent::kToolWriteFile;
+    QString error;
+    const QString currentPath = resolvedFileToolPath(path, write, error);
+    if (!error.isEmpty() || currentPath != path || !agent::AgentConfig::instance().allowsFilePath(path)) {
+        sendToolResult({call.id, false, QStringLiteral("The approved path changed or is no longer allowed.")});
+    } else if (write && QFileInfo::exists(path) != fileExisted) {
+        sendToolResult({call.id, false, QStringLiteral("The file changed after the write was proposed. Request a new approval.")});
+    } else if (write) {
+        sendToolResult(writeApprovedFile(call));
+    } else if (call.name == agent::kToolListFiles) {
+        sendToolResult(listApprovedFolder(call));
     } else {
-        result.success = false;
-        result.output = "Failed to write file: " + file.errorString();
+        sendToolResult(readApprovedFile(call));
+    }
+}
+
+void QAgentPanelWidget::onCancelFileToolClicked() {
+    if (!m_pendingToolCall)
+        return;
+
+    const QString id = m_pendingToolCall->call.id;
+    m_pendingToolCall.reset();
+    m_toolCallBar->hide();
+    sendToolResult({id, false, QStringLiteral("The user cancelled file access.")});
+}
+
+void QAgentPanelWidget::sendToolResult(const agent::ToolResult &result) {
+    if (!result.success)
         appendError(result.output);
-    }
-
-    m_pendingToolCall.reset();
-    m_toolCallBar->setVisible(false);
-
     if (m_provider) {
         showThinkingIndicator();
         m_provider->sendToolResult(result);
@@ -1197,25 +1175,31 @@ void QAgentPanelWidget::onAcceptFileWriteClicked() {
     }
 }
 
-void QAgentPanelWidget::onCancelFileWriteClicked() {
-    if (!m_pendingToolCall) return;
+agent::ToolResult QAgentPanelWidget::readApprovedFile(const agent::ToolCall &call) {
+    const auto encoding = QJsonDocument::fromJson(call.arguments.toUtf8()).object().value("encoding");
+    if (!encoding.isUndefined() && !encoding.isString())
+        return {call.id, false, QStringLiteral("File encoding must be a string.")};
+    QString error;
+    const auto text = core::readToolTextFile(call.filePath(), encoding.toString(), error);
+    return {call.id, text.has_value(), text.value_or(error)};
+}
 
-    QString toolCallId = m_pendingToolCall->call.id;
-    m_pendingToolCall.reset();
-    m_toolCallBar->setVisible(false);
+agent::ToolResult QAgentPanelWidget::writeApprovedFile(const agent::ToolCall &call) {
+    const QString path = call.filePath();
+    const QFileInfo target(path);
+    if (target.exists() && !target.isFile())
+        return {call.id, false, QStringLiteral("The destination must refer to a regular file.")};
+    if (!QDir().mkpath(target.absolutePath()))
+        return {call.id, false, QStringLiteral("Failed to create the destination folder.")};
 
-    appendError("File write cancelled by user.");
+    QSaveFile file(path);
+    const QByteArray payload = call.fileContent().toUtf8();
+    if (!file.open(QIODevice::WriteOnly) || file.write(payload) != payload.size()
+        || !file.flush() || !file.commit())
+        return {call.id, false, "Failed to write file: " + file.errorString()};
 
-    if (m_provider) {
-        agent::ToolResult result;
-        result.toolCallId = toolCallId;
-        result.success = false;
-        result.output = "User cancelled file write.";
-        showThinkingIndicator();
-        m_provider->sendToolResult(result);
-    } else {
-        setInputEnabled(true);
-    }
+    appendToolStatus("File written:", QStringLiteral(" ") + filePathForTranscript(path));
+    return {call.id, true, "File written successfully: " + path};
 }
 
 // ---------------------------------------------------------------------------
@@ -1237,37 +1221,23 @@ void QAgentPanelWidget::onReadScreenToolCall(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::onListFilesToolCall(const agent::ToolCall &call) {
-    QString path = call.filePath();
-    if (path.isEmpty()) path = ".";
+    requestFileReadOrList(call, true);
+}
 
-    QDir dir(path);
-    agent::ToolResult result;
-    result.toolCallId = call.id;
+agent::ToolResult QAgentPanelWidget::listApprovedFolder(const agent::ToolCall &call) {
+    const QDir folder(call.filePath());
+    if (!folder.exists() || !folder.isReadable())
+        return {call.id, false, QStringLiteral("The folder is unavailable or unreadable.")};
 
-    if (!dir.exists()) {
-        result.success = false;
-        result.output = "Directory does not exist: " + path;
-        appendError(result.output);
-    } else {
-        QFileInfoList entries = dir.entryInfoList(
-            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
-            QDir::Name | QDir::DirsFirst);
-        QStringList lines;
-        for (const QFileInfo &fi : entries) {
-            QString type = fi.isDir() ? "[DIR] " : "      ";
-            QString size = fi.isFile() ? QString::number(fi.size()) : "-";
-            lines << QString("%1 %2  %3").arg(type, -6).arg(size, 10).arg(fi.fileName());
-        }
-        result.success = true;
-        result.output = lines.isEmpty() ? "(empty directory)" : lines.join('\n');
+    const auto entries = folder.entryInfoList(
+        QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::DirsFirst);
+    QStringList lines;
+    for (const QFileInfo &entry : entries) {
+        const QString type = entry.isSymLink() ? "[LINK]" : entry.isDir() ? "[DIR]" : " ";
+        const QString size = !entry.isSymLink() && entry.isFile() ? QString::number(entry.size()) : "-";
+        lines << QString("%1 %2  %3").arg(type, -6).arg(size, 10).arg(entry.fileName());
     }
-
-    if (m_provider) {
-        showThinkingIndicator();
-        m_provider->sendToolResult(result);
-    } else {
-        setInputEnabled(true);
-    }
+    return {call.id, true, lines.isEmpty() ? QStringLiteral("(empty directory)") : lines.join('\n')};
 }
 
 void QAgentPanelWidget::onSendKeysToolCall(const agent::ToolCall &call) {
@@ -1642,11 +1612,10 @@ void QAgentPanelWidget::onMoveCursorToolCall(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
-    QString text = call.typeText(); // reuse "text" field accessor
-    QJsonObject obj = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
-    if (text.isEmpty())
-        text = obj.value("text").toString();
-    int timeout = obj.value("timeout").toInt(30000);
+    const QJsonObject args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    const QString text = args.value("text").toString();
+    const QJsonValue timeoutValue = args.value("timeout");
+    const int timeout = timeoutValue.isUndefined() ? 30000 : timeoutValue.toInt();
 
     if (text.isEmpty()) {
         if (m_provider) {
@@ -1662,12 +1631,14 @@ void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
         return;
     }
 
-    if (!m_displayWidget) {
+    if (!m_displayWidget || timeout < 1 || timeout > core::ScriptConfig::kMaxExpectTimeoutMs) {
         if (m_provider) {
             agent::ToolResult result;
             result.toolCallId = call.id;
             result.success = false;
-            result.output = "No terminal session available.";
+            result.output = !m_displayWidget ? QStringLiteral("No terminal session available.")
+                : QStringLiteral("Timeout must be an integer from 1 to %1 milliseconds.")
+                      .arg(core::ScriptConfig::kMaxExpectTimeoutMs);
             showThinkingIndicator();
             m_provider->sendToolResult(result);
         } else {
@@ -1690,27 +1661,11 @@ void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
 
     agent::ToolCall scriptCall;
     scriptCall.id = call.id;
-    scriptCall.name = agent::kToolRunScript;
-    QJsonObject args;
-    args["script"] = script;
-    scriptCall.arguments = QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact));
-
-    appendScriptBlock(script);
+    scriptCall.name = call.name;
+    scriptCall.arguments = QString::fromUtf8(
+        QJsonDocument(QJsonObject{{"script", script}}).toJson(QJsonDocument::Compact));
     m_pendingToolCall = PendingToolCall{scriptCall};
-
-    if (agent::AgentConfig::instance().autoAcceptToolCalls()) {
-        onRunScriptClicked();
-        return;
-    }
-
-    QObject::disconnect(m_acceptButton, &QAbstractButton::clicked, nullptr, nullptr);
-    QObject::disconnect(m_cancelButton, &QAbstractButton::clicked, nullptr, nullptr);
-    connect(m_acceptButton, &QPushButton::clicked, this, &QAgentPanelWidget::onRunScriptClicked, Qt::SingleShotConnection);
-    connect(m_cancelButton, &QPushButton::clicked, this, &QAgentPanelWidget::onCancelScriptClicked, Qt::SingleShotConnection);
-    m_acceptButton->setEnabled(true);
-    m_acceptButton->setText("Wait for Text");
-    m_cancelButton->setEnabled(true);
-    m_toolCallBar->setVisible(true);
+    onRunScriptClicked();
 }
 
 void QAgentPanelWidget::onGetScreenSizeToolCall(const agent::ToolCall &call) {
@@ -1908,6 +1863,21 @@ void QAgentPanelWidget::removeThinkingIndicator() {
 // Input state
 // ---------------------------------------------------------------------------
 
+void QAgentPanelWidget::cancelActiveWork() {
+    // Drop the pending call before stopping the runner: it emits finished
+    // synchronously and would otherwise send a result to the provider.
+    m_pendingToolCall.reset();
+    m_pendingAuthMessage.reset();
+    if (m_scriptRunner && m_scriptRunner->isRunning())
+        m_scriptRunner->stop();
+    disconnectScriptGeneration();
+    if (m_scriptGenerator)
+        m_scriptGenerator->cancel();
+    m_toolCallBar->hide();
+    if (m_provider)
+        m_provider->cancel();
+}
+
 void QAgentPanelWidget::setInputEnabled(bool enabled) {
     if (enabled && m_providerSettingsPending) {
         // A provider can report partial text and an error in the same reply.
@@ -1924,6 +1894,7 @@ void QAgentPanelWidget::setInputEnabled(bool enabled) {
     }
 
     m_inputField->setEnabled(enabled);
+    m_stopButton->setEnabled(!enabled);
 }
 
 void QAgentPanelWidget::adjustFontSize(int delta) {

@@ -25,6 +25,7 @@ class TestKeyboardMapping : public QObject {
     Q_OBJECT
 
   private slots:
+    void keypadAndIbmProfileRemainDistinct();
     void initTestCase();
     void init();
 
@@ -63,6 +64,31 @@ void TestKeyboardMapping::initTestCase() {
 
 void TestKeyboardMapping::init() {
     resetMappingToDefaults();
+}
+
+void TestKeyboardMapping::keypadAndIbmProfileRemainDistinct() {
+    KeyboardMapping mapping;
+    const KeyChord keypad{Qt::Key_Enter, Qt::KeypadModifier};
+    QCOMPARE(mapping.lookup(keypad), MappedAction::FieldExit);
+    QCOMPARE(mapping.lookup(Qt::Key_Enter, Qt::NoModifier), MappedAction::Enter);
+    QCOMPARE(mapping.lookup(Qt::Key_Plus, Qt::KeypadModifier), MappedAction::FieldPlus);
+    QCOMPARE(mapping.lookup(Qt::Key_Minus, Qt::KeypadModifier), MappedAction::FieldMinus);
+    QCOMPARE(KeyChord::fromString(keypad.toString()), keypad);
+    mapping.clearChord(keypad);
+    QCOMPARE(mapping.lookup(keypad), MappedAction::Enter);
+    QCOMPARE(mapping.lookup(Qt::Key_Escape, Qt::ShiftModifier), MappedAction::SysReq);
+
+    mapping.resetToDefaults(KeyboardMapping::Profile::Ibm122Key);
+    const auto left = KeyChord::fromString(QStringLiteral("Left Ctrl"));
+    const auto right = KeyChord::fromString(QStringLiteral("Right Ctrl"));
+    QCOMPARE(mapping.lookup(left), MappedAction::Reset);
+    QCOMPARE(mapping.lookup(right), MappedAction::FieldExit);
+    QCOMPARE(mapping.lookup(Qt::Key_Return, Qt::ShiftModifier), MappedAction::NewLine);
+    KeyboardMapping restored;
+    QVERIFY(restored.fromJson(mapping.toJson()));
+    QCOMPARE(restored.lookup(left), MappedAction::Reset);
+    QCOMPARE(restored.lookup(right), MappedAction::FieldExit);
+    QCOMPARE(restored.lookup(keypad), MappedAction::FieldExit);
 }
 
 void TestKeyboardMapping::testDefaultsContainExpectedActions() {
@@ -207,9 +233,7 @@ void TestKeyboardMapping::testMultipleChordsCanBindSameAction() {
 
 void TestKeyboardMapping::testMultipleChordsPersistViaQSettings() {
     auto &m = KeyboardMapping::instance();
-    // Bind to Reset, which has no default chord, so the exact-count check
-    // below stays independent of the default table (Clear gained a default
-    // chord for script/MCP AID replay).
+    m.clearAction(MappedAction::Reset);
     KeyChord a{Qt::Key_Q, Qt::ControlModifier};
     KeyChord b{Qt::Key_L, Qt::ControlModifier | Qt::AltModifier};
     m.setBinding(a, MappedAction::Reset);

@@ -24,7 +24,7 @@ using ui::rendering::TN5250CommandHandler;
 // and declared a structured-field length that did not match what was sent.
 // The layout follows lib5250's non-enhanced reply
 // (tn5250_session_query_reply) with tn5250j's values (sendQueryResponse)
-// for the device type, serial number, field count and bytes 49-50.
+// for the device type, serial number, field count and byte 50, and IBM bit 5 in byte 49 for Cursor Select.
 class TestQueryReply : public QObject {
     Q_OBJECT
 
@@ -49,7 +49,7 @@ class TestQueryReply : public QObject {
         QCOMPARE(r.mid(30, 7), QByteArray("\xF5\xF2\xF5\xF1\xF0\xF1\xF1", 7)); // 5251011
         QCOMPARE(at(37), quint8(0x02));                   // standard keyboard
         QCOMPARE((at(44) << 8) | at(45), 256);            // maximum input fields
-        QCOMPARE(at(49), quint8(0x01));                   // capabilities
+        QCOMPARE(at(49), quint8(0x05));                   // capabilities incl. Cursor Select
         QCOMPARE(at(50), quint8(0x11));
         QCOMPARE(at(51), quint8(0x05));                   // extended primary and foreground
         // No enhanced 5250 user interface level is announced
@@ -63,7 +63,7 @@ class TestQueryReply : public QObject {
             "000088003ad970800600010100"
             "00000000000000000000000000000000"
             "01f5f2f5f1f0f1f1"
-            "020000002424000100000000011105000000000000000000");
+            "020000002424000100000000051105000000000000000000");
         QCOMPARE(expected.size(), 61);
         QCOMPARE(r.toHex(), expected.toHex());
     }

@@ -31,6 +31,8 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
+#include <QDir>
+#include <QListWidget>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -205,12 +207,11 @@ class TestSettingsSaveAllPages : public QObject {
         prompt->setPlainText("Explain each terminal action.");
 
         QVERIFY(select(dialog, "AI", "Approvals"));
-        QCheckBox *fileEdits = nullptr;
-        for (auto *check : currentPage(dialog)->findChildren<QCheckBox *>())
-            if (check->text() == "File edits")
-                fileEdits = check;
-        QVERIFY(fileEdits && fileEdits->isChecked());
-        fileEdits->setChecked(false);
+        auto *folders = currentPage(dialog)->findChild<QListWidget *>("agentAllowedFileFolders");
+        QVERIFY(folders);
+        QCOMPARE(folders->count(), 0);
+        const QString allowed = QDir(m_dir.path()).canonicalPath();
+        folders->addItem(allowed);
 
         QVERIFY(select(dialog, "Integrations", "MCP Server"));
         auto *port = currentPage(dialog)->findChild<QSpinBox *>();
@@ -222,7 +223,8 @@ class TestSettingsSaveAllPages : public QObject {
         cfg.load();
         QVERIFY(cfg.showPanelForNewSessions());
         QCOMPARE(cfg.systemPrompt(), QString("Explain each terminal action."));
-        QVERIFY(!cfg.autoAcceptFileEdits());
+        QCOMPARE(cfg.allowedFileFolders(), QStringList{allowed});
+        QVERIFY(!settings.contains("AI/autoAcceptFileEdits"));
         QCOMPARE(cfg.mcpServerPort(), quint16(19250));
     }
 

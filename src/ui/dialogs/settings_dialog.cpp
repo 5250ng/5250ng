@@ -29,7 +29,10 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
+#include <QListWidget>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStandardPaths>
@@ -325,44 +328,53 @@ QWidget *SettingsDialog::buildApprovalsPage() {
     QLabel *autoAcceptWarning = new QLabel(dangerGroup);
     autoAcceptWarning->setWordWrap(true);
     autoAcceptWarning->setText(
-        "These options let the agent send input, run scripts, or apply file edits immediately. "
+        "This option lets the agent send input and run scripts immediately. "
         "Automatic actions can change a live session or cause data loss.");
     dangerLayout->addWidget(autoAcceptWarning);
-
-    m_autoAcceptAllCheck = new QCheckBox("Both actions", dangerGroup);
-    dangerLayout->addWidget(m_autoAcceptAllCheck);
 
     m_autoAcceptToolCallsCheck = new QCheckBox("Terminal actions and scripts", dangerGroup);
     m_autoAcceptToolCallsCheck->setChecked(cfg.autoAcceptToolCalls());
     dangerLayout->addWidget(m_autoAcceptToolCallsCheck);
-
-    m_autoAcceptFileEditsCheck = new QCheckBox("File edits", dangerGroup);
-    m_autoAcceptFileEditsCheck->setChecked(cfg.autoAcceptFileEdits());
-    dangerLayout->addWidget(m_autoAcceptFileEditsCheck);
-
-    // "All" toggles every individual checkbox
-    connect(m_autoAcceptAllCheck, &QCheckBox::toggled, this, [this](bool checked) {
-        m_autoAcceptToolCallsCheck->setChecked(checked);
-        m_autoAcceptFileEditsCheck->setChecked(checked);
-    });
-
-    // Keep "All" in sync when individual checkboxes change
-    auto updateAllCheck = [this]() {
-        bool allChecked = m_autoAcceptToolCallsCheck->isChecked()
-                       && m_autoAcceptFileEditsCheck->isChecked();
-        m_autoAcceptAllCheck->blockSignals(true);
-        m_autoAcceptAllCheck->setChecked(allChecked);
-        m_autoAcceptAllCheck->blockSignals(false);
-    };
-    connect(m_autoAcceptToolCallsCheck, &QCheckBox::toggled, this, updateAllCheck);
-    connect(m_autoAcceptFileEditsCheck, &QCheckBox::toggled, this, updateAllCheck);
-
-    // Initialize "All" state
-    m_autoAcceptAllCheck->setChecked(cfg.autoAcceptToolCalls() && cfg.autoAcceptFileEdits());
-
     layout->addWidget(dangerGroup);
 
-    layout->addStretch();
+    auto *filesGroup = new QGroupBox("Allowed folders", page);
+    auto *filesLayout = new QVBoxLayout(filesGroup);
+    auto *hint = new QLabel("The agent asks before reading, listing, or writing files. "
+                            "Add folders to limit where it can request access. "
+                            "An empty list allows requests for any folder.", filesGroup);
+    hint->setWordWrap(true);
+    filesLayout->addWidget(hint);
+
+    m_allowedFileFolders = new QListWidget(filesGroup);
+    m_allowedFileFolders->setObjectName("agentAllowedFileFolders");
+    m_allowedFileFolders->setAccessibleName("Allowed folders for AI file tools");
+    m_allowedFileFolders->addItems(cfg.allowedFileFolders());
+    filesLayout->addWidget(m_allowedFileFolders, 1);
+    auto *actions = new QHBoxLayout();
+    auto *add = new QPushButton("Add Folder…", filesGroup);
+    auto *remove = new QPushButton("Remove Folder", filesGroup);
+    remove->setEnabled(false);
+    actions->addWidget(add);
+    actions->addWidget(remove);
+    actions->addStretch();
+    filesLayout->addLayout(actions);
+    connect(add, &QPushButton::clicked, this, [this] {
+        const QString selected = QFileDialog::getExistingDirectory(this, "Select a Folder",
+                                                                   QDir::homePath());
+        if (selected.isEmpty())
+            return;
+        const QString canonical = QFileInfo(selected).canonicalFilePath();
+        if (!canonical.isEmpty() && m_allowedFileFolders->findItems(canonical, Qt::MatchExactly).isEmpty()) {
+            m_allowedFileFolders->addItem(canonical);
+            m_allowedFileFolders->setCurrentRow(m_allowedFileFolders->count() - 1);
+        }
+    });
+    connect(m_allowedFileFolders, &QListWidget::currentRowChanged, remove,
+            [remove](int row) { remove->setEnabled(row >= 0); });
+    connect(remove, &QPushButton::clicked, this, [this] {
+        delete m_allowedFileFolders->takeItem(m_allowedFileFolders->currentRow());
+    });
+    layout->addWidget(filesGroup, 1);
 
     return page;
 }
@@ -1016,13 +1028,9 @@ void SettingsDialog::saveProviderSettings() {
 
 void SettingsDialog::saveApprovals() {
     auto &cfg = agent::AgentConfig::instance();
-    // Handle auto-accept with confirmation when enabling any option
+    // Handle auto-accept with confirmation when enabling terminal actions.
     bool wantToolCalls = m_autoAcceptToolCallsCheck->isChecked();
-    bool wantFileEdits = m_autoAcceptFileEditsCheck->isChecked();
-    bool enablingAny = (wantToolCalls && !cfg.autoAcceptToolCalls())
-                    || (wantFileEdits && !cfg.autoAcceptFileEdits());
-
-    if (enablingAny) {
+    if (wantToolCalls && !cfg.autoAcceptToolCalls()) {
         auto result = qt_ui_style::StyledMessageBox::question(this, "Enable Auto-Accept",
             "Are you sure you want to enable auto-accept?\n\n"
             "The agent will perform the selected actions on your live AS/400 "
@@ -1031,13 +1039,14 @@ void SettingsDialog::saveApprovals() {
             "Do you want to proceed?");
         if (result != qt_ui_style::StyledMessageBox::Yes) {
             m_autoAcceptToolCallsCheck->setChecked(cfg.autoAcceptToolCalls());
-            m_autoAcceptFileEditsCheck->setChecked(cfg.autoAcceptFileEdits());
             wantToolCalls = cfg.autoAcceptToolCalls();
-            wantFileEdits = cfg.autoAcceptFileEdits();
         }
     }
     cfg.setAutoAcceptToolCalls(wantToolCalls);
-    cfg.setAutoAcceptFileEdits(wantFileEdits);
+    QStringList folders;
+    for (int row = 0; row < m_allowedFileFolders->count(); ++row)
+        folders.append(m_allowedFileFolders->item(row)->text());
+    cfg.setAllowedFileFolders(folders);
     cfg.save();
 }
 

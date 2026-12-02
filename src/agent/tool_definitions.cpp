@@ -21,14 +21,12 @@ namespace agent {
 
 // Kept in name order for the AI Tools settings page.
 static const QList<ToolDefinition> kProviderTools = {
-    {kToolConnect, kToolConnectDescription, toolConnectSchema},
     {kToolFindText, kToolFindTextDescription, toolFindTextSchema},
     {kToolGenerateScript, kToolGenerateScriptDescription, toolGenerateScriptSchema},
     {kToolGetCursorPosition, kToolGetCursorPositionDescription, toolGetCursorPositionSchema},
     {kToolGetFieldAt, kToolGetFieldAtDescription, toolGetFieldAtSchema},
     {kToolGetScreenSize, kToolGetScreenSizeDescription, toolGetScreenSizeSchema},
     {kToolListFiles, kToolListFilesDescription, toolListFilesSchema},
-    {kToolLogin, kToolLoginDescription, toolLoginSchema},
     {kToolMoveCursor, kToolMoveCursorDescription, toolMoveCursorSchema},
     {kToolReadFile, kToolReadFileDescription, toolReadFileSchema},
     {kToolReadLine, kToolReadLineDescription, toolReadLineSchema},

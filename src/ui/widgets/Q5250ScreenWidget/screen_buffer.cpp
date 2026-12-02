@@ -89,7 +89,7 @@ uint8_t ScreenBuffer::displayedCharacter(int row, int col) const {
         return 0x40; // EBCDIC space
     }
     const ScreenCell &cell = m_buffer[index(row, col)];
-    if (cell.attributes.nonDisplay)
+    if (cell.attributes.nonDisplay || cell.character == 0x1E)
         return 0x40;
     return cell.character == 0x1C ? 0x5C : cell.character; // Display Dup as '*'.
 }
@@ -165,7 +165,7 @@ void ScreenBuffer::setField(int row, int col, int length, bool protected_field, 
     emit fieldChanged(row, col);
 }
 
-void ScreenBuffer::setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2) {
+void ScreenBuffer::setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2, const QByteArray &controlWords) {
     LOG_DEBUG(QString("[ScreenBuffer] setFieldFFW: row=%1 col=%2 ffw1=0x%3 ffw2=0x%4")
         .arg(row).arg(col).arg(ffw1, 2, 16, QChar('0')).arg(ffw2, 2, 16, QChar('0')));
     int addr = row * m_cols + col;
@@ -174,6 +174,7 @@ void ScreenBuffer::setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2) {
         if (fStart == addr) {
             field.ffw1 = ffw1;
             field.ffw2 = ffw2;
+            field.controlWords = controlWords;
             // FFW1 (SA21-9247-6 p.2-68): IBM bit 0 = MSB = 0x80
             //   Bits 0-1 (0xC0): Must be 01 (FFW marker)
             //   Bit  2   (0x20): Bypass

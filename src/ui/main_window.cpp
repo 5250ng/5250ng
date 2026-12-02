@@ -1059,6 +1059,14 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     Q_ARG(uint8_t, 0x01), Q_ARG(uint8_t, 0x00), Q_ARG(QByteArray, packedErrorCode));
             }
         });
+    // RFC 1205 Test Request uses the TRQ bit in a No-Op GDS record.
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::testRequestRequested, this,
+        [session]() {
+            if (session->worker) {
+                QMetaObject::invokeMethod(session->worker, "sendGDS", Qt::QueuedConnection,
+                    Q_ARG(uint8_t, 0x02), Q_ARG(uint8_t, 0x00), Q_ARG(QByteArray, QByteArray()));
+            }
+        });
     // Attention key - telnet-level GDS(flags=0x40)
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::attentionRequested, this,
         [session]() {
@@ -1690,10 +1698,10 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
         using State = tn5250::client::TN5250Client::ConnectionState;
         const auto state = session->connectionStatus->state();
         const auto *key = static_cast<QKeyEvent *>(event);
-        const auto mods = key->modifiers() &
-            (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+        const auto chord = core::KeyChord::fromEvent(*key);
         if ((session->config.isReplay() || state == State::Disconnected || state == State::Error) &&
-            core::KeyboardMapping::instance().lookup(key->key(), mods) == core::MappedAction::Print) {
+            !chord.isControlTap() &&
+            core::KeyboardMapping::instance().lookup(chord) == core::MappedAction::Print) {
             if (!key->isAutoRepeat())
                 onPrintScreen();
             return true;

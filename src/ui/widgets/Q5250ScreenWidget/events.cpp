@@ -44,9 +44,11 @@ bool Q5250ScreenWidget::event(QEvent *ev) {
     // locked or read-only screen, which would drop the key, leaves it too.
     if (ev->type() == QEvent::ShortcutOverride) {
         const auto *ke = static_cast<QKeyEvent *>(ev);
-        Qt::KeyboardModifiers mods = ke->modifiers() &
-            (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
-        core::MappedAction mapped = core::KeyboardMapping::instance().lookup(ke->key(), mods);
+        const auto chord = core::KeyChord::fromEvent(*ke);
+        if (!chord.isControlTap())
+            m_modifierTap = {};
+        const auto mapped = chord.isControlTap() ? core::MappedAction::None
+                                                : core::KeyboardMapping::instance().lookup(chord);
         if (mapped != core::MappedAction::None && acceptsInput(mapped)) {
             ev->accept();
             return true;
@@ -94,6 +96,16 @@ void Q5250ScreenWidget::resizeEvent(QResizeEvent *event) {
 }
 
 void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
+    const auto chord = core::KeyChord::fromEvent(*event);
+    if (chord.isControlTap()) {
+        if (!event->isAutoRepeat())
+            m_modifierTap = !m_modifierTap.isValid() && chord.modifiers == Qt::NoModifier
+                ? chord : core::KeyChord{};
+        event->ignore();
+        return;
+    }
+    m_modifierTap = {};
+
     // A past screen in history view is read-only: a key returns to the live
     // screen instead of acting on a screen the host is no longer showing.
     // Modifiers alone (the start of Ctrl+C or an Alt menu chord) and Copy,
@@ -135,9 +147,8 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
         }
     }
 
-    Qt::KeyboardModifiers mods = event->modifiers() &
-        (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
-    core::MappedAction mapped = core::KeyboardMapping::instance().lookup(event->key(), mods);
+    const auto mods = chord.modifiers;
+    core::MappedAction mapped = core::KeyboardMapping::instance().lookup(chord);
     // Qt also calls Shift+Insert Paste on some platforms. Honor the 5250 Dup
     // binding on that alternate chord and keep the standard Paste key.
     const bool dupOnShiftInsert = event->key() == Qt::Key_Insert && mods == Qt::ShiftModifier
@@ -150,6 +161,11 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
 
     // Escape is an Error Reset or a local selection dismissal.
     if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier) {
+        if (m_hexDigitsRemaining > 0) {
+            m_hexDigitsRemaining = 0;
+            event->accept();
+            return;
+        }
         if (m_keyboardState == KeyboardState::ErrorLocked) {
             resetOperatorError();
             event->accept();
@@ -221,6 +237,21 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
     QWidget::keyPressEvent(event);
 }
 
+void Q5250ScreenWidget::keyReleaseEvent(QKeyEvent *event) {
+    const auto chord = core::KeyChord::fromEvent(*event);
+    if (chord.isControlTap() && chord == m_modifierTap && !event->isAutoRepeat()) {
+        m_modifierTap = {};
+        const auto action = core::KeyboardMapping::instance().lookup(chord);
+        if (action != core::MappedAction::None && acceptsInput(action)) {
+            dispatchMappedAction(action);
+            event->accept();
+            return;
+        }
+    }
+    m_modifierTap = {};
+    QWidget::keyReleaseEvent(event);
+}
+
 bool Q5250ScreenWidget::acceptsInput(core::MappedAction action) const {
     using core::MappedAction;
     if (m_readOnly && !m_mcpInjecting)
@@ -243,6 +274,8 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
     using core::MappedAction;
     if (m_keyboardState == KeyboardState::ErrorLocked && !acceptsInput(action))
         return;
+    if (action != MappedAction::HexInput)
+        m_hexDigitsRemaining = 0;
     if (action != MappedAction::None)
         emit sessionKeyUsed(core::KeyboardMapping::actionName(action));
 
@@ -302,6 +335,25 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
     }
 
     // Local (block-mode) actions — never go to the host.
+    case MappedAction::FieldMark:
+        processEncodedInput(QByteArray(1, char(0x1E)), /*isAID=*/false);
+        return;
+    case MappedAction::CursorSelect:
+        handleCursorSelect();
+        return;
+    case MappedAction::RecordBackspace:
+        processEncodedInput(QByteArray(1, char(0xF8)), /*isAID=*/true);
+        return;
+    case MappedAction::TestRequest:
+        emit testRequestRequested();
+        return;
+    case MappedAction::HexInput:
+        m_hexDigitsRemaining = 2;
+        m_hexByte = 0;
+        return;
+    case MappedAction::NewLine:
+        moveToNextInputLine();
+        return;
     case MappedAction::Tab:         moveToNextField(); return;
     case MappedAction::BackTab:     moveToPreviousField(); return;
     case MappedAction::Home:        moveToFieldStart(); return;
@@ -324,6 +376,7 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
         emit terminalStateChanged();
         return;
     case MappedAction::Reset:
+        m_hexDigitsRemaining = 0;
         resetOperatorError();
         return;
 
@@ -510,6 +563,7 @@ void Q5250ScreenWidget::focusInEvent(QFocusEvent *event) {
 }
 
 void Q5250ScreenWidget::focusOutEvent(QFocusEvent *event) {
+    m_modifierTap = {};
     QWidget::focusOutEvent(event);
     // Widget lost focus
 }
@@ -522,7 +576,7 @@ core::KeyChord Q5250ScreenWidget::encoderBaseChord(int key, Qt::KeyboardModifier
         return {key, Qt::ShiftModifier};
     if (key == Qt::Key_Escape)
         return {key, Qt::ControlModifier};
-    return {key, Qt::NoModifier};
+    return {key, mods & Qt::KeypadModifier};
 }
 
 bool Q5250ScreenWidget::isEncoderAidChord(int key, Qt::KeyboardModifiers mods) const {
@@ -704,7 +758,8 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
 
         // Right-adjust the current field before sending (per spec)
         QPoint cursor = m_screenBuffer->cursorPosition();
-        rightAdjustField(cursor.y(), cursor.x());
+        if (firstByte != 0xF8) // Record Backspace only sends the cursor and AID.
+            rightAdjustField(cursor.y(), cursor.x());
 
         // AID key: build field response and send to host
         QByteArray aidResponse = buildAIDResponse(firstByte);
@@ -726,6 +781,27 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
     } else {
         if (m_keyboardState == KeyboardState::ErrorLocked)
             return;
+        const bool enteringHex = m_hexDigitsRemaining > 0;
+        if (enteringHex) {
+            const QChar digit = m_codePage.toUnicode(firstByte).toUpper();
+            const int code = digit.unicode();
+            const int value = code >= '0' && code <= '9' ? code - '0'
+                : code >= 'A' && code <= 'F' ? code - 'A' + 10 : -1;
+            if (value < 0 || (m_hexDigitsRemaining == 2 && value < 4)) {
+                m_hexDigitsRemaining = 0;
+                raiseOperatorError(OperatorError::InvalidHex);
+                return;
+            }
+            m_hexByte = static_cast<uint8_t>((m_hexByte << 4) | value);
+            if (--m_hexDigitsRemaining > 0)
+                return;
+            // The Functions Reference permits keyboard hex values 40 through FE.
+            if (m_hexByte == 0xFF) {
+                raiseOperatorError(OperatorError::InvalidHex);
+                return;
+            }
+            firstByte = m_hexByte;
+        }
         // Regular EBCDIC character: write locally to screen buffer
         QPoint cursor = m_screenBuffer->cursorPosition();
         int row = cursor.y();
@@ -743,12 +819,28 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         }
 
         ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
+        // Hex entry is limited to alpha, numeric, and Katakana shift fields.
+        if (enteringHex && field.shiftType != 0 && field.shiftType != 2 && field.shiftType != 4) {
+            raiseOperatorError(OperatorError::InvalidHex);
+            return;
+        }
         if (field.fieldExitReq && cursor == m_pendingFieldExit) {
             raiseOperatorError(OperatorError::FieldExitRequired);
             return;
         }
 
-        if (field.length > 0) {
+        if (ScreenBuffer::isSignedNumeric(field) &&
+            row * m_screenBuffer->cols() + col >=
+                field.startRow * m_screenBuffer->cols() + field.startCol + ScreenBuffer::inputLength(field)) {
+            raiseOperatorError(OperatorError::SignPosition);
+            return;
+        }
+        const bool fieldMark = firstByte == 0x1E;
+        if (fieldMark && (field.ffw1 & 0x10) == 0) {
+            raiseOperatorError(OperatorError::DupDisallowed);
+            return;
+        }
+        if (field.length > 0 && !fieldMark) {
             const bool digit = firstByte >= 0xF0 && firstByte <= 0xF9;
             switch (field.shiftType) {
             case 1:
@@ -771,12 +863,6 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
                 }
                 break;
             case 7:
-                if (ScreenBuffer::isSignedNumeric(field) &&
-                    row * m_screenBuffer->cols() + col >=
-                        field.startRow * m_screenBuffer->cols() + field.startCol + ScreenBuffer::inputLength(field)) {
-                    raiseOperatorError(OperatorError::SignPosition);
-                    return;
-                }
                 if (!digit) {
                     raiseOperatorError(OperatorError::SignedDigitsOnly);
                     return;
@@ -889,6 +975,50 @@ void Q5250ScreenWidget::moveToNextField() {
             .arg(nextField.startRow).arg(nextField.startCol).arg(nextField.length));
         moveCursor(nextField.startRow, nextField.startCol);
     }
+}
+
+void Q5250ScreenWidget::moveToNextInputLine() {
+    if (!m_screenBuffer)
+        return;
+    const QPoint cursor = m_screenBuffer->cursorPosition();
+    rightAdjustField(cursor.y(), cursor.x());
+    const ScreenBuffer::Field next = findNextField(cursor.y(), m_screenBuffer->cols() - 1);
+    if (next.length > 0)
+        moveCursor(next.startRow, next.startCol);
+}
+
+void Q5250ScreenWidget::handleCursorSelect() {
+    if (!m_screenBuffer)
+        return;
+    const QPoint cursor = m_screenBuffer->cursorPosition();
+    const auto field = m_screenBuffer->getField(cursor.y(), cursor.x());
+    if (field.fieldExitReq && cursor == m_pendingFieldExit) {
+        raiseOperatorError(OperatorError::CursorSelectNeedsExit);
+        return;
+    }
+    bool selectable = false;
+    for (qsizetype i = 0; i + 1 < field.controlWords.size(); i += 2) {
+        const auto value = static_cast<uint8_t>(field.controlWords.at(i + 1));
+        if (static_cast<uint8_t>(field.controlWords.at(i)) == 0x81 && (value == 2 || value == 3)) {
+            selectable = true;
+            break;
+        }
+    }
+    if (!selectable || field.protected_field || field.bypass) {
+        raiseOperatorError(OperatorError::CursorSelectUnavailable);
+        return;
+    }
+
+    // Select/deselect the designator without moving the text cursor.
+    const auto designator = m_screenBuffer->character(field.startRow, field.startCol);
+    const auto question = m_codePage.fromUnicode(QLatin1Char('?'));
+    const auto greater = m_codePage.fromUnicode(QLatin1Char('>'));
+    if (designator == question || designator == greater) {
+        m_screenBuffer->writeChar(field.startRow, field.startCol, designator == question ? greater : question);
+        m_screenBuffer->markFieldModified(field.startRow, field.startCol);
+    }
+    if (field.autoEnter)
+        processEncodedInput(QByteArray(1, char(0x3F)), /*isAID=*/true);
 }
 
 void Q5250ScreenWidget::moveToPreviousField() {
@@ -1008,7 +1138,8 @@ void Q5250ScreenWidget::sendAutoEnter() {
 }
 
 bool Q5250ScreenWidget::aidSendsNoFieldData(const uint8_t mask[3], uint8_t aidByte) {
-    if (aidByte == 0xBD || aidByte == 0xF3 || aidByte == 0xF6) // Clear, Help, Print
+    if (aidByte == 0xBD || aidByte == 0xF3 || aidByte == 0xF6 || aidByte == 0xF8)
+        // Clear, Help, Print, Record Backspace
         return true;
     int pf = 0;
     if (aidByte >= 0x31 && aidByte <= 0x3C)
