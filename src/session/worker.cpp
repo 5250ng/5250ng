@@ -144,6 +144,11 @@ void Worker::scheduleReconnect() {
     emit reconnectScheduled(m_reconnectAttempt, m_config.autoReconnectMaxAttempts(), delaySeconds);
 }
 
+void Worker::stopByUser() {
+    stop();
+    emit stoppedByUser();
+}
+
 void Worker::stop() {
     m_stopping = true;
     if (m_reconnectTimer && m_reconnectTimer->isActive()) {

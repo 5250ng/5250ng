@@ -9,7 +9,9 @@ from tools.mcp_client import Client5250
 class McpDefaultPortTest(unittest.TestCase):
     def test_client_uses_server_default(self):
         with patch("tools.mcp_client.http.client.HTTPConnection") as connection:
-            connection.return_value.getresponse.return_value.read.return_value = b""
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b""
             Client5250().ping()
             connection.assert_called_once_with("localhost", 9250)
 
