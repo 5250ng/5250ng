@@ -31,6 +31,7 @@
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include "ui/widgets/QScriptEditorWidget/ScriptSyntaxHighlighter.h"
+#include <algorithm>
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -687,6 +688,15 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         appendAssistantMessage(call.textBefore);
     }
 
+    const auto &tools = agent::providerToolDefinitions();
+    const bool advertised = std::any_of(tools.cbegin(), tools.cend(), [&call](const auto &tool) {
+        return tool.name == call.name;
+    });
+    if (!advertised || !agent::AgentConfig::instance().toolConfig(call.name).enabled) {
+        sendToolResult({call.id, false, QStringLiteral("This tool is unavailable in the Agent panel.")});
+        return;
+    }
+
     if (call.name == agent::kToolGenerateScript) {
         onGenerateScriptToolCall(call);
         return;
@@ -694,21 +704,6 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
 
     if (call.name == agent::kToolReadFile) {
         onReadFileToolCall(call);
-        return;
-    }
-
-    if (call.name == agent::kToolConnect || call.name == agent::kToolLogin) {
-        // connect and login are only available via MCP, not the built-in agent
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = call.name + " is only available via the MCP server.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
         return;
     }
 
@@ -782,20 +777,17 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         return;
     }
 
-    // run_5250script: display the script and show Run/Cancel buttons
-    QString script = call.scriptText();
+    if (call.name == agent::kToolRunScript) {
+        onRunScriptToolCall(call);
+        return;
+    }
+    sendToolResult({call.id, false, QStringLiteral("This tool has no Agent panel handler.")});
+}
+
+void QAgentPanelWidget::onRunScriptToolCall(const agent::ToolCall &call) {
+    const QString script = call.scriptText();
     if (script.isEmpty()) {
-        appendError("Agent requested a tool call but no script was provided.");
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No script text provided in tool call arguments.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, QStringLiteral("No script text provided in tool call arguments.")});
         return;
     }
 
@@ -1058,7 +1050,7 @@ void QAgentPanelWidget::requestFileReadOrList(const agent::ToolCall &call, bool 
                           : QStringLiteral("The path must refer to a regular file.");
     }
     if (!error.isEmpty()) {
-        sendFileToolResult({call.id, false, error});
+        sendToolResult({call.id, false, error});
         return;
     }
 
@@ -1070,7 +1062,7 @@ void QAgentPanelWidget::requestFileReadOrList(const agent::ToolCall &call, bool 
 void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
     const QJsonObject arguments = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
     if (!arguments.value("content").isString()) {
-        sendFileToolResult({call.id, false, QStringLiteral("No file content provided.")});
+        sendToolResult({call.id, false, QStringLiteral("No file content provided.")});
         return;
     }
     QString error;
@@ -1082,7 +1074,7 @@ void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
         error = QStringLiteral("The destination must refer to a regular file.");
     }
     if (!error.isEmpty()) {
-        sendFileToolResult({call.id, false, error});
+        sendToolResult({call.id, false, error});
         return;
     }
 
@@ -1148,15 +1140,15 @@ void QAgentPanelWidget::onAcceptFileToolClicked() {
     QString error;
     const QString currentPath = resolvedFileToolPath(path, write, error);
     if (!error.isEmpty() || currentPath != path || !agent::AgentConfig::instance().allowsFilePath(path)) {
-        sendFileToolResult({call.id, false, QStringLiteral("The approved path changed or is no longer allowed.")});
+        sendToolResult({call.id, false, QStringLiteral("The approved path changed or is no longer allowed.")});
     } else if (write && QFileInfo::exists(path) != fileExisted) {
-        sendFileToolResult({call.id, false, QStringLiteral("The file changed after the write was proposed. Request a new approval.")});
+        sendToolResult({call.id, false, QStringLiteral("The file changed after the write was proposed. Request a new approval.")});
     } else if (write) {
-        sendFileToolResult(writeApprovedFile(call));
+        sendToolResult(writeApprovedFile(call));
     } else if (call.name == agent::kToolListFiles) {
-        sendFileToolResult(listApprovedFolder(call));
+        sendToolResult(listApprovedFolder(call));
     } else {
-        sendFileToolResult(readApprovedFile(call));
+        sendToolResult(readApprovedFile(call));
     }
 }
 
@@ -1167,10 +1159,10 @@ void QAgentPanelWidget::onCancelFileToolClicked() {
     const QString id = m_pendingToolCall->call.id;
     m_pendingToolCall.reset();
     m_toolCallBar->hide();
-    sendFileToolResult({id, false, QStringLiteral("The user cancelled file access.")});
+    sendToolResult({id, false, QStringLiteral("The user cancelled file access.")});
 }
 
-void QAgentPanelWidget::sendFileToolResult(const agent::ToolResult &result) {
+void QAgentPanelWidget::sendToolResult(const agent::ToolResult &result) {
     if (!result.success)
         appendError(result.output);
     if (m_provider) {

@@ -83,6 +83,8 @@ class TestAgentToolEscaping : public QObject {
     void waitForTextMatchesLiterally();
     void fileReadsAndListingsAskBeforeSendingData();
     void allowedFoldersAreCheckedBeforeAndAfterApproval();
+    void refusesUnavailableProviderTools_data();
+    void refusesUnavailableProviderTools();
 
   private:
     // Sends a tool call, approves it (Run Script / Accept) and waits for its result
@@ -142,6 +144,41 @@ QString TestAgentToolEscaping::fieldText() const {
     }
     while (t.endsWith(' ')) t.chop(1);
     return t;
+}
+
+void TestAgentToolEscaping::refusesUnavailableProviderTools_data() {
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<bool>("enabled");
+    QTest::newRow("unknown") << QStringLiteral("unknown_sample_tool") << true;
+    QTest::newRow("disabled script") << agent::kToolRunScript << false;
+    QTest::newRow("disabled immediate tool") << agent::kToolGetScreenSize << false;
+}
+
+void TestAgentToolEscaping::refusesUnavailableProviderTools() {
+    QFETCH(QString, name);
+    QFETCH(bool, enabled);
+    auto &config = agent::AgentConfig::instance();
+    const auto previous = config.toolConfig(name);
+    const bool previousAutoAccept = config.autoAcceptToolCalls();
+    const auto restore = qScopeGuard([&] {
+        config.setToolConfig(name, previous);
+        config.setAutoAcceptToolCalls(previousAutoAccept);
+    });
+    auto toolConfig = previous;
+    toolConfig.enabled = enabled;
+    config.setToolConfig(name, toolConfig);
+    config.setAutoAcceptToolCalls(true);
+
+    const QJsonObject arguments{{"script", QStringLiteral("SET $UNUSED \"sample\"")}};
+    emit m_provider->toolCallReceived({"rejected-call", name,
+        QString::fromUtf8(QJsonDocument(arguments).toJson()), {}});
+    QCOMPARE(m_provider->results.size(), 1);
+    QCOMPARE(m_provider->results.first().toolCallId, QStringLiteral("rejected-call"));
+    QVERIFY(!m_provider->results.first().success);
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    QVERIFY(transcript->toPlainText().contains("This tool is unavailable"));
+    QVERIFY(!transcript->toPlainText().contains("$UNUSED"));
 }
 
 void TestAgentToolEscaping::typeTextIsTypedLiterally() {

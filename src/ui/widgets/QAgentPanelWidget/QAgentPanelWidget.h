@@ -71,6 +71,7 @@ class QAgentPanelWidget : public QWidget {
     void showThinkingIndicator();
     void removeThinkingIndicator();
     void onToolCallReceived(const agent::ToolCall &call);
+    void onRunScriptToolCall(const agent::ToolCall &call);
     void onRunScriptClicked();
     void onCancelScriptClicked();
     void onScriptFinished(bool success, const QString &log);
@@ -90,7 +91,7 @@ class QAgentPanelWidget : public QWidget {
                            bool fileExisted = false);
     void onAcceptFileToolClicked();
     void onCancelFileToolClicked();
-    void sendFileToolResult(const agent::ToolResult &result);
+    void sendToolResult(const agent::ToolResult &result);
     agent::ToolResult readApprovedFile(const agent::ToolCall &call);
     agent::ToolResult listApprovedFolder(const agent::ToolCall &call);
     agent::ToolResult writeApprovedFile(const agent::ToolCall &call);
