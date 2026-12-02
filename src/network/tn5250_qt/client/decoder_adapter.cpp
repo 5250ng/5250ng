@@ -41,6 +41,7 @@ DecoderAdapter::DecoderAdapter(QObject *parent) : QObject(parent) {
     cb.onRawScreenData = [this](const std::vector<uint8_t> &data) {
         emit rawScreenDataReceived(toQt(data));
     };
+    cb.onRecordComplete = [this]() { emit recordCompleted(); };
     cb.onClearScreen = [this]() { emit clearScreenRequested(); };
     cb.onClearScreenAlternate = [this]() { emit clearScreenAlternateRequested(); };
     cb.onKeyboardUnlock = [this]() { emit keyboardUnlockRequested(); };

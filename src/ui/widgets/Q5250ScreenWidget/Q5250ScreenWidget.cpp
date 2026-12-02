@@ -114,7 +114,7 @@ Q5250ScreenWidget::~Q5250ScreenWidget() {}
  * @param state New keyboard state.
  * @param awaitingHost Whether the lock follows terminal input sent to the host.
  *
- * Exits insert mode when locking. Emits terminalStateChanged() and schedules a repaint.
+ * Exits insert mode when locking and schedules a repaint. Host records publish state on completion.
  */
 void Q5250ScreenWidget::setKeyboardState(KeyboardState state, bool awaitingHost) {
     const bool waiting = state == KeyboardState::Locked && awaitingHost;
@@ -141,10 +141,10 @@ void Q5250ScreenWidget::setKeyboardState(KeyboardState state, bool awaitingHost)
                 m_screenBuffer->setCursorVisible(false);
             updateCursorWidget();
         }
-        emit terminalStateChanged();
+        notifyTerminalStateChanged();
         update();
     } else if (waitChanged) {
-        emit terminalStateChanged();
+        notifyTerminalStateChanged();
     }
 }
 
@@ -914,10 +914,25 @@ void Q5250ScreenWidget::beginHostScreenUpdate() {
     m_hostComparisonGraphics = m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage();
 }
 
-void Q5250ScreenWidget::captureHostScreen() {
+void Q5250ScreenWidget::notifyTerminalStateChanged() {
+    if (m_hostScreenUpdateInProgress) {
+        m_hostTerminalStateChangePending = true;
+        return;
+    }
+    emit terminalStateChanged();
+}
+
+void Q5250ScreenWidget::finishHostScreenRecord() {
     if (!m_hostScreenUpdateInProgress)
         return;
+    captureHostScreen();
+    if (m_hostTerminalStateChangePending) {
+        m_hostTerminalStateChangePending = false;
+        emit terminalStateChanged();
+    }
+}
 
+void Q5250ScreenWidget::captureHostScreen() {
     const QSize grid(m_screenBuffer->cols(), m_screenBuffer->rows());
     const auto &cells = m_screenBuffer->cells();
     const QImage graphics = m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage();
@@ -936,7 +951,7 @@ void Q5250ScreenWidget::captureHostScreen() {
 }
 
 void Q5250ScreenWidget::endHostScreenUpdate() {
-    captureHostScreen();
+    finishHostScreenRecord();
     m_hostScreenUpdateInProgress = false;
     m_hostComparisonCells.clear();
     m_hostComparisonGraphics = {};

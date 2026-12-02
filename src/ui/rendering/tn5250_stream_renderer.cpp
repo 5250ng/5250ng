@@ -50,6 +50,11 @@ void applyExtendedAttributes(ui::widgets::CellAttributes &attributes,
 TN5250StreamRenderer::TN5250StreamRenderer(ui::widgets::Q5250ScreenWidget *widget)
     : m_widget(widget) {}
 
+void TN5250StreamRenderer::resetRecordWriteAddress() {
+    if (m_recordWriteState)
+        m_recordWriteState.emplace();
+}
+
 void TN5250StreamRenderer::render(const QByteArray &data) {
     if (!m_widget || !m_widget->screenBuffer()) {
         return;
@@ -58,9 +63,12 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
     LOG_DEBUG(QString("[StreamRenderer] render: %1 bytes of display data").arg(data.size()));
 
     auto *screen = m_widget->screenBuffer();
-    int currentRow = 0;
-    int currentCol = 0;
-    ui::widgets::CellAttributes currentAttr;
+    // Separate writes in one record share the address and attributes that
+    // were previously carried by a single combined display stream.
+    WriteState write = m_recordWriteState.value_or(WriteState{});
+    int &currentRow = write.row;
+    int &currentCol = write.column;
+    auto &currentAttr = write.attributes;
     int i = 0;
     int totalCells = screen->rows() * screen->cols();
     bool guiChanged = false;
@@ -417,6 +425,8 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
         }
     }
 
+    if (m_recordWriteState)
+        *m_recordWriteState = write;
     resolveDisplayAttributes();
     if (guiChanged)
         emit screen->screenChanged();

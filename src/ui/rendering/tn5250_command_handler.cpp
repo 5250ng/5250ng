@@ -112,10 +112,20 @@ void TN5250CommandHandler::setSendGDSCallback(SendGDSFn fn) {
 void TN5250CommandHandler::connectDecoder(tn5250::client::DecoderAdapter *parser) {
     if (!parser) return;
     connect(parser, &tn5250::client::DecoderAdapter::parsingStarted, this, [this] {
+        if (m_renderer)
+            m_renderer->beginRecord();
         if (m_displayWidget)
             m_displayWidget->beginHostScreenUpdate();
     });
+    connect(parser, &tn5250::client::DecoderAdapter::recordCompleted, this, [this] {
+        if (m_renderer)
+            m_renderer->resetRecordWriteAddress();
+        if (m_displayWidget)
+            m_displayWidget->finishHostScreenRecord();
+    });
     connect(parser, &tn5250::client::DecoderAdapter::parsingFinished, this, [this] {
+        if (m_renderer)
+            m_renderer->endRecord();
         if (m_displayWidget)
             m_displayWidget->endHostScreenUpdate();
     });
@@ -334,9 +344,6 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     m_errorCodeAfterCC2 = false;
     m_errorCodeSetCursor = false;
 
-    // The decoder emits raw screen data at the end of each presentation record,
-    // including records with only control commands and no display stream.
-    m_displayWidget->captureHostScreen();
     m_displayWidget->showOperatorErrorLine();
 }
 
@@ -344,6 +351,8 @@ void TN5250CommandHandler::onClearScreenRequested() {
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
         return;
     }
+    if (m_renderer)
+        m_renderer->resetRecordWriteAddress();
     // Clear Unit starts a new presentation space.  An Insert Cursor address
     // from the previous screen must not be reused when the new screen omits
     // an IC order (QSH does this); cursor selection then falls back to the
@@ -758,6 +767,8 @@ void TN5250CommandHandler::onClearScreenAlternateRequested() {
     if (!m_displayWidget) {
         return;
     }
+    if (m_renderer)
+        m_renderer->resetRecordWriteAddress();
     m_displayWidget->clearICAddress();
     m_displayWidget->setCmdKeyMask(0, 0, 0);
     const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(132, 27);

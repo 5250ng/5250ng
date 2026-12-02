@@ -103,7 +103,7 @@ class Q5250ScreenWidget : public QWidget {
     void exitHistoryView();
     void invalidateLiveHistorySnapshot();
     void beginHostScreenUpdate();
-    void captureHostScreen();
+    void finishHostScreenRecord();
     void endHostScreenUpdate();
 
     // Screen buffer access
@@ -165,7 +165,7 @@ class Q5250ScreenWidget : public QWidget {
     void setReadOnly(bool readOnly) {
         if (m_readOnly == readOnly) return;
         m_readOnly = readOnly;
-        emit terminalStateChanged();
+        notifyTerminalStateChanged();
     }
     bool isReadOnly() const { return m_readOnly; }
 
@@ -181,11 +181,11 @@ class Q5250ScreenWidget : public QWidget {
     void setInsertMode(bool enabled) {
         if (m_insertMode == enabled) return;
         m_insertMode = enabled;
-        emit terminalStateChanged();
+        notifyTerminalStateChanged();
         update();
     }
     bool messageWaiting() const { return m_messageWaiting; }
-    void setMessageWaiting(bool on) { m_messageWaiting = on; emit terminalStateChanged(); }
+    void setMessageWaiting(bool on) { m_messageWaiting = on; notifyTerminalStateChanged(); }
     int icRow() const { return m_icRow; }
     int icCol() const { return m_icCol; }
     bool hasICAddress() const { return m_hasICAddress; }
@@ -477,6 +477,9 @@ class Q5250ScreenWidget : public QWidget {
     int firstBrowsableHistoryIndex() const;
     void notifyHistoryViewChanged();
     bool m_hostScreenUpdateInProgress = false;
+    bool m_hostTerminalStateChangePending = false;
+    void captureHostScreen();
+    void notifyTerminalStateChanged();
     QSize m_hostComparisonGrid;
     QVector<ScreenCell> m_hostComparisonCells;
     QImage m_hostComparisonGraphics;

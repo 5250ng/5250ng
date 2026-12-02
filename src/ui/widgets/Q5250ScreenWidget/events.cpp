@@ -392,7 +392,7 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
     case MappedAction::Dup:         handleDup(); return;
     case MappedAction::Insert:
         m_insertMode = !m_insertMode;
-        emit terminalStateChanged();
+        notifyTerminalStateChanged();
         return;
     case MappedAction::Reset:
         m_hexDigitsRemaining = 0;
@@ -761,7 +761,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
             setKeyboardState(KeyboardState::Locked, true);
             if (m_insertMode) {
                 m_insertMode = false;
-                emit terminalStateChanged();
+                notifyTerminalStateChanged();
             }
             return;
         }
@@ -795,7 +795,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         // Reset insert mode on AID key press
         if (m_insertMode) {
             m_insertMode = false;
-            emit terminalStateChanged();
+            notifyTerminalStateChanged();
         }
     } else {
         if (m_keyboardState == KeyboardState::ErrorLocked)
@@ -1152,7 +1152,7 @@ void Q5250ScreenWidget::sendAutoEnter() {
     setKeyboardState(KeyboardState::Locked, true);
     if (m_insertMode) {
         m_insertMode = false;
-        emit terminalStateChanged();
+        notifyTerminalStateChanged();
     }
 }
 

@@ -19,6 +19,7 @@
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include <QByteArray>
+#include <optional>
 
 namespace ui::rendering {
 
@@ -38,9 +39,19 @@ class TN5250StreamRenderer {
      */
     void render(const QByteArray &data);
     void resolveDisplayAttributes();
+    void beginRecord() { m_recordWriteState.emplace(); }
+    void endRecord() { m_recordWriteState.reset(); }
+    void resetRecordWriteAddress();
 
   private:
+    struct WriteState {
+        int row = 0;
+        int column = 0;
+        ui::widgets::CellAttributes attributes;
+    };
+
     ui::widgets::Q5250ScreenWidget *m_widget;
+    std::optional<WriteState> m_recordWriteState;
 };
 
 } // namespace ui::rendering
