@@ -607,6 +607,16 @@ if(BUILD_TESTS)
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_write_error_code_lock COMMAND test_write_error_code_lock)
 
+    add_executable(test_erase_to_address
+        tests/unit/test_erase_to_address.cpp
+        src/ui/rendering/tn5250_command_handler.cpp
+        src/ui/rendering/tn5250_stream_renderer.cpp
+        src/ui/dialogs/pc_command_confirm_dialog.cpp
+    )
+    target_link_libraries(test_erase_to_address PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_erase_to_address COMMAND test_erase_to_address)
+
     # 5250 Query reply layout (issue #247)
     add_executable(test_query_reply
         tests/unit/test_query_reply.cpp
