@@ -39,8 +39,10 @@
 #include <QFileDialog>
 #include <QFrame>
 #include <QStandardPaths>
+#include <QShortcut>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -457,6 +459,23 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     ui::widgets::Q5250TerminalView *terminalView = new ui::widgets::Q5250TerminalView(session->terminalContainer);
     tabLayout->addWidget(terminalView);
     session->terminalView = terminalView;
+    terminalView->setZoomPercent(config.terminalZoomPercent());
+    // Keep these terminal shortcuts in the terminal focus scope, including on macOS
+    // where native menu key equivalents ignore QWidget shortcut context.
+    auto addZoomShortcut = [terminalView](const QList<QKeySequence> &keys, QAction *action) {
+        auto *shortcut = new QShortcut(terminalView);
+        shortcut->setKeys(keys);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, action, &QAction::trigger);
+    };
+    addZoomShortcut({QKeySequence(Qt::CTRL | Qt::Key_Equal),
+                     QKeySequence(Qt::CTRL | Qt::Key_Plus)}, m_terminalZoomInAction);
+    addZoomShortcut({QKeySequence(Qt::CTRL | Qt::Key_Minus)}, m_terminalZoomOutAction);
+    addZoomShortcut({QKeySequence(Qt::CTRL | Qt::Key_0)}, m_terminalZoomResetAction);
+    connect(terminalView, &ui::widgets::Q5250TerminalView::zoomStepsRequested,
+            this, [this, session](int steps) {
+                adjustTerminalZoom(session, steps);
+            });
     session->displayWidget = terminalView->screen();
     session->displayWidget->setGddmGraphicsOpacity(m_gddmCanvasOpacity);
     // Per-tab footer with keyboard state, system name, history, macros, coordinates
@@ -1154,6 +1173,9 @@ void MainWindow::syncSessionActions(Session *s) {
         action->setChecked(enabled && checked);
     };
     set(m_hotspotsAction, display, display && display->hotspotsEnabled());
+    if (m_terminalZoomInAction) m_terminalZoomInAction->setEnabled(s != nullptr);
+    if (m_terminalZoomOutAction) m_terminalZoomOutAction->setEnabled(s != nullptr);
+    if (m_terminalZoomResetAction) m_terminalZoomResetAction->setEnabled(s != nullptr);
     set(m_historyExportAction, display, false);
     set(m_historyImportAction, display, false);
     set(m_cursorRulesAction, display, display && display->showCursorRules());
@@ -1224,6 +1246,34 @@ void MainWindow::setActiveSession(int index) {
     m_mcpReadOnlyAction->setChecked(m_displayWidget->isReadOnly());
     updateCursorCoordinatesFont();
     updateCursorCoordinates();
+}
+
+void MainWindow::adjustTerminalZoom(Session *s, int steps) {
+    const int previous = s->config.terminalZoomPercent();
+    const int percent = steps == 0 ? session::SessionConfig::kDefaultTerminalZoom
+                                   : previous + steps * 10;
+    s->config.setTerminalZoomPercent(percent);
+    const int zoom = s->config.terminalZoomPercent();
+    if (zoom == previous)
+        return;
+
+    s->terminalView->setZoomPercent(zoom);
+    if (m_activeIndex >= 0 && m_sessions[m_activeIndex] == s)
+        m_currentSession.setTerminalZoomPercent(zoom);
+
+    // Update only the preference, preserving other edits to the saved profile.
+    const QString name = s->config.name();
+    if (!s->config.replayPcapFile().isEmpty() || name.isEmpty()
+        || name == "Current Session" || name == "Command Line Session")
+        return;
+    session::SessionManager manager;
+    session::SessionConfig saved;
+    if (manager.loadSession(name, saved)) {
+        const auto before = QJsonDocument(saved.toJson()).toJson(QJsonDocument::Compact);
+        saved.setTerminalZoomPercent(zoom);
+        if (manager.saveSession(saved) && before == s->profileSnapshot)
+            s->profileSnapshot = QJsonDocument(saved.toJson()).toJson(QJsonDocument::Compact);
+    }
 }
 
 void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {

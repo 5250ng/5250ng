@@ -229,6 +229,7 @@ class MainWindow : public MainWindowBase {
         QByteArray lastScreenHash;
     };
     static void setAgentPanelVisible(Session *session, bool visible);
+    void adjustTerminalZoom(Session *session, int steps);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
     // The tab configuration as Session > Save writes it
@@ -306,6 +307,9 @@ class MainWindow : public MainWindowBase {
     QAction *m_debugLoggingAction;
     QAction *m_fullscreenAction;
     QAction *m_hotspotsAction;
+    QAction *m_terminalZoomInAction = nullptr;
+    QAction *m_terminalZoomOutAction = nullptr;
+    QAction *m_terminalZoomResetAction = nullptr;
     QAction *m_scriptRecordAction;
     QAction *m_scriptStopAction;
     QMenu *m_scriptsSubmenu;
