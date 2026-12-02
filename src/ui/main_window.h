@@ -282,6 +282,9 @@ class MainWindow : public MainWindowBase {
         bool readOnly = false;
         bool hotspots = false;
         bool cursorRules = false;
+        bool fieldProtection = false;
+        bool inputFields = false;
+        bool cellGrid = false;
         std::optional<core::ScreenHistory> history;
     };
     std::optional<ReopenedTab> m_reopenTabOnce;

@@ -811,9 +811,12 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
 
     if (reopened && reopened->history) {
         auto *display = session->displayWidget;
-        display->setReadOnly(display->isReadOnly() || reopened->readOnly);
+        display->setReadOnly(config.isReplay() || reopened->readOnly);
         display->setHotspotsEnabled(reopened->hotspots);
         display->setShowCursorRules(reopened->cursorRules);
+        display->setShowFieldProtection(reopened->fieldProtection);
+        display->setShowInputFields(reopened->inputFields);
+        display->setShowCellGrid(reopened->cellGrid);
         // Keep archived screens available while starting the new connection live.
         *display->screenHistory() = *reopened->history;
     }

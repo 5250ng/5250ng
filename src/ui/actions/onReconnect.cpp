@@ -47,6 +47,9 @@ void MainWindow::onReconnect() {
         reopen.readOnly = display->isReadOnly();
         reopen.hotspots = display->hotspotsEnabled();
         reopen.cursorRules = display->showCursorRules();
+        reopen.fieldProtection = display->showFieldProtection();
+        reopen.inputFields = display->showInputFields();
+        reopen.cellGrid = display->showCellGrid();
         reopen.history = *display->screenHistory();
     }
     if (auto *panel = s->agentPanel) {
