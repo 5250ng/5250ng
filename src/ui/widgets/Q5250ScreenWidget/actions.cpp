@@ -67,7 +67,8 @@ void Q5250ScreenWidget::onScreenChanged() {
 }
 
 void Q5250ScreenWidget::onCursorMoved(const QPoint &pos) {
-    Q_UNUSED(pos);
+    if (pos != m_pendingFieldExit)
+        m_pendingFieldExit = QPoint(-1, -1);
     updateCursorWidget();
     update();
 }

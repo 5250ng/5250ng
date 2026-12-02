@@ -142,21 +142,10 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
         return;
     }
 
-    // Handle Escape: Error Reset (if error-locked) or clear selection
-    if (event->key() == Qt::Key_Escape) {
+    // Escape is an Error Reset or a local selection dismissal.
+    if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier) {
         if (m_keyboardState == KeyboardState::ErrorLocked) {
-            // Error Reset: restore error line and unlock keyboard
-            if (!m_savedErrorLine.isEmpty() && m_screenBuffer) {
-                int errRow = (m_errorLineRow >= 0) ? m_errorLineRow : (m_screenBuffer->rows() - 1);
-                // The screen may have been resized since the row was stored
-                // (24x80 <-> 27x132); cell() has no release-mode bounds check
-                if (errRow >= m_screenBuffer->rows()) errRow = m_screenBuffer->rows() - 1;
-                for (int c = 0; c < m_screenBuffer->cols() && c < m_savedErrorLine.size(); ++c) {
-                    m_screenBuffer->cell(errRow, c) = m_savedErrorLine[c];
-                }
-                m_savedErrorLine.clear();
-            }
-            setKeyboardState(KeyboardState::Unlocked);
+            resetOperatorError();
             event->accept();
             return;
         }
@@ -195,7 +184,7 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
     }
     if (m_keyboardState == KeyboardState::ErrorLocked) {
         // Escape (Error Reset) was already consumed above; Attn and Help remain.
-        if (mapped != core::MappedAction::Attn && mapped != core::MappedAction::Help) {
+        if (!acceptsInput(mapped)) {
             event->accept();
             return;
         }
@@ -252,6 +241,8 @@ bool Q5250ScreenWidget::acceptsInput(core::MappedAction action) const {
 
 void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
     using core::MappedAction;
+    if (m_keyboardState == KeyboardState::ErrorLocked && !acceptsInput(action))
+        return;
 
     // PF1..PF24 are AID keys sent to the host.
     if (action >= MappedAction::PF1 && action <= MappedAction::PF24) {
@@ -288,6 +279,18 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
         return;
     }
     case MappedAction::Help: {
+        if (m_operatorErrorCode != 0) {
+            if (!m_operatorHelpPending) {
+                // RFC 1205 sends the four-digit operator code in packed decimal.
+                const int code = m_operatorErrorCode;
+                const char high = static_cast<char>(((code / 1000) << 4) | ((code / 100) % 10));
+                const char low = static_cast<char>((((code / 10) % 10) << 4) | (code % 10));
+                const char packed[] {high, low};
+                m_operatorHelpPending = true;
+                emit operatorHelpRequested(QByteArray(packed, sizeof(packed)));
+            }
+            return;
+        }
         // 5250 Help AID (0xF3). KeyboardEncoder has no action enum for it yet,
         // so emit the AID byte directly through the same AID response path.
         QByteArray aid;
@@ -319,20 +322,7 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
         emit terminalStateChanged();
         return;
     case MappedAction::Reset:
-        // Error Reset: if locked by an error, restore the error line and unlock.
-        if (m_keyboardState == KeyboardState::ErrorLocked) {
-            if (!m_savedErrorLine.isEmpty() && m_screenBuffer) {
-                int errRow = (m_errorLineRow >= 0) ? m_errorLineRow
-                                                    : (m_screenBuffer->rows() - 1);
-                // Clamp: screen may have been resized since the row was stored
-                if (errRow >= m_screenBuffer->rows()) errRow = m_screenBuffer->rows() - 1;
-                for (int c = 0; c < m_screenBuffer->cols() && c < m_savedErrorLine.size(); ++c) {
-                    m_screenBuffer->cell(errRow, c) = m_savedErrorLine[c];
-                }
-                m_savedErrorLine.clear();
-            }
-            setKeyboardState(KeyboardState::Unlocked);
-        }
+        resetOperatorError();
         return;
 
     case MappedAction::None:
@@ -596,6 +586,87 @@ void Q5250ScreenWidget::processKeyEvent(QKeyEvent *event) {
     }
 }
 
+void Q5250ScreenWidget::setErrorLineRow(int row) {
+    if (m_errorLineRow == row)
+        return;
+    restoreErrorLine();
+    m_errorLineRow = row;
+    showOperatorErrorLine();
+}
+
+void Q5250ScreenWidget::saveErrorLine() {
+    m_operatorErrorCode = 0;
+    m_operatorHelpPending = false;
+    captureErrorLine();
+}
+
+void Q5250ScreenWidget::captureErrorLine() {
+    if (!m_screenBuffer || !m_savedErrorLine.isEmpty())
+        return;
+    m_savedErrorLineRow = m_errorLineRow < 0 || m_errorLineRow >= m_screenBuffer->rows()
+        ? m_screenBuffer->rows() - 1 : m_errorLineRow;
+    m_savedErrorLine.reserve(m_screenBuffer->cols());
+    for (int col = 0; col < m_screenBuffer->cols(); ++col)
+        m_savedErrorLine.append(m_screenBuffer->cell(m_savedErrorLineRow, col));
+}
+
+void Q5250ScreenWidget::restoreErrorLine() {
+    if (m_savedErrorLine.isEmpty())
+        return;
+    if (m_screenBuffer && m_savedErrorLineRow >= 0 && m_savedErrorLineRow < m_screenBuffer->rows()) {
+        for (int col = 0; col < m_screenBuffer->cols() && col < m_savedErrorLine.size(); ++col)
+            m_screenBuffer->cell(m_savedErrorLineRow, col) = m_savedErrorLine[col];
+    }
+    m_savedErrorLine.clear();
+    m_savedErrorLineRow = -1;
+    onScreenChanged();
+}
+
+void Q5250ScreenWidget::hideOperatorErrorLine() {
+    if (m_operatorErrorCode != 0)
+        restoreErrorLine();
+}
+
+void Q5250ScreenWidget::clearLocalOperatorError() {
+    hideOperatorErrorLine();
+    m_operatorErrorCode = 0;
+    m_operatorHelpPending = false;
+}
+
+void Q5250ScreenWidget::resetOperatorError() {
+    if (m_keyboardState != KeyboardState::ErrorLocked)
+        return;
+    restoreErrorLine();
+    setKeyboardState(KeyboardState::Unlocked);
+    m_screenBuffer->setCursorVisible(true);
+    updateCursorWidget();
+}
+
+void Q5250ScreenWidget::showOperatorErrorLine() {
+    if (m_operatorErrorCode == 0 || m_hostScreenUpdateInProgress || !m_savedErrorLine.isEmpty())
+        return;
+    captureErrorLine();
+    const QString code = QStringLiteral("%1").arg(m_operatorErrorCode, 4, 10, QLatin1Char('0'));
+    CellAttributes attributes;
+    attributes.color = 12;
+    const int row = m_savedErrorLineRow;
+    for (int col = 0; col < m_screenBuffer->cols(); ++col) {
+        const auto byte = col < code.size() ? static_cast<uint8_t>(0xF0 + code[col].digitValue())
+                                            : static_cast<uint8_t>(0x40);
+        m_screenBuffer->writeChar(row, col, byte, attributes);
+    }
+}
+
+void Q5250ScreenWidget::raiseOperatorError(OperatorError error) {
+    if (!m_screenBuffer || m_keyboardState == KeyboardState::ErrorLocked)
+        return;
+    m_operatorErrorCode = static_cast<int>(error);
+    showOperatorErrorLine();
+    setKeyboardState(KeyboardState::ErrorLocked);
+    m_screenBuffer->setCursorVisible(true);
+    updateCursorWidget();
+}
+
 void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) {
     if (data.isEmpty() || !m_screenBuffer) {
         return;
@@ -647,128 +718,146 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
             emit terminalStateChanged();
         }
     } else {
+        if (m_keyboardState == KeyboardState::ErrorLocked)
+            return;
         // Regular EBCDIC character: write locally to screen buffer
         QPoint cursor = m_screenBuffer->cursorPosition();
         int row = cursor.y();
         int col = cursor.x();
 
-        // Only write to unprotected positions
-        if (!m_screenBuffer->isProtected(row, col)) {
-            ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
-
-            // Field validation based on FFW shift type
-            if (field.length > 0) {
-                uint8_t eb = firstByte;
-                switch (field.shiftType) {
-                case 1: // Alpha only - reject digits (EBCDIC 0xF0-0xF9)
-                    if (eb >= 0xF0 && eb <= 0xF9) return;
-                    break;
-                case 3: // Numeric shift - reject letters
-                    if ((eb >= 0xC1 && eb <= 0xC9) || (eb >= 0xD1 && eb <= 0xD9) ||
-                        (eb >= 0xE2 && eb <= 0xE9) || (eb >= 0x81 && eb <= 0x89) ||
-                        (eb >= 0x91 && eb <= 0x99) || (eb >= 0xA2 && eb <= 0xA9))
-                        return;
-                    break;
-                case 5: // Digits only - only allow 0xF0-0xF9
-                    if (eb < 0xF0 || eb > 0xF9) return;
-                    break;
-                case 7: // Signed numeric - digits only; the sign position takes
-                        // none (Field+/Field- write the sign, #459)
-                    if (eb < 0xF0 || eb > 0xF9) return;
-                    if (ScreenBuffer::isSignedNumeric(field) &&
-                        row * m_screenBuffer->cols() + col >=
-                            field.startRow * m_screenBuffer->cols() + field.startCol + ScreenBuffer::inputLength(field))
-                        return;
-                    break;
-                default:
-                    break;
-                }
-
-                // Monocase: convert EBCDIC lowercase to uppercase
-                if (field.monocase) {
-                    if (firstByte >= 0x81 && firstByte <= 0x89)
-                        firstByte = firstByte - 0x81 + 0xC1; // a-i -> A-I
-                    else if (firstByte >= 0x91 && firstByte <= 0x99)
-                        firstByte = firstByte - 0x91 + 0xD1; // j-r -> J-R
-                    else if (firstByte >= 0xA2 && firstByte <= 0xA9)
-                        firstByte = firstByte - 0xA2 + 0xE2; // s-z -> S-Z
-                }
-            }
-
-            // Insert mode: shift field data right before writing
-            if (m_insertMode && field.length > 0) {
-                int fieldStart = field.startRow * m_screenBuffer->cols() + field.startCol;
-                int fieldEnd = fieldStart + ScreenBuffer::inputLength(field);
-                int curAddr = row * m_screenBuffer->cols() + col;
-
-                // Check if last position has data - insert would overflow
-                int lastAddr = fieldEnd - 1;
-                int lastR = lastAddr / m_screenBuffer->cols();
-                int lastC = lastAddr % m_screenBuffer->cols();
-                uint8_t lastCh = m_screenBuffer->character(lastR, lastC);
-                if (lastCh != 0x40 && lastCh != 0x00) {
-                    // Field full - cannot insert, reject keystroke
-                    return;
-                }
-
-                // Shift right from end of field to cursor position
-                for (int addr = fieldEnd - 1; addr > curAddr; --addr) {
-                    int srcR = (addr - 1) / m_screenBuffer->cols();
-                    int srcC = (addr - 1) % m_screenBuffer->cols();
-                    int dstR = addr / m_screenBuffer->cols();
-                    int dstC = addr % m_screenBuffer->cols();
-                    uint8_t ch = m_screenBuffer->character(srcR, srcC);
-                    m_screenBuffer->writeChar(dstR, dstC, ch);
-                }
-            }
-
-            m_screenBuffer->writeChar(row, col, firstByte);
-            m_screenBuffer->markFieldModified(row, col);
-
-            // Field boundary-aware cursor advancement; a signed numeric
-            // field is full before its sign position
-            if (field.length > 0) {
-                int fieldStart = field.startRow * m_screenBuffer->cols() + field.startCol;
-                int fieldEnd = fieldStart + ScreenBuffer::inputLength(field);
-                int curAddr = row * m_screenBuffer->cols() + col;
-
-                if (curAddr + 1 >= fieldEnd) {
-                    if (ScreenBuffer::isSignedNumeric(field)) {
-                        // Leave the cursor on the reserved sign cell so an exit
-                        // key can commit the full number and choose its sign.
-                        m_screenBuffer->setCursorPosition(fieldEnd / m_screenBuffer->cols(),
-                                                          fieldEnd % m_screenBuffer->cols());
-                    } else if (field.autoEnter) {
-                        rightAdjustField(row, col);
-                        sendAutoEnter();
-                    } else if (field.fieldExitReq) {
-                        // FER: cursor stays on last character;
-                        // operator must press Field Exit key to leave
-                    } else {
-                        // Normal field: advance to next input field
-                        rightAdjustField(row, col);
-                        ScreenBuffer::Field nextField = findNextField(row, col);
-                        if (nextField.length > 0) {
-                            m_screenBuffer->setCursorPosition(nextField.startRow, nextField.startCol);
-                        }
-                    }
-                    update();
-                    return;
-                }
-            }
-
-            // Normal advancement within field
-            col++;
-            if (col >= m_screenBuffer->cols()) {
-                col = 0;
-                row++;
-                if (row >= m_screenBuffer->rows()) {
-                    row = m_screenBuffer->rows() - 1;
-                }
-            }
-            m_screenBuffer->setCursorPosition(row, col);
-            update();
+        if (m_screenBuffer->isProtected(row, col)) {
+            raiseOperatorError(OperatorError::Protected);
+            return;
         }
+
+        ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
+        if (field.fieldExitReq && cursor == m_pendingFieldExit) {
+            raiseOperatorError(OperatorError::FieldExitRequired);
+            return;
+        }
+
+        if (field.length > 0) {
+            const bool digit = firstByte >= 0xF0 && firstByte <= 0xF9;
+            switch (field.shiftType) {
+            case 1:
+                if (digit) {
+                    raiseOperatorError(OperatorError::AlphabeticOnly);
+                    return;
+                }
+                break;
+            case 3:
+                if (!digit && firstByte != 0x40 && firstByte != 0x6B && firstByte != 0x4B
+                    && firstByte != 0x4E && firstByte != 0x60) {
+                    raiseOperatorError(OperatorError::NumericOnly);
+                    return;
+                }
+                break;
+            case 5:
+                if (!digit) {
+                    raiseOperatorError(OperatorError::DigitsOnly);
+                    return;
+                }
+                break;
+            case 7:
+                if (ScreenBuffer::isSignedNumeric(field) &&
+                    row * m_screenBuffer->cols() + col >=
+                        field.startRow * m_screenBuffer->cols() + field.startCol + ScreenBuffer::inputLength(field)) {
+                    raiseOperatorError(OperatorError::SignPosition);
+                    return;
+                }
+                if (!digit) {
+                    raiseOperatorError(OperatorError::SignedDigitsOnly);
+                    return;
+                }
+                break;
+            default:
+                break;
+            }
+
+            // Monocase: convert EBCDIC lowercase to uppercase
+            if (field.monocase) {
+                if (firstByte >= 0x81 && firstByte <= 0x89)
+                    firstByte = firstByte - 0x81 + 0xC1; // a-i -> A-I
+                else if (firstByte >= 0x91 && firstByte <= 0x99)
+                    firstByte = firstByte - 0x91 + 0xD1; // j-r -> J-R
+                else if (firstByte >= 0xA2 && firstByte <= 0xA9)
+                    firstByte = firstByte - 0xA2 + 0xE2; // s-z -> S-Z
+            }
+        }
+
+        // Insert mode: shift field data right before writing
+        if (m_insertMode && field.length > 0) {
+            int fieldStart = field.startRow * m_screenBuffer->cols() + field.startCol;
+            int fieldEnd = fieldStart + ScreenBuffer::inputLength(field);
+            int curAddr = row * m_screenBuffer->cols() + col;
+
+            // Check if last position has data - insert would overflow
+            int lastAddr = fieldEnd - 1;
+            int lastR = lastAddr / m_screenBuffer->cols();
+            int lastC = lastAddr % m_screenBuffer->cols();
+            uint8_t lastCh = m_screenBuffer->character(lastR, lastC);
+            if (lastCh != 0x40 && lastCh != 0x00) {
+                raiseOperatorError(OperatorError::InsertFull);
+                return;
+            }
+
+            // Shift right from end of field to cursor position
+            for (int addr = fieldEnd - 1; addr > curAddr; --addr) {
+                int srcR = (addr - 1) / m_screenBuffer->cols();
+                int srcC = (addr - 1) % m_screenBuffer->cols();
+                int dstR = addr / m_screenBuffer->cols();
+                int dstC = addr % m_screenBuffer->cols();
+                uint8_t ch = m_screenBuffer->character(srcR, srcC);
+                m_screenBuffer->writeChar(dstR, dstC, ch);
+            }
+        }
+
+        m_screenBuffer->writeChar(row, col, firstByte);
+        m_screenBuffer->markFieldModified(row, col);
+
+        // Field boundary-aware cursor advancement; a signed numeric
+        // field is full before its sign position
+        if (field.length > 0) {
+            int fieldStart = field.startRow * m_screenBuffer->cols() + field.startCol;
+            int fieldEnd = fieldStart + ScreenBuffer::inputLength(field);
+            int curAddr = row * m_screenBuffer->cols() + col;
+
+            if (curAddr + 1 >= fieldEnd) {
+                if (ScreenBuffer::isSignedNumeric(field)) {
+                    // Leave the cursor on the reserved sign cell so an exit
+                    // key can commit the full number and choose its sign.
+                    m_screenBuffer->setCursorPosition(fieldEnd / m_screenBuffer->cols(),
+                                                      fieldEnd % m_screenBuffer->cols());
+                } else if (field.autoEnter) {
+                    rightAdjustField(row, col);
+                    sendAutoEnter();
+                } else if (field.fieldExitReq) {
+                    // Remember that the last character was already entered.
+                    m_pendingFieldExit = cursor;
+                } else {
+                    // Normal field: advance to next input field
+                    rightAdjustField(row, col);
+                    ScreenBuffer::Field nextField = findNextField(row, col);
+                    if (nextField.length > 0) {
+                        m_screenBuffer->setCursorPosition(nextField.startRow, nextField.startCol);
+                    }
+                }
+                update();
+                return;
+            }
+        }
+
+        // Normal advancement within field
+        col++;
+        if (col >= m_screenBuffer->cols()) {
+            col = 0;
+            row++;
+            if (row >= m_screenBuffer->rows()) {
+                row = m_screenBuffer->rows() - 1;
+            }
+        }
+        m_screenBuffer->setCursorPosition(row, col);
+        update();
     }
 }
 
@@ -1210,36 +1299,41 @@ void Q5250ScreenWidget::writeSign(const ScreenBuffer::Field &field, uint8_t sign
     m_screenBuffer->writeChar(signAddr / cols, signAddr % cols, sign);
 }
 
-void Q5250ScreenWidget::handleFieldExit() {
-    if (!m_screenBuffer) return;
-    QPoint cursor = m_screenBuffer->cursorPosition();
-    int row = cursor.y();
-    int col = cursor.x();
-    if (m_screenBuffer->isProtected(row, col)) return;
-
-    ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
-    if (field.length <= 0) return;
-
-    // Check mandatory fill (rightAdjust == 7): all positions must be
-    // filled, except a signed numeric field's sign
-    if (field.rightAdjust == 7) {
-        int fieldStart = field.startRow * m_screenBuffer->cols() + field.startCol;
-        for (int j = 0; j < ScreenBuffer::inputLength(field); ++j) {
-            int r = (fieldStart + j) / m_screenBuffer->cols();
-            int c = (fieldStart + j) % m_screenBuffer->cols();
-            uint8_t ch = m_screenBuffer->character(r, c);
-            if (ch == 0x00 || ch == 0x40) {
-                // Field not fully filled - reject exit
-                LOG_DEBUG("[Q5250Widget] FieldExit: mandatory fill check failed");
-                return;
+bool Q5250ScreenWidget::finishFieldInput(const ScreenBuffer::Field &field, const QPoint &cursor) {
+    const QPoint start(field.startCol, field.startRow);
+    const bool mustBeFull = field.rightAdjust == 7 && cursor != start;
+    if (mustBeFull) {
+        const int cols = m_screenBuffer->cols();
+        const int address = field.startRow * cols + field.startCol;
+        for (int i = 0; i < ScreenBuffer::inputLength(field); ++i) {
+            const auto byte = m_screenBuffer->character((address + i) / cols, (address + i) % cols);
+            if (byte == 0x00 || byte == 0x40) {
+                raiseOperatorError(OperatorError::MandatoryFillExit);
+                return false;
             }
         }
     }
-
-    // Clear from cursor to end of field, right-adjust, and on a signed
-    // numeric field write a blank (positive) sign, as Field+ does
-    clearToFieldEnd(field, row, col);
+    if (!mustBeFull && cursor != m_pendingFieldExit)
+        clearToFieldEnd(field, cursor.y(), cursor.x());
+    m_pendingFieldExit = QPoint(-1, -1);
     rightAdjustField(field.startRow, field.startCol);
+    return true;
+}
+
+void Q5250ScreenWidget::handleFieldExit() {
+    if (!m_screenBuffer) return;
+    const QPoint cursor = m_screenBuffer->cursorPosition();
+    const int row = cursor.y();
+    const int col = cursor.x();
+    if (m_screenBuffer->isProtected(row, col)) {
+        raiseOperatorError(OperatorError::Protected);
+        return;
+    }
+
+    const ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
+    if (!finishFieldInput(field, cursor))
+        return;
+
     if (ScreenBuffer::isSignedNumeric(field))
         writeSign(field, 0x40);
 
@@ -1327,7 +1421,10 @@ void Q5250ScreenWidget::handleFieldPlus() {
     QPoint cursor = m_screenBuffer->cursorPosition();
     int row = cursor.y();
     int col = cursor.x();
-    if (m_screenBuffer->isProtected(row, col)) return;
+    if (m_screenBuffer->isProtected(row, col)) {
+        raiseOperatorError(OperatorError::Protected);
+        return;
+    }
 
     ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
     if (field.length <= 0) return;
@@ -1335,8 +1432,8 @@ void Q5250ScreenWidget::handleFieldPlus() {
     // Field Plus: clear from cursor to end and right-adjust. A signed
     // numeric field gets a blank (positive) sign in its last position;
     // otherwise a D-zone (negative) last digit goes back to F-zone
-    clearToFieldEnd(field, row, col);
-    rightAdjustField(field.startRow, field.startCol);
+    if (!finishFieldInput(field, cursor))
+        return;
 
     if (ScreenBuffer::isSignedNumeric(field)) {
         writeSign(field, 0x40);
@@ -1373,7 +1470,10 @@ void Q5250ScreenWidget::handleFieldMinus() {
     QPoint cursor = m_screenBuffer->cursorPosition();
     int row = cursor.y();
     int col = cursor.x();
-    if (m_screenBuffer->isProtected(row, col)) return;
+    if (m_screenBuffer->isProtected(row, col)) {
+        raiseOperatorError(OperatorError::Protected);
+        return;
+    }
 
     ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
     if (field.length <= 0) return;
@@ -1382,8 +1482,8 @@ void Q5250ScreenWidget::handleFieldMinus() {
     // gets '-' in its sign position (sent as a D zone on the last digit, see
     // ScreenBuffer::getInboundFieldData); otherwise the last digit's zone
     // becomes D (negative)
-    clearToFieldEnd(field, row, col);
-    rightAdjustField(field.startRow, field.startCol);
+    if (!finishFieldInput(field, cursor))
+        return;
 
     if (ScreenBuffer::isSignedNumeric(field)) {
         writeSign(field, 0x60);

@@ -231,6 +231,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     }
 
     if (!data.isEmpty()) {
+        m_displayWidget->hideOperatorErrorLine();
         // The application log is available over MCP. Display bytes can
         // contain values marked as non-display by the host.
         logger::Logger::instance()->debug(
@@ -319,6 +320,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     // The decoder emits raw screen data at the end of each presentation record,
     // including records with only control commands and no display stream.
     m_displayWidget->captureHostScreen();
+    m_displayWidget->showOperatorErrorLine();
 }
 
 void TN5250CommandHandler::onClearScreenRequested() {
@@ -408,6 +410,7 @@ void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2)
     }
 
     if (nullNonBypass) {
+        m_displayWidget->hideOperatorErrorLine();
         for (const auto &field : screen->fields()) {
             if (!field.protected_field && !field.bypass) {
                 int addr = field.startRow * screen->cols() + field.startCol;
@@ -553,7 +556,9 @@ void TN5250CommandHandler::onRollRequested(uint8_t topRow, uint8_t botRow,
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
         return;
     }
+    m_displayWidget->hideOperatorErrorLine();
     m_displayWidget->screenBuffer()->scrollRegion(topRow, botRow, lines, up);
+    m_displayWidget->showOperatorErrorLine();
     logger::Logger::instance()->debug(
         QString("CommandHandler: Roll %1 rows=%2-%3 lines=%4")
             .arg(up ? "up" : "down").arg(topRow).arg(botRow).arg(lines));
@@ -567,11 +572,7 @@ void TN5250CommandHandler::onWriteErrorCode(const QByteArray &errorData) {
     int errRow = m_displayWidget->errorLineRow();
     if (errRow < 0 || errRow >= screen->rows()) errRow = screen->rows() - 1;
 
-    QVector<ui::widgets::ScreenCell> savedLine;
-    for (int c = 0; c < screen->cols(); ++c) {
-        savedLine.append(screen->cell(errRow, c));
-    }
-    m_displayWidget->setSavedErrorLine(savedLine);
+    m_displayWidget->saveErrorLine();
 
     for (int c = 0; c < screen->cols(); ++c) {
         screen->writeChar(errRow, c, 0x40);

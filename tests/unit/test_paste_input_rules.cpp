@@ -118,7 +118,9 @@ void TestPasteInputRules::testMonocaseFieldUppercases() {
 void TestPasteInputRules::testNumericOnlyFieldRejectsLetters() {
     setUpFields(0x43, 0x00);
     paste("1a2");
-    QCOMPARE(fieldText(3), QStringLiteral("12..."));
+    QCOMPARE(fieldText(3), QStringLiteral("1...."));
+    QCOMPARE(m_widget->keyboardState(), KeyboardState::ErrorLocked);
+    QCOMPARE(m_widget->operatorErrorCode(), 9);
 }
 
 void TestPasteInputRules::testTabMovesToNextField() {
