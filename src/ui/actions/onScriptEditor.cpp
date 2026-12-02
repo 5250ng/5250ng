@@ -73,6 +73,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
     }
     ui::saveWindowGeometry(this, ui::kMainWindowGeometryKey);
+    saveKeypadBarState();
     MainWindowBase::closeEvent(event);
     if (event->isAccepted())
         cancelPcapReplayLoad();

@@ -51,6 +51,7 @@
 #include <QTabWidget>
 #include <QThread>
 #include <QTimer>
+#include <QToolBar>
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
@@ -176,6 +177,10 @@ class MainWindow : public MainWindowBase {
   private:
     void setupUI();
     void setupMenuBar();
+    void setupKeypadBar(QMenu *viewMenu);
+    void saveKeypadBarState() const;
+    void updateKeypadActions();
+    bool keypadAcceptsInput(core::MappedAction action) const;
     void setupStatusBar();
     void connectToServer(const session::SessionConfig &config,
                          const QString &mcpSessionId = QString());
@@ -331,6 +336,8 @@ class MainWindow : public MainWindowBase {
     QAction *m_historyExitAction = nullptr;
     QAction *m_historyExportAction = nullptr;
     QAction *m_historyImportAction = nullptr;
+    QToolBar *m_keypadBar = nullptr;
+    QList<QPair<core::MappedAction, QAction *>> m_keypadActions;
     QAction *m_mcpEnableAction;
     QAction *m_mcpReadOnlyAction;
     QAction *m_matchReplaceEnableAction;

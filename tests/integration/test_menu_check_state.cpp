@@ -37,6 +37,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolBar>
 #include <QUuid>
 #include <QtTest/QtTest>
 
@@ -373,6 +374,106 @@ class TestMenuCheckState : public QObject {
         while (tabs->count() > 0)
             QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0)));
         QVERIFY(!back->isEnabled() && !forward->isEnabled() && !exit->isEnabled());
+    }
+
+    void keypadBarRoutesActionsAndRestoresConfiguration() {
+        using Keyboard = ui::widgets::KeyboardState;
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        {
+            MainWindow window;
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            auto *bar = window.findChild<QToolBar *>("keypadBar");
+            auto *toggle = window.findChild<QAction *>("showKeypadBar");
+            auto *showPF24 = window.findChild<QAction *>("showKeypadPF24");
+            QVERIFY(bar && toggle && showPF24);
+            QVERIFY(bar->isMovable() && bar->isFloatable());
+            QVERIFY(bar->isHidden() && !toggle->isChecked());
+            QCOMPARE(bar->actions().size(), 34);
+            toggle->trigger();
+            QTRY_VERIFY(!bar->isHidden() && toggle->isChecked());
+            QCOMPARE(window.toolBarArea(bar), Qt::BottomToolBarArea);
+
+            auto *enter = bar->findChild<QAction *>("keypadEnter");
+            auto *pf24 = bar->findChild<QAction *>("keypadPF24");
+            auto *attn = bar->findChild<QAction *>("keypadAttn");
+            auto *sysReq = bar->findChild<QAction *>("keypadSysReq");
+            auto *reset = bar->findChild<QAction *>("keypadReset");
+            auto *help = bar->findChild<QAction *>("keypadHelp");
+            QVERIFY(enter && pf24 && attn && sysReq && reset && help);
+            QVERIFY(!enter->isEnabled());
+
+            session::SessionConfig config;
+            config.setHostname(QStringLiteral("127.0.0.1"));
+            config.setPort(host.serverPort());
+            window.autoConnect(config);
+            QTRY_VERIFY(host.hasPendingConnections());
+            auto *peer = host.nextPendingConnection();
+            QVERIFY(!enter->isEnabled());
+            peer->write(QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+            QTRY_VERIFY(enter->isEnabled());
+            auto *screen = window.findChild<ui::widgets::Q5250ScreenWidget *>();
+            QVERIFY(screen);
+            QSignalSpy sent(screen, &ui::widgets::Q5250ScreenWidget::inputReady);
+            QVERIFY(pf24->isEnabled());
+            pf24->trigger();
+            QCOMPARE(sent.size(), 1);
+            QCOMPARE(sent.takeFirst().at(0).toByteArray(), QByteArray::fromHex("0101bc"));
+            QVERIFY(!enter->isEnabled() && !pf24->isEnabled());
+            QVERIFY(attn->isEnabled() && sysReq->isEnabled() && !reset->isEnabled());
+
+            screen->setKeyboardState(Keyboard::ErrorLocked);
+            QVERIFY(help->isEnabled() && reset->isEnabled() && !sysReq->isEnabled());
+            reset->trigger();
+            QCOMPARE(screen->keyboardState(), Keyboard::Unlocked);
+            QVERIFY(enter->isEnabled());
+            screen->setReadOnly(true);
+            QVERIFY(!enter->isEnabled() && !attn->isEnabled());
+            screen->setReadOnly(false);
+            QVERIFY(enter->isEnabled());
+
+            const auto updateHostScreen = [screen](uint8_t character) {
+                screen->beginHostScreenUpdate();
+                screen->screenBuffer()->writeChar(0, 0, character);
+                screen->endHostScreenUpdate();
+            };
+            updateHostScreen(0xc1);
+            updateHostScreen(0xc2);
+            screen->historyBack();
+            QVERIFY(screen->isViewingHistory() && !enter->isEnabled());
+            screen->exitHistoryView();
+            QVERIFY(enter->isEnabled());
+
+            auto *enterButton = bar->widgetForAction(enter);
+            QVERIFY(enterButton && enterButton->isVisible());
+            QTest::mouseClick(enterButton, Qt::LeftButton);
+            QCOMPARE(sent.size(), 1);
+            QCOMPARE(sent.takeFirst().at(0).toByteArray(), QByteArray::fromHex("0101f1"));
+
+            QVERIFY(showPF24->isChecked() && pf24->isVisible());
+            showPF24->trigger();
+            QVERIFY(!pf24->isVisible() && !showPF24->isChecked());
+            window.addToolBar(Qt::LeftToolBarArea, bar);
+            QCOMPARE(window.toolBarArea(bar), Qt::LeftToolBarArea);
+            auto *disconnect = action(window, "&Disconnect");
+            QVERIFY(disconnect && disconnect->isEnabled());
+            QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
+            QTRY_VERIFY(!disconnect->isEnabled());
+            QVERIFY(!enter->isEnabled());
+            QVERIFY(window.close());
+        }
+
+        MainWindow restored;
+        restored.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&restored));
+        auto *bar = restored.findChild<QToolBar *>("keypadBar");
+        const auto *showPF24 = restored.findChild<QAction *>("showKeypadPF24");
+        QVERIFY(bar && showPF24);
+        QCOMPARE(restored.toolBarArea(bar), Qt::LeftToolBarArea);
+        QVERIFY(!bar->isHidden() && !showPF24->isChecked());
+        const auto *pf24 = bar->findChild<QAction *>("keypadPF24");
+        QVERIFY(pf24 && !pf24->isVisible());
     }
 
     void mcpListenFailureClearsCheckedState() {

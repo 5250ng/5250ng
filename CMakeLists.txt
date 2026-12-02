@@ -386,6 +386,7 @@ set(UI_SOURCES
     src/ui/setup/setupUI.cpp
     src/ui/widgets/popup_choice_filter.h
     src/ui/setup/setupMenuBar.cpp
+    src/ui/setup/setupKeypadBar.cpp
     src/ui/setup/setupStatusBar.cpp
 )
 
