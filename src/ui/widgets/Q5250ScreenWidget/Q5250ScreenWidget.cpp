@@ -552,7 +552,8 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
     } else {
         // The session's own page: an MCP screenshot paints a background
         // tab too (#481)
-        ch = (cell.character == 0x00) ? QChar(' ') : displayedCodePage().toUnicode(cell.character);
+        ch = cell.character == 0x1C ? QChar('*')
+            : cell.character == 0x00 ? QChar(' ') : displayedCodePage().toUnicode(cell.character);
     }
 
     painter.setPen(fgColor);
