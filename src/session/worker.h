@@ -37,6 +37,7 @@ class Worker : public QObject {
   public slots:
     void start();
     void stop();
+    void stopByUser();
     void sendInput(const QByteArray &data);
     void sendAttention();
     void sendSystemRequest();
@@ -45,6 +46,7 @@ class Worker : public QObject {
   signals:
     void connected();
     void disconnected();
+    void stoppedByUser();
     void errorOccurred(const QString &error);
     void stateChanged(tn5250::client::TN5250Client::ConnectionState state);
     void appData(const QByteArray &data);

@@ -16,6 +16,7 @@
 
 #include "agent/providers/openai_provider.h"
 #include "agent/tool_definitions.h"
+#include "mcp/McpHttpParser.h"
 #include "mcp/McpServer.h"
 #include "session/config.h"
 #include "session/manager.h"
@@ -202,6 +203,11 @@ class TestReconnectKeepsTab : public QObject {
         };
         const QByteArray ping = R"({"jsonrpc":"2.0","id":4,"method":"ping"})";
         const QByteArray notify = R"({"jsonrpc":"2.0","method":"notifications/ignored"})";
+        const QString padding(2 * mcp::McpHttpParser::kMaxHeaderSize, QLatin1Char('x'));
+        const QByteArray pipelinedPing = QJsonDocument(QJsonObject{
+            {"jsonrpc", "2.0"}, {"id", 5}, {"method", "ping"},
+            {"params", QJsonObject{{"padding", padding}}},
+        }).toJson(QJsonDocument::Compact);
         QTcpServer stalledHost;
         QVERIFY(stalledHost.listen(QHostAddress::LocalHost, 0));
         QTcpSocket slowClient;
@@ -209,10 +215,17 @@ class TestReconnectKeepsTab : public QObject {
         QVERIFY(slowClient.waitForConnected(5000));
         slowClient.write(post(firstClient, "[" + create(1, stalledHost.serverPort(), 2)
                                           + "," + notify + "," + ping + "]")
-                         + post(firstClient, ping));
+                         + post(firstClient, pipelinedPing));
         QTRY_VERIFY(stalledHost.hasPendingConnections());
         auto *stalled = stalledHost.nextPendingConnection();
         QVERIFY(stalled);
+        QTcpSocket *acceptedPeer = nullptr;
+        for (auto *peer : mcp->findChildren<QTcpSocket *>()) {
+            if (peer->peerPort() == slowClient.localPort())
+                acceptedPeer = peer;
+        }
+        QVERIFY(acceptedPeer);
+        QCOMPARE(acceptedPeer->readBufferSize(), mcp::McpHttpParser::kMaxHeaderSize);
 
         QTcpServer readyHost;
         QVERIFY(readyHost.listen(QHostAddress::LocalHost, 0));
@@ -248,7 +261,7 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(batch.array().at(1).toObject().value("id").toInt(), 4);
         QJsonDocument pipelinedReply;
         QTRY_VERIFY(readReply(pipelinedReply));
-        QCOMPARE(pipelinedReply.object().value("id").toInt(), 4);
+        QCOMPARE(pipelinedReply.object().value("id").toInt(), 5);
 
         QTcpServer failingHost;
         QVERIFY(failingHost.listen(QHostAddress::LocalHost, 0));
@@ -273,6 +286,23 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(byId.size(), 3);
         QCOMPARE(byId.value(timeout.value("session_id").toString()).value("state"), timeout.value("state"));
         QCOMPARE(byId.value(failure.value("session_id").toString()).value("error"), failure.value("error"));
+
+        QTcpServer disconnectHost;
+        QVERIFY(disconnectHost.listen(QHostAddress::LocalHost, 0));
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        connect(&disconnectHost, &QTcpServer::newConnection, &window, [&] {
+            disconnectHost.nextPendingConnection();
+            tabs->setCurrentIndex(tabs->count() - 1);
+            QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
+        });
+        QByteArray stoppedMessage = mcp_test::post(*mcp, create(6, disconnectHost.serverPort(), 15), firstClient);
+        const auto stoppedRpc = body(stoppedMessage).object();
+        const auto stopped = outcome(stoppedRpc);
+        QVERIFY(stoppedRpc.value("result").toObject().value("isError").toBool());
+        QCOMPARE(stopped.value("status").toString(), QStringLiteral("disconnected"));
+        QCOMPARE(stopped.value("state").toString(), QStringLiteral("disconnected"));
+        QCOMPARE(stopped.value("error").toString(), QStringLiteral("Disconnected by user."));
     }
 };
 

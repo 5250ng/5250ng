@@ -20,7 +20,8 @@ void MainWindow::onDisconnect() {
     if (m_activeIndex >= 0 && m_activeIndex < m_sessions.size()) {
         Session *s = m_sessions[m_activeIndex];
         if (s && s->worker) {
-            QMetaObject::invokeMethod(s->worker, "stop", Qt::QueuedConnection);
+            QMetaObject::invokeMethod(s->worker, &tn5250::session::Worker::stopByUser,
+                                      Qt::QueuedConnection);
         }
     }
 }

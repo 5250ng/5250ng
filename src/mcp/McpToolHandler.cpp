@@ -469,7 +469,7 @@ QJsonObject McpToolHandler::createSessionResult(const QString &sessionId, const 
         text += QString("Connected to %1:%2. TN5250 negotiation finished.")
                     .arg(info.hostname).arg(info.port);
     } else if (info.state == McpConnectionState::Failed || info.state == McpConnectionState::Disconnected) {
-        status = "failed";
+        status = connectionStateName(info.state);
         const QString error = info.connectionError.isEmpty()
             ? QStringLiteral("The connection ended before becoming ready.") : info.connectionError;
         details["error"] = error;

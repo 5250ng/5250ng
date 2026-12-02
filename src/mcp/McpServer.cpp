@@ -200,6 +200,9 @@ bool McpServer::hasValidBearerToken(const QString &authorization) const {
 
 void McpServer::onNewConnection() {
     while (QTcpSocket *socket = m_server->nextPendingConnection()) {
+        // A pending tool result leaves pipelined input in this buffer. A
+        // finite buffer applies TCP backpressure while requests wait in order.
+        socket->setReadBufferSize(McpHttpParser::kMaxHeaderSize);
         MCP_LOG(QString("New connection from %1:%2")
                     .arg(socket->peerAddress().toString()).arg(socket->peerPort()));
         // QueuedConnection is CRITICAL here.  Tool handlers (run_script,

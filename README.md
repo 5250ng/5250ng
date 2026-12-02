@@ -327,7 +327,8 @@ connection `state` when available, and any connection error in
 `result._meta["5250ng/connection"]`. A `ready` outcome means negotiation
 finished. The host can still be preparing its first screen. A `timeout`
 leaves the tab connecting in the background. Use `list_sessions` to follow
-its state and `close_session` to close the tab.
+its state and `close_session` to close the tab. Choosing **Disconnect**
+in the app ends the wait with a `disconnected` outcome.
 
 To sign an MCP session on without handing the IBM i password to the agent, call `login` with only `username`: 5250ng asks you for the password in a masked dialog and types it into the sign-on screen itself, so the password never appears in the MCP client's tool calls or results.
 

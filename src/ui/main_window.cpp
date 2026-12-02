@@ -690,6 +690,12 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 }
             }
         });
+    connect(session->worker, &tn5250::session::Worker::stoppedByUser, this, [this, session] {
+        if (session->mcpControlled && m_mcpServer) {
+            m_mcpServer->updateSessionStatus(session->mcpSessionId, mcp::McpConnectionState::Disconnected,
+                                              QStringLiteral("Disconnected by user."));
+        }
+    });
     // Automatic reconnect after a dropped connection: show progress in the
     // status bar and let the startup script run again if the session wants it.
     connect(session->worker, &tn5250::session::Worker::reconnectScheduled, this,

@@ -59,7 +59,9 @@ void McpSessionRegistry::setConnectionState(const QString &sessionId, McpConnect
     auto it = m_sessions.find(sessionId);
     if (it == m_sessions.end())
         return;
-    if (it->state == McpConnectionState::Failed && state == McpConnectionState::Disconnected)
+    if (state == McpConnectionState::Disconnected && error.isEmpty() &&
+        (it->state == McpConnectionState::Failed ||
+         (it->state == McpConnectionState::Disconnected && !it->connectionError.isEmpty())))
         return;
     it->state = state;
     it->connectionError = error;
