@@ -23,10 +23,12 @@
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 
 #include <QApplication>
+#include <QInputDialog>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 #include <QtTest/QtTest>
 
 // Keep the real provider's conversation state while capturing tool results locally.
@@ -75,7 +77,18 @@ class TestReconnectKeepsTab : public QObject {
         auto *tabs = window->findChild<QTabWidget *>();
         QVERIFY(tabs);
         QCOMPARE(tabs->count(), 2);
-        tabs->setTabText(0, QStringLiteral("Renamed")); // as Rename does
+        const QString tabLabel = QStringLiteral("reconnect-first-visual-label");
+        QString renameTitle;
+        QTimer::singleShot(0, window, [&] {
+            auto *dialog = window->findChild<QInputDialog *>();
+            if (!dialog) return;
+            renameTitle = dialog->windowTitle();
+            dialog->setTextValue(tabLabel);
+            dialog->accept();
+        });
+        QVERIFY(QMetaObject::invokeMethod(window, "onRenameTabRequested", Q_ARG(int, 0)));
+        QCOMPARE(renameTitle, QStringLiteral("Rename Tab"));
+        QCOMPARE(tabs->tabText(0), tabLabel);
         QWidget *second = tabs->widget(1);
         tabs->setCurrentIndex(0);
         auto *panel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
@@ -95,7 +108,7 @@ class TestReconnectKeepsTab : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(connections, 3, 15000);
 
         QCOMPARE(tabs->count(), 2);
-        QCOMPARE(tabs->tabText(0), QStringLiteral("Renamed"));
+        QCOMPARE(tabs->tabText(0), tabLabel);
         QCOMPARE(tabs->widget(1), second); // the other tab did not move
         QCOMPARE(tabs->currentIndex(), 0);
         auto *reopenedPanel = tabs->widget(0)->findChild<ui::widgets::QAgentPanelWidget *>();
@@ -107,6 +120,11 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(provider->results.first().toolCallId, call.id);
         QVERIFY(!provider->results.first().success);
         QVERIFY(provider->results.first().output.contains("reconnected"));
+
+        session::SessionManager sessions;
+        session::SessionConfig saved;
+        QVERIFY(sessions.loadSession(QStringLiteral("reconnect-first"), saved));
+        QVERIFY(!sessions.loadSession(tabLabel, saved));
 
         QTest::qWait(200); // let the closed tab finish its deferred teardown
         delete window;
