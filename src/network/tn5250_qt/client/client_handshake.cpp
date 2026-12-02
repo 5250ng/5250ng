@@ -155,7 +155,7 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
         const auto startupValue = [&](const char *name, const QString &configured) {
             const auto nameValue = configured.trimmed();
             if (isAsciiValue(nameValue, 10))
-                append(name, nameValue.toLatin1());
+                append(name, nameValue.toLatin1().toUpper());
         };
         startupValue("IBMCURLIB", m_signOnOptions.currentLibrary);
         startupValue("IBMIMENU", m_signOnOptions.initialMenu);

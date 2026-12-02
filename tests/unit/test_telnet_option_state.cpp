@@ -238,7 +238,7 @@ class TestTelnetOptionState : public QObject {
         const QString user = QStringLiteral("testuser");
         const QString password = QStringLiteral("SyntheticÅ8");
         m_client->setCredentials(user, password);
-        m_client->setSignOnOptions({substitute, "SYNTHLIB", "SYNTHMENU", "SYNTHPGM", "ukb"});
+        m_client->setSignOnOptions({substitute, "synthlib", "SynthMenu", "synthpgm", "ukb"});
 
         const auto header = QByteArray() + IAC + SB + NEW_ENVIRON + '\x01';
         const auto end = QByteArray() + IAC + SE;
