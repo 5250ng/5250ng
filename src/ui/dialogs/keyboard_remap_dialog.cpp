@@ -55,21 +55,38 @@ void KeyChordCaptureEdit::setChord(const core::KeyChord &chord) {
 }
 
 void KeyChordCaptureEdit::keyPressEvent(QKeyEvent *event) {
-    // Ignore bare modifier presses — wait for a real key.
-    int key = event->key();
+    const KeyChord c = KeyChord::fromEvent(*event);
+    if (c.isControlTap()) {
+        if (!event->isAutoRepeat())
+            m_modifierTap = !m_modifierTap.isValid() && c.modifiers == Qt::NoModifier ? c : KeyChord{};
+        event->accept();
+        return;
+    }
+    m_modifierTap = {};
+    // Other modifier presses need a complete chord.
+    const int key = event->key();
     if (key == Qt::Key_Shift || key == Qt::Key_Control ||
         key == Qt::Key_Alt || key == Qt::Key_Meta ||
         key == Qt::Key_AltGr || key == Qt::Key_CapsLock) {
         QLineEdit::keyPressEvent(event);
         return;
     }
-    KeyChord c;
-    c.key = key;
-    c.modifiers = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier |
-                                        Qt::AltModifier | Qt::MetaModifier);
     setChord(c);
     emit chordCaptured(c);
     event->accept();
+}
+
+void KeyChordCaptureEdit::keyReleaseEvent(QKeyEvent *event) {
+    const KeyChord chord = KeyChord::fromEvent(*event);
+    if (chord.isControlTap() && chord == m_modifierTap && !event->isAutoRepeat()) {
+        m_modifierTap = {};
+        setChord(chord);
+        emit chordCaptured(chord);
+        event->accept();
+        return;
+    }
+    m_modifierTap = {};
+    QLineEdit::keyReleaseEvent(event);
 }
 
 // --- ChordListEditor -------------------------------------------------------
@@ -196,9 +213,11 @@ void KeyboardRemapDialog::buildUI() {
 
     QHBoxLayout *btns = new QHBoxLayout();
     QPushButton *resetBtn = new QPushButton(tr("Reset to Defaults"), this);
+    auto *ibmLayout = new QPushButton(tr("IBM 122-Key Layout"), this);
     QPushButton *importBtn = new QPushButton(tr("Import…"), this);
     QPushButton *exportBtn = new QPushButton(tr("Export…"), this);
     btns->addWidget(resetBtn);
+    btns->addWidget(ibmLayout);
     btns->addWidget(importBtn);
     btns->addWidget(exportBtn);
     btns->addStretch(1);
@@ -210,6 +229,13 @@ void KeyboardRemapDialog::buildUI() {
     root->addLayout(btns);
 
     connect(resetBtn, &QPushButton::clicked, this, &KeyboardRemapDialog::onResetDefaultsClicked);
+    connect(ibmLayout, &QPushButton::clicked, this, [this]() {
+        KeyboardMapping mapping;
+        mapping.resetToDefaults(KeyboardMapping::Profile::Ibm122Key);
+        m_working = mapping.allBindings();
+        m_table->clearContents();
+        populateRows();
+    });
     connect(importBtn, &QPushButton::clicked, this, &KeyboardRemapDialog::onImportClicked);
     connect(exportBtn, &QPushButton::clicked, this, &KeyboardRemapDialog::onExportClicked);
     connect(cancelBtn, &QPushButton::clicked, this, &KeyboardRemapDialog::onCancelClicked);
@@ -282,7 +308,7 @@ QString KeyboardRemapDialog::shadowedShortcutName(const QWidget *window,
 
 QString KeyboardRemapDialog::shadowingPrompt(const QWidget *window, const KeyChord &chord,
                                              MappedAction action) {
-    if (!chord.isValid())
+    if (!chord.isValid() || chord.isControlTap())
         return QString();
     const QKeySequence sequence(QKeyCombination(chord.modifiers, Qt::Key(chord.key)));
     const QString name = chord.toString();

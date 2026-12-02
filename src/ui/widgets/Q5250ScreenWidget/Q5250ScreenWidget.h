@@ -248,6 +248,7 @@ class Q5250ScreenWidget : public QWidget {
     void screenSizeChanged(int rows, int cols);
     void inputReady(const QByteArray &data);
     void operatorHelpRequested(const QByteArray &packedErrorCode);
+    void testRequestRequested();
     void attentionRequested();
     void systemRequestRequested();
     void terminalStateChanged();
@@ -265,6 +266,7 @@ class Q5250ScreenWidget : public QWidget {
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -344,7 +346,10 @@ class Q5250ScreenWidget : public QWidget {
         FieldExitRequired = 18,
         DupDisallowed = 19,
         MandatoryEnterExit = 21,
-        DigitsOnly = 24
+        InvalidHex = 23,
+        DigitsOnly = 24,
+        CursorSelectNeedsExit = 36,
+        CursorSelectUnavailable = 37
     };
     void raiseOperatorError(OperatorError error);
     void captureErrorLine();
@@ -356,6 +361,8 @@ class Q5250ScreenWidget : public QWidget {
     void handleEraseEOF();
     void handleEraseField();
     void handleDup();
+    void handleCursorSelect();
+    void moveToNextInputLine();
     void handleFieldPlus();
     void handleFieldMinus();
   public:
@@ -439,6 +446,9 @@ class Q5250ScreenWidget : public QWidget {
     int m_operatorErrorCode = 0;
     bool m_operatorHelpPending = false;
     QPoint m_pendingFieldExit{-1, -1};
+    core::KeyChord m_modifierTap;
+    int m_hexDigitsRemaining = 0;
+    uint8_t m_hexByte = 0;
     uint8_t m_readType = 0x52; // 0x52=READ_MDT (default), 0x42=READ_INPUT
 
     // Hotspot detection

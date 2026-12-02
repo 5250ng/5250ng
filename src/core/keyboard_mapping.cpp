@@ -17,6 +17,7 @@
 #include "keyboard_mapping.h"
 
 #include <QJsonArray>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QSettings>
 #include <QStringList>
@@ -69,18 +70,55 @@ const ActionEntry kActionEntries[] = {
     {MappedAction::EraseInput, "EraseInput"},
     {MappedAction::Dup, "Dup"},
     {MappedAction::Reset, "Reset"},
+    {MappedAction::FieldMark, "FieldMark"},
+    {MappedAction::CursorSelect, "CursorSelect"},
+    {MappedAction::RecordBackspace, "RecordBackspace"},
+    {MappedAction::TestRequest, "TestRequest"},
+    {MappedAction::HexInput, "HexInput"},
+    {MappedAction::NewLine, "NewLine"},
 };
 
 } // namespace
 
+KeyChord KeyChord::fromEvent(const QKeyEvent &event) {
+    auto modifiers = event.modifiers() & BindingModifiers;
+    int side = 0;
+#if defined(Q_OS_MACOS)
+    // Cocoa reserves Qt::ControlModifier for Command.
+    if (event.key() == Qt::Key_Meta) {
+        if (event.nativeVirtualKey() == 0x3B) side = LeftControl;
+        if (event.nativeVirtualKey() == 0x3E) side = RightControl;
+        modifiers &= ~Qt::KeyboardModifiers(Qt::MetaModifier);
+    }
+#elif defined(Q_OS_WIN)
+    if (event.key() == Qt::Key_Control) {
+        const auto scan = event.nativeScanCode();
+        if (event.nativeVirtualKey() == 0xA2 || scan == 0x1D) side = LeftControl;
+        if (event.nativeVirtualKey() == 0xA3 || scan == 0x11D || scan == 0xE01D) side = RightControl;
+        modifiers &= ~Qt::KeyboardModifiers(Qt::ControlModifier);
+    }
+#else
+    if (event.key() == Qt::Key_Control) {
+        if (event.nativeVirtualKey() == 0xFFE3) side = LeftControl;  // XKB Control_L
+        if (event.nativeVirtualKey() == 0xFFE4) side = RightControl; // XKB Control_R
+        modifiers &= ~Qt::KeyboardModifiers(Qt::ControlModifier);
+    }
+#endif
+    return side ? KeyChord{side, modifiers} : KeyChord{event.key(), event.modifiers() & BindingModifiers};
+}
+
 QString KeyChord::toString() const {
     if (!isValid()) return QString();
+    if (isControlTap())
+        return key == LeftControl ? QStringLiteral("Left Ctrl") : QStringLiteral("Right Ctrl");
     return QKeySequence(static_cast<int>(modifiers) | key).toString(QKeySequence::PortableText);
 }
 
 KeyChord KeyChord::fromString(const QString &s) {
     KeyChord out;
     if (s.isEmpty()) return out;
+    if (s == QLatin1String("Left Ctrl")) return {LeftControl, Qt::NoModifier};
+    if (s == QLatin1String("Right Ctrl")) return {RightControl, Qt::NoModifier};
     QKeySequence seq(s, QKeySequence::PortableText);
     if (seq.isEmpty()) return out;
     int combined = seq[0].toCombined();
@@ -99,7 +137,7 @@ KeyboardMapping &KeyboardMapping::instance() {
     return inst;
 }
 
-void KeyboardMapping::resetToDefaults() {
+void KeyboardMapping::resetToDefaults(Profile profile) {
     m_chordToAction.clear();
 
     // PF1..PF12 → F1..F12
@@ -158,6 +196,25 @@ void KeyboardMapping::resetToDefaults() {
     m_chordToAction.insert({Qt::Key_Insert, Qt::ShiftModifier}, MappedAction::Dup);
     m_chordToAction.insert({Qt::Key_Plus, Qt::AltModifier}, MappedAction::FieldPlus);
     m_chordToAction.insert({Qt::Key_Minus, Qt::AltModifier}, MappedAction::FieldMinus);
+    m_chordToAction.insert({Qt::Key_Escape, Qt::NoModifier}, MappedAction::Reset);
+    m_chordToAction.insert({Qt::Key_Escape, Qt::ShiftModifier}, MappedAction::SysReq);
+    m_chordToAction.insert({Qt::Key_Enter, Qt::KeypadModifier}, MappedAction::FieldExit);
+    m_chordToAction.insert({Qt::Key_Plus, Qt::KeypadModifier}, MappedAction::FieldPlus);
+    m_chordToAction.insert({Qt::Key_Minus, Qt::KeypadModifier}, MappedAction::FieldMinus);
+    const auto altShift = Qt::AltModifier | Qt::ShiftModifier;
+    m_chordToAction.insert({Qt::Key_A, altShift}, MappedAction::Attn);
+    m_chordToAction.insert({Qt::Key_P, altShift}, MappedAction::Print);
+    m_chordToAction.insert({Qt::Key_Home, Qt::ShiftModifier}, MappedAction::FieldMark);
+    m_chordToAction.insert({Qt::Key_F3, Qt::ControlModifier}, MappedAction::CursorSelect);
+    m_chordToAction.insert({Qt::Key_Home, Qt::ControlModifier}, MappedAction::RecordBackspace);
+    m_chordToAction.insert({Qt::Key_Pause, Qt::AltModifier}, MappedAction::TestRequest);
+    m_chordToAction.insert({Qt::Key_X, altShift}, MappedAction::HexInput);
+    m_chordToAction.insert({Qt::Key_Return, altShift}, MappedAction::NewLine);
+    if (profile == Profile::Ibm122Key) {
+        m_chordToAction.insert({KeyChord::LeftControl, Qt::NoModifier}, MappedAction::Reset);
+        m_chordToAction.insert({KeyChord::RightControl, Qt::NoModifier}, MappedAction::FieldExit);
+        m_chordToAction.insert({Qt::Key_Return, Qt::ShiftModifier}, MappedAction::NewLine);
+    }
 }
 
 MappedAction KeyboardMapping::lookup(int key, Qt::KeyboardModifiers modifiers) const {
@@ -166,6 +223,10 @@ MappedAction KeyboardMapping::lookup(int key, Qt::KeyboardModifiers modifiers) c
 
 MappedAction KeyboardMapping::lookup(const KeyChord &chord) const {
     auto it = m_chordToAction.constFind(chord);
+    // Legacy profiles bind the unqualified chord. Prefer a distinct Num+
+    // binding when one exists, then retain the older behavior.
+    if (it == m_chordToAction.constEnd() && chord.modifiers.testFlag(Qt::KeypadModifier))
+        return lookup({chord.key, chord.modifiers & ~Qt::KeyboardModifiers(Qt::KeypadModifier)});
     // Qt on xcb and Windows reports Shift+Tab as Key_Backtab with Shift
     // still held; without its own binding it is the plain Backtab chord
     if (it == m_chordToAction.constEnd() && chord.key == Qt::Key_Backtab &&
