@@ -101,6 +101,49 @@ class TestMcpJsonRpcBatch : public QObject {
         QCOMPARE(deleteSession(server, sessionId), 202);
     }
 
+    void protocolVersionIsSelectedAndBoundToTheSession() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        auto initialize = [&server](const QJsonValue &version) {
+            return mcp_test::post(server, QJsonDocument(QJsonObject{
+                {"jsonrpc", "2.0"}, {"id", 1}, {"method", "initialize"},
+                {"params", QJsonObject{{"protocolVersion", version}}},
+            }).toJson(QJsonDocument::Compact));
+        };
+        auto sessionHeaderOf = [](const QByteArray &response) {
+            return mcp_test::headerValue(response.left(response.indexOf("\r\n\r\n")), "Mcp-Session-Id");
+        };
+        const auto march = initialize("2025-03-26");
+        const auto june = initialize("2025-06-18");
+        const auto fallback = initialize("2030-01-01");
+        const auto invalid = initialize(123);
+        QVERIFY(march.contains("\"protocolVersion\":\"2025-03-26\""));
+        QVERIFY(june.contains("\"protocolVersion\":\"2025-06-18\""));
+        QVERIFY(fallback.contains("\"protocolVersion\":\"2025-06-18\""));
+        QVERIFY(sessionHeaderOf(invalid).isEmpty());
+        QVERIFY(invalid.contains("\"code\":-32602"));
+
+        const auto marchId = sessionHeaderOf(march);
+        const auto juneId = sessionHeaderOf(june);
+        QVERIFY(!marchId.isEmpty() && !juneId.isEmpty() && marchId != juneId);
+        const QByteArray ping = R"({"jsonrpc":"2.0","id":9,"method":"ping"})";
+        const QByteArray batch = "[" + ping + "]";
+        QVERIFY(post(server, marchId, batch).body.startsWith('['));
+        QCOMPARE(post(server, juneId, batch).status, 400);
+        QCOMPARE(post(server, juneId, ping).status, 200);
+        auto withVersion = [&](const QByteArray &versionHeader) {
+            return mcp_test::send(server,
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                + mcp_test::requestHeaders(server, juneId) + versionHeader
+                + "Content-Length: " + QByteArray::number(ping.size()) + "\r\n\r\n" + ping);
+        };
+        QVERIFY(withVersion("MCP-Protocol-Version: 2025-06-18\r\n").startsWith("HTTP/1.1 200"));
+        QVERIFY(withVersion("MCP-Protocol-Version: 2025-03-26\r\n").startsWith("HTTP/1.1 400"));
+        QVERIFY(withVersion("MCP-Protocol-Version: invalid\r\n").startsWith("HTTP/1.1 400"));
+        QVERIFY(withVersion("MCP-Protocol-Version: 2025-06-18\r\nMCP-Protocol-Version: 2025-06-18\r\n")
+                    .startsWith("HTTP/1.1 400"));
+    }
+
     void stoppingClearsProtocolSessions() {
         mcp::McpServer server;
         QVERIFY(server.start(0));

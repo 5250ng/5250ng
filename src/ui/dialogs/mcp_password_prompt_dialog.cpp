@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "mcp_password_prompt_dialog.h"
+#include "mcp/McpToolHandler.h"
 
 #include <QApplication>
 #include <QHBoxLayout>
@@ -110,8 +111,13 @@ bool McpPasswordPromptDialog::ask(const QString &hostname,
                                   const QString &username,
                                   QString *password,
                                   QWidget *parent,
-                                  int timeoutMs) {
+                                  int timeoutMs,
+                                  mcp::McpRequestCancellation *cancellation) {
+    if (cancellation && cancellation->isCancelled())
+        return false;
     McpPasswordPromptDialog dlg(hostname, username, parent);
+    if (cancellation)
+        connect(cancellation, &mcp::McpRequestCancellation::cancelled, &dlg, &QDialog::reject);
     QTimer::singleShot(timeoutMs, &dlg, &QDialog::reject);
     if (dlg.exec() != QDialog::Accepted)
         return false;

@@ -21,7 +21,9 @@
 #include <QByteArray>
 #include <QCache>
 #include <QDeadlineTimer>
+#include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QTcpServer>
 #include <memory>
 #include <optional>
@@ -85,6 +87,10 @@ class McpServer : public QObject {
 
   private:
     struct BatchRequest;
+    struct ProtocolSession {
+        QDeadlineTimer idleDeadline;
+        QString version;
+    };
     void onNewConnection();
     void onClientData();
     void readClientData(QTcpSocket *socket);
@@ -92,12 +98,17 @@ class McpServer : public QObject {
     void handleHttpRequest(QTcpSocket *socket);
     void continueBatch(const std::shared_ptr<BatchRequest> &batch);
     bool hasValidBearerToken(const QString &authorization) const;
-    bool touchProtocolSession(const QString &sessionId);
+    QString touchProtocolSession(const QString &sessionId);
+    void forgetRequest(const QString &sessionId, const QByteArray &id,
+                       const McpRequestCancellation *request);
+    void cancelSessionRequests(const QString &sessionId);
 
     std::optional<QJsonObject> handleJsonRpc(const QJsonObject &request, QTcpSocket *socket,
+                                             const QString &sessionId,
                                              McpToolHandler::DeferredResult deferredResult);
-    void logJsonRpcResponse(const QString &time, const QString &method, const QJsonObject &response);
-    static QJsonObject handleInitialize();
+    void logJsonRpcResponse(const QString &time, const QString &method,
+                            const QJsonObject &response, bool includeToolPreview);
+    static QJsonObject handleInitialize(const QString &version);
     QJsonObject handleToolsList(const QJsonObject &params);
     QJsonObject handlePing();
 
@@ -108,7 +119,8 @@ class McpServer : public QObject {
     McpSessionRegistry *m_registry = nullptr;
     McpToolHandler *m_toolHandler = nullptr;
     const QByteArray m_bearerToken;
-    QCache<QString, QDeadlineTimer> m_protocolSessions{1024};
+    QCache<QString, ProtocolSession> m_protocolSessions{1024};
+    QHash<QString, QHash<QByteArray, QPointer<McpRequestCancellation>>> m_activeRequests;
     int m_protocolSessionIdleTimeoutMs = 60 * 60 * 1000;
     int m_idleTimeoutMs = 0;
 };

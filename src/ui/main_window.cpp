@@ -323,7 +323,7 @@ MainWindow::MainWindow(QWidget *parent)
     // can see which sign-on screen the request is for.
     m_mcpServer->setPasswordPrompt(
         [this](const QString &sessionId, const QString &hostname,
-               const QString &username, QString *password) {
+               const QString &username, QString *password, mcp::McpRequestCancellation *cancellation) {
             for (int i = 0; i < m_sessions.size(); ++i) {
                 if (m_sessions[i]->mcpSessionId == sessionId) {
                     m_tabWidget->setCurrentIndex(i);
@@ -334,7 +334,7 @@ MainWindow::MainWindow(QWidget *parent)
             activateWindow();
             constexpr int kPromptTimeoutMs = 3 * 60 * 1000;
             return ui::dialogs::McpPasswordPromptDialog::ask(
-                hostname, username, password, this, kPromptTimeoutMs);
+                hostname, username, password, this, kPromptTimeoutMs, cancellation);
         });
     connect(m_mcpServer, &mcp::McpServer::closeSessionRequested, this,
             [this](const QString &sessionId) {
