@@ -19,6 +19,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QStandardPaths>
+#include <QSettings>
 
 void MainWindow::onToggleSessionLogging() {
     if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size()) return;
@@ -40,7 +41,11 @@ void MainWindow::onToggleSessionLogging() {
         const QString path = core::SessionLogger::logFilePath(
             dir, s->config.hostname(), QDateTime::currentDateTime());
 
-        if (s->sessionLogger->start(path)) {
+        using Log = core::SessionLogger;
+        const int verbosity = QSettings().value(Log::kVerbositySetting, Log::ScreensAndKeys).toInt();
+        const auto level = verbosity >= Log::ScreensOnly && verbosity <= Log::FullProtocol
+            ? static_cast<Log::Verbosity>(verbosity) : Log::ScreensAndKeys;
+        if (s->sessionLogger->start(path, level)) {
             m_sessionLoggingAction->setChecked(true);
             s->sessionLogger->logEvent(
                 QString("Connected to %1:%2").arg(s->config.hostname()).arg(s->config.port()));

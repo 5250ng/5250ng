@@ -47,6 +47,7 @@ class TestSessionConfig : public QObject {
     void cleanup();
 
     void testInitialization();
+    void defaultSessionKeepsAutomaticDeviceName();
     void testSettersGetters();
     void testValidation();
     void testSerialization();
@@ -92,6 +93,13 @@ void TestSessionConfig::testInitialization() {
     QCOMPARE(m_config->deviceName(), QString(""));
     QCOMPARE(m_config->screenRows(), 24);
     QCOMPARE(m_config->screenCols(), 80);
+}
+
+void TestSessionConfig::defaultSessionKeepsAutomaticDeviceName() {
+    QStandardPaths::setTestModeEnabled(true);
+    const SessionConfig defaults = SessionManager().defaultSession();
+    QCOMPARE(defaults.deviceType(), QStringLiteral("IBM-3179-2"));
+    QVERIFY(defaults.deviceName().isEmpty());
 }
 
 void TestSessionConfig::testSettersGetters() {

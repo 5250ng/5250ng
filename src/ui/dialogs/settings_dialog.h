@@ -22,6 +22,7 @@
 #include "ui/themes/manager.h"
 #include "ui/themes/terminal_theme.h"
 #include <QtUiStyle/BaseFramelessDialog.h>
+#include <QByteArray>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -56,6 +57,7 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
 
     /// Pre-select a terminal theme in the embedded editor.
     void setTerminalTheme(const ui::themes::TerminalTheme &theme);
+    void setMcpBearerToken(const QByteArray &token);
 
   signals:
     void terminalThemeApplyToAllRequested(const ui::themes::TerminalTheme &theme);
@@ -190,6 +192,8 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QWidget *m_mcpPage;
     QCheckBox *m_mcpAutoStartCheck;
     QSpinBox *m_mcpPortSpin;
+    QLineEdit *m_mcpBearerTokenEdit;
+    QPushButton *m_mcpCopyBearerToken;
 
     // Tools page (unified)
     QWidget *m_toolsPage;

@@ -81,14 +81,14 @@ find_package(Qt6 REQUIRED COMPONENTS
     Network
 )
 
-find_package(QtUiStyle 0.1.1 CONFIG QUIET)
+find_package(QtUiStyle 0.1.2 CONFIG QUIET)
 if(NOT TARGET QtUiStyle::Dialogs)
     include(FetchContent)
     set(QT_UI_STYLE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(QT_UI_STYLE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(QtUiStyle
         GIT_REPOSITORY https://github.com/5250ng/qt-ui-style.git
-        GIT_TAG b8c9eebac2e59e6086660ecfb81d23756662131c # 0.1.1 restore icon fix
+        GIT_TAG 8b1bdf2b9c698d0e08886271fbf0c0d37bd6c9ca # QtUiStyle 0.1.2
     )
     FetchContent_MakeAvailable(QtUiStyle)
 endif()
@@ -331,6 +331,8 @@ set(UI_SOURCES
     src/ui/widgets/QCRTOverlayWidget/QCRTOverlayWidget.h
     src/ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.cpp
     src/ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.h
+    src/ui/widgets/QReplayControls.cpp
+    src/ui/widgets/QReplayControls.h
     src/ui/widgets/QVirtualKeyboardWidget/QVirtualKeyboardWidget.cpp
     src/ui/widgets/QVirtualKeyboardWidget/QVirtualKeyboardWidget.h
     # dialogs
@@ -379,7 +381,6 @@ set(UI_SOURCES
     src/ui/actions/onCurrentTabChanged.cpp
     src/ui/actions/onDisconnect.cpp
     src/ui/actions/onLogMessage.cpp
-    src/ui/actions/onNewSession.cpp
     src/ui/actions/onOpenSettings.cpp
     src/ui/actions/onQuickOpenChanged.cpp
     src/ui/actions/onQuickTheme.cpp
@@ -407,6 +408,7 @@ set(UI_SOURCES
     src/ui/setup/setupUI.cpp
     src/ui/widgets/popup_choice_filter.h
     src/ui/setup/setupMenuBar.cpp
+    src/ui/setup/setupKeypadBar.cpp
     src/ui/setup/setupStatusBar.cpp
 )
 
@@ -629,6 +631,16 @@ if(BUILD_TESTS)
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_write_error_code_lock COMMAND test_write_error_code_lock)
 
+    add_executable(test_erase_to_address
+        tests/unit/test_erase_to_address.cpp
+        src/ui/rendering/tn5250_command_handler.cpp
+        src/ui/rendering/tn5250_stream_renderer.cpp
+        src/ui/dialogs/pc_command_confirm_dialog.cpp
+    )
+    target_link_libraries(test_erase_to_address PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_erase_to_address COMMAND test_erase_to_address)
+
     # 5250 Query reply layout (issue #247)
     add_executable(test_query_reply
         tests/unit/test_query_reply.cpp
@@ -648,6 +660,16 @@ if(BUILD_TESTS)
     target_link_libraries(test_stream_renderer_nondisplay PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_stream_renderer_nondisplay COMMAND test_stream_renderer_nondisplay)
+
+    add_executable(test_start_field
+        tests/unit/test_start_field.cpp
+        src/ui/rendering/tn5250_command_handler.cpp
+        src/ui/rendering/tn5250_stream_renderer.cpp
+        src/ui/dialogs/pc_command_confirm_dialog.cpp
+    )
+    target_link_libraries(test_start_field PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_start_field COMMAND test_start_field)
 
     # STRPCCMD on unattended (read-only) sessions (issue #251)
     add_executable(test_strpccmd_unattended
@@ -1199,6 +1221,20 @@ if(BUILD_TESTS)
         target_compile_definitions(test_reconnect_keeps_tab PRIVATE HAVE_QT6_SSL)
     endif()
     add_test(NAME test_reconnect_keeps_tab COMMAND test_reconnect_keeps_tab)
+
+    add_executable(test_pcap_replay_controls
+        tests/integration/test_pcap_replay_controls.cpp
+        resources/resources.qrc
+        ${UI_SOURCES}
+        ${AGENT_SOURCES}
+    )
+    target_link_libraries(test_pcap_replay_controls PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    target_include_directories(test_pcap_replay_controls PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    if(HAVE_QT6_SSL)
+        target_compile_definitions(test_pcap_replay_controls PRIVATE HAVE_QT6_SSL)
+    endif()
+    add_test(NAME test_pcap_replay_controls COMMAND test_pcap_replay_controls)
 
     # Edited built-in terminal themes (issue #287)
     add_executable(test_edited_builtin_theme

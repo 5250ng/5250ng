@@ -24,7 +24,7 @@ namespace session {
 
 SessionConfig::SessionConfig(QObject *parent) : QObject(parent), m_name("New Session"), m_hostname(""), m_port(23), m_useTLS(false), m_deviceType("IBM-3179-2"), m_deviceName(""), m_screenRows(24), m_screenCols(80), m_codePage(core::CodePage::ID::CP037), m_terminalThemeId(ui::themes::defaultTerminalThemeId()) {}
 
-SessionConfig::SessionConfig(const SessionConfig &other) : QObject(other.parent()), m_name(other.m_name), m_hostname(other.m_hostname), m_port(other.m_port), m_useTLS(other.m_useTLS), m_allowInvalidCertificates(other.m_allowInvalidCertificates), m_deviceType(other.m_deviceType), m_deviceName(other.m_deviceName), m_screenRows(other.m_screenRows), m_screenCols(other.m_screenCols), m_codePage(other.m_codePage), m_terminalThemeId(other.m_terminalThemeId), m_startupScriptSource(other.m_startupScriptSource), m_startupScriptName(other.m_startupScriptName), m_startupScriptPath(other.m_startupScriptPath), m_startupScriptLinked(other.m_startupScriptLinked), m_startupScriptTrigger(other.m_startupScriptTrigger), m_startupScriptOnReconnect(other.m_startupScriptOnReconnect), m_sessionVariables(other.m_sessionVariables), m_username(other.m_username), m_password(other.m_password), m_mcpAllowed(other.m_mcpAllowed), m_pcCommandPolicy(other.m_pcCommandPolicy), m_connectTimeoutSeconds(other.m_connectTimeoutSeconds), m_keepaliveIntervalSeconds(other.m_keepaliveIntervalSeconds), m_autoReconnect(other.m_autoReconnect), m_autoReconnectDelaySeconds(other.m_autoReconnectDelaySeconds), m_autoReconnectMaxAttempts(other.m_autoReconnectMaxAttempts), m_tlsCaCertificateFile(other.m_tlsCaCertificateFile), m_tlsClientCertificateFile(other.m_tlsClientCertificateFile), m_tlsClientKeyFile(other.m_tlsClientKeyFile), m_replayPcapFile(other.m_replayPcapFile), m_matchReplaceEnabled(other.m_matchReplaceEnabled), m_matchReplaceRules(other.m_matchReplaceRules) {}
+SessionConfig::SessionConfig(const SessionConfig &other) : QObject(other.parent()), m_name(other.m_name), m_hostname(other.m_hostname), m_port(other.m_port), m_useTLS(other.m_useTLS), m_allowInvalidCertificates(other.m_allowInvalidCertificates), m_deviceType(other.m_deviceType), m_deviceName(other.m_deviceName), m_screenRows(other.m_screenRows), m_screenCols(other.m_screenCols), m_codePage(other.m_codePage), m_terminalThemeId(other.m_terminalThemeId), m_viewOptions(other.m_viewOptions), m_terminalZoomPercent(other.m_terminalZoomPercent), m_startupScriptSource(other.m_startupScriptSource), m_startupScriptName(other.m_startupScriptName), m_startupScriptPath(other.m_startupScriptPath), m_startupScriptLinked(other.m_startupScriptLinked), m_startupScriptTrigger(other.m_startupScriptTrigger), m_startupScriptOnReconnect(other.m_startupScriptOnReconnect), m_sessionVariables(other.m_sessionVariables), m_username(other.m_username), m_password(other.m_password), m_mcpAllowed(other.m_mcpAllowed), m_pcCommandPolicy(other.m_pcCommandPolicy), m_connectTimeoutSeconds(other.m_connectTimeoutSeconds), m_keepaliveIntervalSeconds(other.m_keepaliveIntervalSeconds), m_autoReconnect(other.m_autoReconnect), m_autoReconnectDelaySeconds(other.m_autoReconnectDelaySeconds), m_autoReconnectMaxAttempts(other.m_autoReconnectMaxAttempts), m_tlsCaCertificateFile(other.m_tlsCaCertificateFile), m_tlsClientCertificateFile(other.m_tlsClientCertificateFile), m_tlsClientKeyFile(other.m_tlsClientKeyFile), m_replayPcapFile(other.m_replayPcapFile), m_selectedReplay(other.m_selectedReplay), m_replayGeometryOverride(other.m_replayGeometryOverride), m_matchReplaceEnabled(other.m_matchReplaceEnabled), m_matchReplaceRules(other.m_matchReplaceRules) {}
 
 SessionConfig &SessionConfig::operator=(const SessionConfig &other) {
     if (this != &other) {
@@ -39,6 +39,8 @@ SessionConfig &SessionConfig::operator=(const SessionConfig &other) {
         m_screenCols = other.m_screenCols;
         m_codePage = other.m_codePage;
         m_terminalThemeId = other.m_terminalThemeId;
+        m_viewOptions = other.m_viewOptions;
+        m_terminalZoomPercent = other.m_terminalZoomPercent;
         m_startupScriptSource = other.m_startupScriptSource;
         m_startupScriptName = other.m_startupScriptName;
         m_startupScriptPath = other.m_startupScriptPath;
@@ -59,6 +61,8 @@ SessionConfig &SessionConfig::operator=(const SessionConfig &other) {
         m_tlsClientCertificateFile = other.m_tlsClientCertificateFile;
         m_tlsClientKeyFile = other.m_tlsClientKeyFile;
         m_replayPcapFile = other.m_replayPcapFile;
+        m_selectedReplay = other.m_selectedReplay;
+        m_replayGeometryOverride = other.m_replayGeometryOverride;
         m_matchReplaceEnabled = other.m_matchReplaceEnabled;
         m_matchReplaceRules = other.m_matchReplaceRules;
         emit changed();
@@ -91,6 +95,19 @@ PcCommandPolicy pcCommandPolicyFromString(const QString &s) {
     return PcCommandPolicy::DenyAndAlert;
 }
 
+constexpr struct {
+    const char *key;
+    SessionViewOption member;
+} kViewOptions[] = {
+    {"hotspots", &SessionViewOptions::hotspots},
+    {"cursorRules", &SessionViewOptions::cursorRules},
+    {"fieldProtection", &SessionViewOptions::fieldProtection},
+    {"inputFields", &SessionViewOptions::inputFields},
+    {"cellGrid", &SessionViewOptions::cellGrid},
+    {"agentPanelVisible", &SessionViewOptions::agentPanelVisible},
+    {"readOnly", &SessionViewOptions::readOnly},
+};
+
 } // namespace
 
 void SessionConfig::setDeviceType(const QString &type) {
@@ -104,6 +121,10 @@ void SessionConfig::setDeviceType(const QString &type) {
     } else {
         m_deviceType = type;
     }
+}
+
+void SessionConfig::setTerminalZoomPercent(int percent) {
+    m_terminalZoomPercent = qBound(kMinimumTerminalZoom, percent, kMaximumTerminalZoom);
 }
 
 QJsonObject SessionConfig::toJson() const {
@@ -121,6 +142,16 @@ QJsonObject SessionConfig::toJson() const {
     json["screenCols"] = m_screenCols;
     json["codePage"] = static_cast<int>(m_codePage);
     json["terminalTheme"] = m_terminalThemeId;
+    QJsonObject viewOptions;
+    for (const auto &option : kViewOptions) {
+        const auto value = m_viewOptions.*option.member;
+        if (value.has_value())
+            viewOptions[QLatin1String(option.key)] = *value;
+    }
+    if (!viewOptions.isEmpty())
+        json["viewOptions"] = viewOptions;
+    if (m_terminalZoomPercent != kDefaultTerminalZoom)
+        json["terminalZoomPercent"] = m_terminalZoomPercent;
     if (!m_startupScriptSource.isEmpty()) {
         json["startupScriptSource"] = m_startupScriptSource;
         json["startupScriptName"] = m_startupScriptName;
@@ -252,6 +283,16 @@ bool SessionConfig::fromJson(const QJsonObject &json) {
     if (json.contains("terminalTheme") && json["terminalTheme"].isString()) {
         m_terminalThemeId = ui::themes::canonicalTerminalThemeId(json["terminalTheme"].toString());
     }
+    const auto viewOptions = json["viewOptions"].toObject();
+    m_viewOptions = {};
+    for (const auto &option : kViewOptions) {
+        const auto value = viewOptions.value(QLatin1String(option.key));
+        if (value.isBool())
+            m_viewOptions.*option.member = value.toBool();
+    }
+    const int zoom = json["terminalZoomPercent"].toInt(kDefaultTerminalZoom);
+    m_terminalZoomPercent = zoom >= kMinimumTerminalZoom && zoom <= kMaximumTerminalZoom
+        ? zoom : kDefaultTerminalZoom;
     if (json.contains("startupScriptSource") && json["startupScriptSource"].isString()) {
         m_startupScriptSource = json["startupScriptSource"].toString();
     }

@@ -21,19 +21,9 @@
 #include <QTimeZone>
 #include <QThread>
 #include <QTimer>
-#include <QtNumeric>
-#include <limits>
 #include <vector>
 
 namespace tn5250::session {
-
-namespace {
-// Replay pacing: original capture timing, clamped so the replay neither
-// flashes past multi-record bursts nor stalls on operator think time.
-constexpr int kReplayInitialDelayMs = 250;
-constexpr qint64 kReplayMinStepMs = 40;
-constexpr qint64 kReplayMaxStepMs = 1000;
-} // namespace
 
 Worker::Worker(QObject *parent)
     : QObject(parent), m_client(nullptr) {}
@@ -85,6 +75,8 @@ void Worker::createClientAndConnect() {
     connect(m_client, &tn5250::client::TN5250Client::errorOccurred, this, &Worker::onClientError);
     connect(m_client, &tn5250::client::TN5250Client::stateChanged, this, &Worker::onClientStateChanged);
     connect(m_client, &tn5250::client::TN5250Client::dataReceived, this, &Worker::onClientData, Qt::QueuedConnection);
+    connect(m_client, &tn5250::client::TN5250Client::applicationBytesQueued,
+            this, &Worker::applicationBytesQueued);
 
     logger::Logger::instance()->debug(
         QString("Session worker connecting to %1:%2 (TLS=%3)")
@@ -154,6 +146,11 @@ void Worker::scheduleReconnect() {
     emit reconnectScheduled(m_reconnectAttempt, m_config.autoReconnectMaxAttempts(), delaySeconds);
 }
 
+void Worker::stopByUser() {
+    stop();
+    emit stoppedByUser();
+}
+
 void Worker::stop() {
     m_stopping = true;
     if (m_reconnectTimer && m_reconnectTimer->isActive()) {
@@ -165,12 +162,8 @@ void Worker::stop() {
     // Disconnect logger before destroying client to prevent use-after-free
     // from DirectConnection signals arriving from other threads
     disconnect(logger::Logger::instance(), nullptr, this, nullptr);
-    if (m_replayTimer) {
-        m_replayTimer->stop();
-        m_replayTimer->deleteLater();
-        m_replayTimer = nullptr;
-        m_replayRecords.clear();
-        m_replayIndex = 0;
+    if (m_replayLoaded) {
+        m_replayLoaded = false;
         emit stateChanged(tn5250::client::TN5250Client::ConnectionState::Disconnected);
         emit disconnected();
     }
@@ -239,12 +232,14 @@ void Worker::onClientData(const QByteArray &data) {
 }
 
 void Worker::startReplay() {
-    if (m_replayTimer) {
+    if (m_replayLoaded)
         return;
-    }
+
     core::pcap::ReplaySession replay;
     QString err;
-    if (!core::pcap::PcapReplayLoader::loadFile(m_config.replayPcapFile(), &replay, &err)) {
+    if (m_config.selectedReplay()) {
+        replay = *m_config.selectedReplay();
+    } else if (!core::pcap::PcapReplayLoader::loadFile(m_config.replayPcapFile(), &replay, &err)) {
         logger::Logger::instance()->error(
             QString("[Worker] PCAP replay failed: %1").arg(err));
         emit errorOccurred(err);
@@ -268,42 +263,10 @@ void Worker::startReplay() {
             .arg(replay.serverEndpoint)
             .arg(replay.clientEndpoint));
 
-    m_replayRecords = replay.records;
-    m_replayIndex = 0;
+    m_replayLoaded = true;
     emit stateChanged(tn5250::client::TN5250Client::ConnectionState::Connected);
     emit connected();
-
-    m_replayTimer = new QTimer(this);
-    m_replayTimer->setSingleShot(true);
-    connect(m_replayTimer, &QTimer::timeout, this, &Worker::onReplayTick);
-    m_replayTimer->start(kReplayInitialDelayMs);
-}
-
-void Worker::onReplayTick() {
-    if (m_replayIndex >= m_replayRecords.size()) {
-        return;
-    }
-    const QByteArray data = m_replayRecords[m_replayIndex].data;
-    const qint64 tsUsec = m_replayRecords[m_replayIndex].timestampUsec;
-    m_replayIndex++;
-
-    if (m_replayIndex < m_replayRecords.size()) {
-        // Capture timestamps are not trusted: the step is bounded by qBound
-        // below, so an overflowing difference only needs to stay defined
-        qint64 deltaUsec = 0;
-        if (qSubOverflow(m_replayRecords[m_replayIndex].timestampUsec, tsUsec, &deltaUsec))
-            deltaUsec = std::numeric_limits<qint64>::max();
-        const qint64 deltaMs = deltaUsec / 1000;
-        m_replayTimer->start(
-            static_cast<int>(qBound(kReplayMinStepMs, deltaMs, kReplayMaxStepMs)));
-    }
-
-    onClientData(data);
-
-    if (m_replayIndex >= m_replayRecords.size()) {
-        logger::Logger::instance()->debug("[Worker] Replay finished");
-        emit replayFinished();
-    }
+    emit replayLoaded(replay);
 }
 
 } // namespace tn5250::session

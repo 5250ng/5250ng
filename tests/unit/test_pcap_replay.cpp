@@ -17,6 +17,8 @@
 #include "core/pcap_replay.h"
 
 #include <QtTest/QtTest>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <limits>
 
 using core::pcap::PcapReplayLoader;
@@ -915,6 +917,54 @@ class TestPcapReplay : public QObject {
         QVERIFY(!PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error));
     }
 
+    void testListsSeparateStreamsAndCapturedTerminalSettings() {
+        ConversationBuilder first;
+        first.handshake();
+        const QByteArray primary = gdsRecord(QByteArray(512, 'x'));
+        first.serverSends(withEor(primary));
+
+        // A later connection on the same TCP endpoints has its own sequence
+        // numbers, terminal settings, and display records.
+        ConversationBuilder second;
+        second.serverSeq = 100000;
+        second.clientSeq = 200000;
+        second.ts = first.ts;
+        second.handshake();
+        second.clientSends(QByteArray::fromHex("FFFA1800") + "IBM-3477-FC" + QByteArray::fromHex("FFF0"));
+        second.clientSends(QByteArray::fromHex("FFFA270003") + "CODEPAGE" + char(1)
+                           + "1147" + QByteArray::fromHex("FFF0"));
+        const QByteArray secondary = gdsRecord(QByteArray("SECONDARY"));
+        second.serverSends(withEor(secondary));
+
+        TcpParams noise;
+        noise.srcIp = 0x0A000003;
+        noise.dstIp = 0x0A000004;
+        noise.srcPort = 23;
+        noise.dstPort = 51001;
+        noise.seq = 1;
+        noise.payload = QByteArray::fromHex("FFFB01") + "Non-5250 Telnet data";
+
+        auto packets = first.packets + second.packets;
+        packets.append({second.ts, buildFrame(noise)});
+        const QByteArray capture = buildClassicPcap(packets);
+        QString error;
+        QVector<ReplaySession> sessions;
+        QVERIFY2(PcapReplayLoader::loadAllData(capture, &sessions, &error), qPrintable(error));
+        QCOMPARE(sessions.size(), 2);
+        QCOMPARE(sessions[0].records.size(), 1);
+        QCOMPARE(sessions[0].records.first().data, primary);
+        QVERIFY(sessions[0].deviceType.isEmpty());
+        QCOMPARE(sessions[0].codePage, 0);
+        QCOMPARE(sessions[1].records.size(), 1);
+        QCOMPARE(sessions[1].records.first().data, secondary);
+        QCOMPARE(sessions[1].deviceType, QStringLiteral("IBM-3477-FC"));
+        QCOMPARE(sessions[1].codePage, 1147);
+
+        ReplaySession automatic;
+        QVERIFY2(PcapReplayLoader::loadData(capture, &automatic, &error), qPrintable(error));
+        QCOMPARE(automatic.records.first().data, primary);
+    }
+
     void testFinalRecordWithoutEorKept() {
         ConversationBuilder conv;
         conv.handshake();
@@ -962,25 +1012,52 @@ class TestPcapReplay : public QObject {
         QVERIFY(!error.isEmpty());
     }
 
+    void testTruncatedCaptureTailTolerated_data() {
+        QTest::addColumn<bool>("pcapng");
+        QTest::newRow("pcap") << false;
+        QTest::newRow("pcapng") << true;
+    }
+
     void testTruncatedCaptureTailTolerated() {
+        QFETCH(bool, pcapng);
         ConversationBuilder conv;
         conv.handshake();
         conv.serverSends(telnetNegotiation());
         QByteArray rec = gdsRecord(QByteArray("BEFORE-TRUNCATION"));
         conv.serverSends(withEor(rec));
-        QByteArray capture = buildClassicPcap(conv.packets);
-        // A record header announcing more bytes than remain in the file
+        conv.serverSends(withEor(gdsRecord(QByteArray("PARTIAL"))));
+        QByteArray capture = pcapng ? buildPcapNg(conv.packets) : buildClassicPcap(conv.packets);
         capture.chop(10);
-        // The cut hits the last packet's frame, so only the negotiation
-        // and the cut packet's prefix survive; the loader must not crash
-        // and must still report a coherent result or a clean error.
         ReplaySession session;
         QString error;
-        bool ok = PcapReplayLoader::loadData(capture, &session, &error);
-        if (ok) {
-            QVERIFY(!session.records.isEmpty());
-        } else {
-            QVERIFY(!error.isEmpty());
+        QVERIFY2(PcapReplayLoader::loadData(capture, &session, &error), qPrintable(error));
+        QVERIFY(session.incompleteCapture);
+        QVERIFY(session.gaps.isEmpty());
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records.first().data, rec);
+
+        QVector<ReplaySession> sessions;
+        QVERIFY2(PcapReplayLoader::loadAllData(capture, &sessions, &error), qPrintable(error));
+        QCOMPARE(sessions.size(), 1);
+        QVERIFY(sessions.first().incompleteCapture);
+    }
+
+    void testCaptureFileMustBeRegularAndBounded() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QTemporaryFile large(directory.filePath("large-XXXXXX.pcap"));
+        QVERIFY(large.open());
+        QVERIFY(large.resize(256 * 1024 * 1024 + 1));
+        large.close();
+        for (const QString &path : {directory.path(), large.fileName()}) {
+            const QString expected = path == directory.path() ? "regular file" : "size limit";
+            ReplaySession session;
+            QVector<ReplaySession> sessions;
+            QString error;
+            QVERIFY(!PcapReplayLoader::loadFile(path, &session, &error));
+            QVERIFY(error.contains(expected));
+            QVERIFY(!PcapReplayLoader::loadAllFile(path, &sessions, &error));
+            QVERIFY(error.contains(expected));
         }
     }
 };

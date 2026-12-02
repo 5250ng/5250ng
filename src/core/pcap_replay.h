@@ -17,6 +17,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QMetaType>
 #include <QString>
 #include <QVector>
 #include <cstdint>
@@ -44,6 +45,9 @@ struct ReplaySession {
     QVector<ReplayGap> gaps;
     QString serverEndpoint; // "address:port" of the AS/400 side
     QString clientEndpoint; // "address:port" of the terminal side
+    QString deviceType;     // TERMINAL-TYPE IS, when captured
+    int codePage = 0;        // NEW-ENVIRON CODEPAGE, or 0 when unknown
+    bool incompleteCapture = false; // packet truncation or incomplete container tail
 };
 
 // Loads a TN5250 session from a packet capture.
@@ -68,6 +72,12 @@ class PcapReplayLoader {
 
     // Same as loadFile but operates on an in-memory capture image.
     static bool loadData(const QByteArray &data, ReplaySession *out, QString *error);
+
+    // Enumerates replayable streams in the same preference order as loadFile.
+    static bool loadAllFile(const QString &path, QVector<ReplaySession> *out, QString *error);
+    static bool loadAllData(const QByteArray &data, QVector<ReplaySession> *out, QString *error);
 };
 
 } // namespace core::pcap
+
+Q_DECLARE_METATYPE(core::pcap::ReplaySession)
