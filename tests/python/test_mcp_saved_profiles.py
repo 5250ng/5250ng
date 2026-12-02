@@ -64,13 +64,18 @@ class McpSavedProfileCliTest(unittest.TestCase):
                 request = requests[-1]
                 if request["method"] == "initialize":
                     result = {"serverInfo": {"name": "5250ng", "version": "test"}}
+                elif request["method"] == "notifications/initialized":
+                    return b""
                 else:
                     name = request["params"]["name"]
                     result = {"content": [{"text": responses.get(name, "")}]}
                 return json.dumps({"result": result}).encode()
 
             connection.request.side_effect = request
-            connection.getresponse.return_value.read.side_effect = respond
+            response = connection.getresponse.return_value
+            response.status = 200
+            response.getheader.return_value = None
+            response.read.side_effect = respond
             with patch.object(sys, "argv", ["mcp_client.py", *argv]), redirect_stdout(output):
                 try:
                     runpy.run_path("tools/mcp_client.py", run_name="__main__")

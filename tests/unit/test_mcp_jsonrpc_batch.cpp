@@ -14,12 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-#include "mcp/McpServer.h"
+#include "mcp_test_transport.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
-#include <QTcpSocket>
 #include <QtTest/QtTest>
 
 // Regression tests for issue #427: a JSON-RPC batch, or any other valid
@@ -33,42 +32,114 @@ class TestMcpJsonRpcBatch : public QObject {
         QByteArray body;
     };
 
-    // POST a raw body and return the HTTP status and body
-    static Reply post(mcp::McpServer &server, const QByteArray &body) {
-        QTcpSocket client;
-        client.connectToHost(QHostAddress::LocalHost, server.port());
-        if (!client.waitForConnected(5000))
+    static Reply post(mcp::McpServer &server, const QByteArray &sessionId,
+                      const QByteArray &body) {
+        const auto response = mcp_test::post(server, body, sessionId);
+        const auto split = response.indexOf("\r\n\r\n");
+        if (split < 0)
             return {};
-        client.write("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
-                     "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
-        QByteArray reply;
-        QElapsedTimer t;
-        t.start();
-        while (t.elapsed() < 3000) {
-            QTest::qWait(20);
-            reply += client.readAll();
-            const int end = reply.indexOf("\r\n\r\n");
-            if (end < 0)
-                continue;
-            const int lenPos = reply.indexOf("Content-Length: ");
-            const int len = reply.mid(lenPos + 16, reply.indexOf("\r\n", lenPos) - lenPos - 16).toInt();
-            if (reply.size() >= end + 4 + len)
-                return {reply.mid(9, 3).toInt(), reply.mid(end + 4, len)};
-        }
-        return {};
+        return {response.mid(9, 3).toInt(), response.mid(split + 4)};
     }
 
     static QJsonObject errorOf(const QByteArray &body) {
         return QJsonDocument::fromJson(body).object().value("error").toObject();
     }
 
+    static int deleteSession(mcp::McpServer &server, const QByteArray &sessionId) {
+        return mcp_test::send(server, "DELETE /mcp HTTP/1.1\r\nHost: localhost\r\n"
+                   + mcp_test::sessionHeader(sessionId) + "\r\n").mid(9, 3).toInt();
+    }
+
   private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+
+    void protocolSessionsAreIndependent() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        const QByteArray first = mcp_test::initialize(server);
+        const QByteArray second = mcp_test::initialize(server);
+        QVERIFY(!first.isEmpty() && !second.isEmpty() && first != second);
+
+        const QByteArray ping = R"({"jsonrpc":"2.0","id":7,"method":"ping"})";
+        const auto firstReply = mcp_test::post(server, ping, first);
+        QVERIFY(firstReply.startsWith("HTTP/1.1 200"));
+        QVERIFY(firstReply.contains("\"result\""));
+        QVERIFY(!firstReply.contains(second));
+        QCOMPARE(post(server, second, ping).status, 200);
+        QCOMPARE(post(server, {}, ping).status, 400);
+        QCOMPARE(post(server, "unrecognized-session", ping).status, 404);
+        QCOMPARE(deleteSession(server, {}), 400);
+        QCOMPARE(deleteSession(server, "unrecognized-session"), 404);
+
+        QCOMPARE(deleteSession(server, first), 202);
+        QCOMPARE(deleteSession(server, first), 404);
+        QCOMPARE(post(server, first, ping).status, 404);
+        QCOMPARE(post(server, second, ping).status, 200);
+        QVERIFY(!mcp_test::initialize(server).isEmpty());
+    }
+
+    void onlyStandaloneInitializeCanOpenASession() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        const QByteArray init = R"({"jsonrpc":"2.0","id":1,"method":"initialize"})";
+        const QByteArray initialized = mcp_test::post(server, init);
+        QVERIFY(initialized.startsWith("HTTP/1.1 200"));
+        const auto sessionId = mcp_test::headerValue(initialized.left(initialized.indexOf("\r\n\r\n")),
+                                                      "Mcp-Session-Id");
+        QVERIFY(!sessionId.isEmpty());
+        QCOMPARE(post(server, sessionId, init).status, 400);
+        QCOMPARE(post(server, {}, "[" + init + "]").status, 400);
+        QCOMPARE(post(server, "unrecognized-session", init).status, 404);
+        const auto invalid = mcp_test::post(server, R"({"jsonrpc":"2.0","method":"initialize"})");
+        QVERIFY(invalid.contains("\"code\":-32600"));
+        QVERIFY(!invalid.contains("Mcp-Session-Id:"));
+
+        const QByteArray duplicate = mcp_test::send(server,
+            "DELETE /mcp HTTP/1.1\r\nHost: localhost\r\n" + mcp_test::sessionHeader(sessionId)
+            + mcp_test::sessionHeader(sessionId) + "\r\n");
+        QVERIFY(duplicate.startsWith("HTTP/1.1 400"));
+        QCOMPARE(deleteSession(server, sessionId), 202);
+    }
+
+    void stoppingClearsProtocolSessions() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        const QByteArray previous = mcp_test::initialize(server);
+        QVERIFY(!previous.isEmpty());
+        server.stop();
+        QVERIFY(server.start(0));
+        const QByteArray ping = R"({"jsonrpc":"2.0","id":1,"method":"ping"})";
+        QCOMPARE(post(server, previous, ping).status, 404);
+        const QByteArray current = mcp_test::initialize(server);
+        QVERIFY(!current.isEmpty());
+        QCOMPARE(post(server, current, ping).status, 200);
+    }
+
+    void deletingDuringABatchStopsItsRemainingRequests() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+
+        int handled = 0;
+        int deleteStatus = 0;
+        connect(&server, &mcp::McpServer::requestLog, this, [&](const QString &entry) {
+            if (entry.endsWith(QStringLiteral("] -> ping")) && ++handled == 1)
+                deleteStatus = deleteSession(server, sessionId);
+        });
+        const Reply reply = post(server, sessionId,
+            R"([{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"ping"}])");
+        QCOMPARE(deleteStatus, 202);
+        QCOMPARE(handled, 1);
+        QCOMPARE(reply.status, 404);
+    }
 
     void batchIsProcessedInOrder() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        const Reply r = post(server, R"([{"jsonrpc":"2.0","id":1,"method":"ping"},)"
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        const Reply r = post(server, sessionId, R"([{"jsonrpc":"2.0","id":1,"method":"ping"},)"
                                      R"({"jsonrpc":"2.0","method":"notifications/initialized"},)"
                                      R"({"jsonrpc":"2.0","id":"b","method":"tools/list"},)"
                                      R"({"jsonrpc":"2.0","id":3,"method":"no/such"}])");
@@ -86,7 +157,9 @@ class TestMcpJsonRpcBatch : public QObject {
     void nonObjectMembersAreInvalidRequests() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        const Reply r = post(server, R"([1,{"jsonrpc":"2.0","id":2,"method":"ping"}])");
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        const Reply r = post(server, sessionId, R"([1,{"jsonrpc":"2.0","id":2,"method":"ping"}])");
         QCOMPARE(r.status, 200);
         const QJsonArray responses = QJsonDocument::fromJson(r.body).array();
         QCOMPARE(responses.size(), 2);
@@ -99,7 +172,9 @@ class TestMcpJsonRpcBatch : public QObject {
     void notificationOnlyBatchIsAccepted() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        const Reply r = post(server, R"([{"jsonrpc":"2.0","method":"notifications/initialized"}])");
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        const Reply r = post(server, sessionId, R"([{"jsonrpc":"2.0","method":"notifications/initialized"}])");
         QCOMPARE(r.status, 202);
         QVERIFY(r.body.isEmpty());
     }
@@ -107,7 +182,9 @@ class TestMcpJsonRpcBatch : public QObject {
     void emptyBatchIsInvalidRequest() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        const Reply r = post(server, "[]");
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        const Reply r = post(server, sessionId, "[]");
         QCOMPARE(errorOf(r.body).value("code").toInt(), -32600);
         QVERIFY(!errorOf(r.body).value("message").toString().contains("no error occurred"));
     }
@@ -124,7 +201,9 @@ class TestMcpJsonRpcBatch : public QObject {
         QFETCH(QByteArray, body);
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        QCOMPARE(errorOf(post(server, body).body).value("code").toInt(), -32600);
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        QCOMPARE(errorOf(post(server, sessionId, body).body).value("code").toInt(), -32600);
     }
 
     // More than kMaxBatchSize members is refused as a whole; the limit
@@ -132,23 +211,27 @@ class TestMcpJsonRpcBatch : public QObject {
     void oversizedBatchIsRefused() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
         auto batch = [](int n) {
             QByteArray b = "[";
             for (int i = 0; i < n; ++i)
                 b += (i ? ",1" : "1");
             return b + "]";
         };
-        const Reply over = post(server, batch(mcp::McpServer::kMaxBatchSize + 1));
+        const Reply over = post(server, sessionId, batch(mcp::McpServer::kMaxBatchSize + 1));
         QCOMPARE(errorOf(over.body).value("code").toInt(), -32600);
         QVERIFY(QJsonDocument::fromJson(over.body).isObject());
-        const Reply at = post(server, batch(mcp::McpServer::kMaxBatchSize));
+        const Reply at = post(server, sessionId, batch(mcp::McpServer::kMaxBatchSize));
         QCOMPARE(QJsonDocument::fromJson(at.body).array().size(), mcp::McpServer::kMaxBatchSize);
     }
 
     void initializeCannotBeBatched() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        const Reply r = post(server, "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        const Reply r = post(server, sessionId, "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
                                      "\"params\":{}},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}]");
         const QJsonArray responses = QJsonDocument::fromJson(r.body).array();
         QCOMPARE(responses.size(), 2);
@@ -156,7 +239,7 @@ class TestMcpJsonRpcBatch : public QObject {
         QCOMPARE(responses[0].toObject().value("id").toInt(), 1);
         QVERIFY(responses[1].toObject().contains("result"));
         // As a notification it is dropped without an error entry
-        const Reply n = post(server, "[{\"jsonrpc\":\"2.0\",\"method\":\"initialize\"},"
+        const Reply n = post(server, sessionId, "[{\"jsonrpc\":\"2.0\",\"method\":\"initialize\"},"
                                      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}]");
         const QJsonArray only = QJsonDocument::fromJson(n.body).array();
         QCOMPARE(only.size(), 1);
@@ -168,6 +251,8 @@ class TestMcpJsonRpcBatch : public QObject {
     void stopDuringBatchRunsNoFurtherMember() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
         int handled = 0;
         connect(&server, &mcp::McpServer::requestLog, this, [&](const QString &entry) {
             if (!entry.contains(QStringLiteral("] -> ")))
@@ -175,7 +260,7 @@ class TestMcpJsonRpcBatch : public QObject {
             if (++handled == 1)
                 server.stop();
         });
-        post(server, "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},"
+        post(server, sessionId, "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},"
                      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"},"
                      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}]");
         QCOMPARE(handled, 1);
@@ -185,7 +270,9 @@ class TestMcpJsonRpcBatch : public QObject {
     void invalidJsonIsParseError() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        const Reply r = post(server, R"({"jsonrpc":)");
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        const Reply r = post(server, sessionId, R"({"jsonrpc":)");
         QCOMPARE(errorOf(r.body).value("code").toInt(), -32700);
         QVERIFY(!errorOf(r.body).value("message").toString().contains("no error occurred"));
     }

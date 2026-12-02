@@ -134,8 +134,7 @@ void McpServer::stop() {
             disconnect(socket, &QTcpSocket::readyRead, this, &McpServer::onClientData);
             socket->abort();
         }
-        m_initialized = false;
-        m_sessionId.clear();
+        m_protocolSessions.clear();
         emit stopped();
     }
 }
@@ -312,6 +311,8 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     // Every response to a request that asks to close says so, and the
     // connection is closed once it is written
     auto sendResponse = [&socket, closeAfter = req.wantsClose()](HttpResponse &resp) {
+        if (!socket || socket->state() != QAbstractSocket::ConnectedState)
+            return;
         if (closeAfter)
             resp.headers["Connection"] = "close";
         socket->write(resp.toBytes());
@@ -347,7 +348,8 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         resp.body = QJsonDocument(err).toJson(QJsonDocument::Compact);
         resp.headers["Connection"] = "close";
         sendResponse(resp);
-        socket->disconnectFromHost();
+        if (socket)
+            socket->disconnectFromHost();
     };
     if (!isAllowedHostHeader(req.headers.value("host"))) {
         refuse(403, QStringLiteral("Forbidden"), QStringLiteral("Host must be localhost"));
@@ -363,14 +365,29 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         return;
     }
 
-    // Handle DELETE (session termination)
+    const QString sessionId = req.headers.value("mcp-session-id");
+    const auto rejectMissingSession = [&] {
+        refuse(400, QStringLiteral("Bad Request"), QStringLiteral("Mcp-Session-Id is required"));
+    };
+    const auto rejectUnknownSession = [&] {
+        refuse(404, QStringLiteral("Not Found"), QStringLiteral("MCP protocol session not found"));
+    };
+    if (!sessionId.isEmpty() && !m_protocolSessions.contains(sessionId)) {
+        rejectUnknownSession();
+        return;
+    }
+
+    // DELETE terminates this protocol session, independently of terminal tabs.
     if (req.method == "DELETE") {
+        if (sessionId.isEmpty()) {
+            rejectMissingSession();
+            return;
+        }
+        m_protocolSessions.remove(sessionId);
         HttpResponse resp;
         resp.statusCode = 202;
         resp.statusText = "Accepted";
         sendResponse(resp);
-        m_initialized = false;
-        m_sessionId.clear();
         return;
     }
 
@@ -380,14 +397,17 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     if (req.method == "GET") {
         if (req.headers.value("accept").contains(QLatin1String("text/event-stream"),
                                                  Qt::CaseInsensitive)) {
+            if (sessionId.isEmpty()) {
+                rejectMissingSession();
+                return;
+            }
             HttpResponse resp;
             resp.statusCode = 405;
             resp.statusText = "Method Not Allowed";
             // GET stays allowed: without an event-stream Accept it is
             // the health check
             resp.headers["Allow"] = "GET, POST, DELETE";
-            socket->write(resp.toBytes());
-            socket->flush();
+            sendResponse(resp);
             return;
         }
         HttpResponse resp;
@@ -410,12 +430,12 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
 
     // Answer with a JSON-RPC response: an object, a batch array, or
     // nothing (only notifications), which is 202 Accepted with no body
-    auto respond = [&](const QJsonDocument &rpc) {
+    auto respond = [&](const QJsonDocument &rpc, const QString &newSessionId = {}) {
         HttpResponse resp;
         resp.statusCode = 200;
         resp.headers["Content-Type"] = "application/json";
-        if (!m_sessionId.isEmpty())
-            resp.headers["Mcp-Session-Id"] = m_sessionId;
+        if (!newSessionId.isEmpty())
+            resp.headers["Mcp-Session-Id"] = newSessionId;
         if (!rpc.isNull()) {
             resp.body = rpc.toJson(QJsonDocument::Compact);
         } else {
@@ -428,6 +448,26 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     // Parse JSON-RPC request
     QJsonParseError parseError;
     QJsonDocument doc = QJsonDocument::fromJson(req.body, &parseError);
+    const QJsonObject request = doc.object();
+    const bool initialize = request.value("method").toString() == QLatin1String("initialize");
+    if (sessionId.isEmpty() && !initialize) {
+        rejectMissingSession();
+        return;
+    }
+    if (initialize) {
+        if (!sessionId.isEmpty()) {
+            refuse(400, QStringLiteral("Bad Request"),
+                   QStringLiteral("Omit Mcp-Session-Id to initialize a new session"));
+            return;
+        }
+        const QJsonValue id = request.value("id");
+        if (request.value("jsonrpc").toString() != QLatin1String("2.0") ||
+            (!id.isString() && !id.isDouble())) {
+            respond(QJsonDocument(jsonRpcError(QJsonValue::Null, -32600,
+                "Invalid Request: initialize must be a JSON-RPC request with an id")));
+            return;
+        }
+    }
     if (parseError.error != QJsonParseError::NoError) {
         // QJsonDocument refuses a top-level scalar (1, "x", null) as an
         // illegal value, but that is valid JSON, just not a request
@@ -460,6 +500,10 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         }
         QJsonArray responses;
         for (const QJsonValue &member : doc.array()) {
+            if (!m_protocolSessions.contains(sessionId)) {
+                rejectUnknownSession();
+                return;
+            }
             if (!member.isObject()) {
                 responses.append(jsonRpcError(QJsonValue::Null, -32600,
                                               "Invalid Request: batch member is not an object"));
@@ -502,17 +546,26 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         return;
     }
 
-    QJsonObject rpcResponse = handleJsonRpc(doc.object());
+    QJsonObject rpcResponse = handleJsonRpc(request);
 
     // The client may have disconnected while a tool call was running
     // inside a nested event loop (e.g. run_script, create_session).
-    if (socket.isNull()) {
+    if (socket.isNull() || socket->state() != QAbstractSocket::ConnectedState ||
+        !m_server->isListening()) {
         MCP_LOG("Client disconnected before response could be sent");
         return;
     }
 
     // Only send body if there is a response (notifications have no response)
-    respond(rpcResponse.isEmpty() ? QJsonDocument() : QJsonDocument(rpcResponse));
+    QString newSessionId;
+    if (initialize && rpcResponse.contains("result")) {
+        do {
+            newSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        } while (m_protocolSessions.contains(newSessionId));
+        m_protocolSessions.insert(newSessionId);
+        MCP_LOG("Initialized MCP protocol session");
+    }
+    respond(rpcResponse.isEmpty() ? QJsonDocument() : QJsonDocument(rpcResponse), newSessionId);
 }
 
 QJsonObject McpServer::handleJsonRpc(const QJsonObject &request) {
@@ -536,7 +589,7 @@ QJsonObject McpServer::handleJsonRpc(const QJsonObject &request) {
     }
 
     QJsonObject response;
-    if (method == "initialize")        response = jsonRpcResult(id, handleInitialize(params));
+    if (method == "initialize")        response = jsonRpcResult(id, handleInitialize());
     else if (method == "ping")         response = jsonRpcResult(id, handlePing());
     else if (method == "tools/list")   response = jsonRpcResult(id, handleToolsList(params));
     else if (method == "tools/call") {
@@ -577,12 +630,7 @@ QJsonObject McpServer::handleJsonRpc(const QJsonObject &request) {
     return response;
 }
 
-QJsonObject McpServer::handleInitialize(const QJsonObject &params) {
-    Q_UNUSED(params);
-    m_sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    m_initialized = true;
-    MCP_LOG(QString("Initialized, protocol session: %1").arg(m_sessionId));
-
+QJsonObject McpServer::handleInitialize() {
     QJsonObject capabilities;
     QJsonObject toolsCap;
     toolsCap["listChanged"] = false;

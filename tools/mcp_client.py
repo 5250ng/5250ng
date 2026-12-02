@@ -17,6 +17,7 @@ Usage:
     client.send_keys(session_id, '"WRKACTJOB" ENTER')
 
     client.close_session(session_id)
+    client.close()
 """
 
 from __future__ import annotations
@@ -59,27 +60,49 @@ class Client5250:
         self._request_id += 1
         return self._request_id
 
-    def _rpc(self, method: str, params: dict[str, Any] | None = None) -> Any:
-        """Send a JSON-RPC 2.0 request and return the ``result`` field."""
-        payload = {
-            "jsonrpc": "2.0",
-            "id": self._next_id(),
-            "method": method,
-        }
-        if params is not None:
-            payload["params"] = params
-
-        body = json.dumps(payload).encode()
-        headers = {"Content-Type": "application/json"}
+    def _exchange(self, method: str, body: bytes | None = None) -> tuple[bytes, str | None]:
+        headers = {"Accept": "application/json, text/event-stream"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
         if self._session_id:
             headers["Mcp-Session-Id"] = self._session_id
 
         conn = http.client.HTTPConnection(self._host, self._port)
-        conn.request("POST", self._endpoint, body=body, headers=headers)
-        resp = conn.getresponse()
-        data = resp.read()
-        conn.close()
+        try:
+            conn.request(method, self._endpoint, body=body, headers=headers)
+            response = conn.getresponse()
+            status, reason = response.status, response.reason
+            data = response.read()
+            session_id = response.getheader("Mcp-Session-Id")
+        finally:
+            conn.close()
 
+        if status >= 400:
+            if status == 404:
+                self._session_id = None
+            try:
+                result = json.loads(data)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                result = {}
+            error = result.get("error") if isinstance(result, dict) else None
+            message = error.get("message") if isinstance(error, dict) else error
+            raise McpError(message or f"HTTP {status} {reason}", status)
+        return data, session_id
+
+    def _rpc(
+        self, method: str, params: dict[str, Any] | None = None, *, notification: bool = False
+    ) -> Any:
+        """Send a JSON-RPC 2.0 request and return the ``result`` field."""
+        payload = {
+            "jsonrpc": "2.0",
+            "method": method,
+        }
+        if not notification:
+            payload["id"] = self._next_id()
+        if params is not None:
+            payload["params"] = params
+
+        data, session_id = self._exchange("POST", json.dumps(payload).encode())
         if not data:
             return None
 
@@ -88,6 +111,8 @@ class Client5250:
             err = result["error"]
             raise McpError(err.get("message", str(err)), err.get("code"))
 
+        if method == "initialize":
+            self._session_id = session_id
         return result.get("result")
 
     def _call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> str:
@@ -117,13 +142,24 @@ class Client5250:
 
         Returns the server capability object.
         """
+        self.close()
         result = self._rpc("initialize", {
             "protocolVersion": "2025-03-26",
             "capabilities": {},
             "clientInfo": {"name": "python-5250ng-client", "version": "1.0.0"},
         })
-        self._session_id = None  # will be set from response headers if needed
+        self._rpc("notifications/initialized", notification=True)
         return result
+
+    def close(self) -> None:
+        """Terminate the MCP protocol session. Terminal tabs stay open."""
+        if self._session_id:
+            try:
+                self._exchange("DELETE")
+            except McpError as error:
+                if error.code != 404:
+                    raise
+            self._session_id = None
 
     def ping(self) -> None:
         """Send a ping to verify the server is responsive."""
@@ -488,6 +524,7 @@ if __name__ == "__main__":
 
     if args.list_saved_sessions:
         print(client.list_saved_sessions())
+        client.close()
         sys.exit(0)
 
     try:
@@ -519,4 +556,5 @@ if __name__ == "__main__":
 
     print("[*] Closing session ...")
     client.close_session(session_id)
+    client.close()
     print("[*] Done.")

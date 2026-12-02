@@ -19,6 +19,7 @@
 #include "McpSessionRegistry.h"
 #include "McpToolHandler.h"
 #include <QObject>
+#include <QSet>
 #include <QTcpServer>
 
 namespace ui::widgets { class Q5250ScreenWidget; }
@@ -77,7 +78,7 @@ class McpServer : public QObject {
     void handleHttpRequest(QTcpSocket *socket);
 
     QJsonObject handleJsonRpc(const QJsonObject &request);
-    QJsonObject handleInitialize(const QJsonObject &params);
+    static QJsonObject handleInitialize();
     QJsonObject handleToolsList(const QJsonObject &params);
     QJsonObject handleToolsCall(const QJsonObject &params);
     QJsonObject handlePing();
@@ -88,8 +89,7 @@ class McpServer : public QObject {
     QTcpServer *m_server = nullptr;
     McpSessionRegistry *m_registry = nullptr;
     McpToolHandler *m_toolHandler = nullptr;
-    QString m_sessionId; // JSON-RPC session ID (MCP protocol level)
-    bool m_initialized = false;
+    QSet<QString> m_protocolSessions;
     int m_idleTimeoutMs = 0;
 };
 

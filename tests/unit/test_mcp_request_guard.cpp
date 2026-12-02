@@ -14,11 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-#include "mcp/McpServer.h"
+#include "mcp_test_transport.h"
 #include "mcp/mcp_request_guard.h"
 #include <QApplication>
 #include <QStandardPaths>
-#include <QTcpSocket>
 #include <QtTest/QtTest>
 
 // Web pages must not be able to drive the localhost MCP server, neither by
@@ -92,7 +91,10 @@ class TestMcpRequestGuard : public QObject {
         r = post(server, local + "Content-Type: text/plain\r\n", call);
         QVERIFY2(r.startsWith("HTTP/1.1 415"), r.constData());
 
-        r = post(server, local + "Content-Type: application/json\r\n", call);
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        r = post(server, local + "Content-Type: application/json\r\n"
+                     + mcp_test::sessionHeader(sessionId), call);
         QVERIFY2(r.startsWith("HTTP/1.1 200") && r.contains("\"result\""), r.constData());
     }
 
@@ -101,46 +103,32 @@ class TestMcpRequestGuard : public QObject {
     void getEventStreamIs405() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
-        QByteArray r = send(server, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                                    "Accept: text/event-stream\r\n\r\n");
+        const QByteArray sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        const QByteArray streamRequest =
+            "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n";
+        QByteArray r = mcp_test::send(server, streamRequest + "\r\n");
+        QVERIFY2(r.startsWith("HTTP/1.1 400"), r.constData());
+        r = mcp_test::send(server, streamRequest + mcp_test::sessionHeader("unknown-session") + "\r\n");
+        QVERIFY2(r.startsWith("HTTP/1.1 404"), r.constData());
+        r = mcp_test::send(server, streamRequest + mcp_test::sessionHeader(sessionId)
+                                 + "Connection: close\r\n\r\n");
         QVERIFY2(r.startsWith("HTTP/1.1 405"), r.constData());
         QVERIFY2(r.contains("Allow: GET, POST, DELETE"), r.constData());
-        r = send(server, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                         "Accept: application/json, Text/Event-Stream\r\n\r\n");
+        QVERIFY2(r.contains("Connection: close"), r.constData());
+        r = mcp_test::send(server, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                         "Accept: application/json, Text/Event-Stream\r\n"
+                         + mcp_test::sessionHeader(sessionId) + "\r\n");
         QVERIFY2(r.startsWith("HTTP/1.1 405"), r.constData());
-        r = send(server, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\n\r\n");
+        r = mcp_test::send(server, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                                 "Accept: application/json\r\n\r\n");
         QVERIFY2(r.startsWith("HTTP/1.1 200") && r.contains("\"status\":\"ok\""), r.constData());
     }
 
   private:
     static QByteArray post(mcp::McpServer &server, const QByteArray &headers, const QByteArray &body) {
-        return send(server, "POST /mcp HTTP/1.1\r\n" + headers + "Content-Length: "
-                                + QByteArray::number(body.size()) + "\r\n\r\n" + body);
-    }
-
-    // Send one raw request and read the response (headers plus a body of
-    // its Content-Length)
-    static QByteArray send(mcp::McpServer &server, const QByteArray &request) {
-        QTcpSocket client;
-        client.connectToHost(QHostAddress::LocalHost, server.port());
-        if (!client.waitForConnected(5000))
-            return QByteArray();
-        client.write(request);
-        QByteArray reply;
-        QElapsedTimer t;
-        t.start();
-        while (t.elapsed() < 3000) {
-            QTest::qWait(20);
-            reply += client.readAll();
-            const int end = reply.indexOf("\r\n\r\n");
-            if (end >= 0) {
-                const int lenPos = reply.indexOf("Content-Length: ");
-                const int len = lenPos >= 0 ? reply.mid(lenPos + 16, reply.indexOf("\r\n", lenPos) - lenPos - 16).toInt() : 0;
-                if (reply.size() >= end + 4 + len)
-                    break;
-            }
-        }
-        return reply;
+        return mcp_test::send(server, "POST /mcp HTTP/1.1\r\n" + headers + "Content-Length: "
+                                 + QByteArray::number(body.size()) + "\r\n\r\n" + body);
     }
 };
 
