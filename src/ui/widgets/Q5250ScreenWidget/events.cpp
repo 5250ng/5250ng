@@ -50,8 +50,8 @@ bool Q5250ScreenWidget::event(QEvent *ev) {
     // screen has focus and would act on it: accepting the override keeps
     // window and menu shortcuts (F11 Full Screen, ...) from taking it first.
     // Only explicit bindings count, so a modified F-key that merely follows
-    // its base key (Ctrl+F6 switches tabs) is left to the window, and a
-    // locked or read-only screen, which would drop the key, leaves it too.
+    // its base key (Ctrl+F6 switches tabs) stays with the window. A locked
+    // or read-only screen can still handle an available local Print.
     if (ev->type() == QEvent::ShortcutOverride) {
         const auto *ke = static_cast<QKeyEvent *>(ev);
         const auto chord = core::KeyChord::fromEvent(*ke);
@@ -64,12 +64,19 @@ bool Q5250ScreenWidget::event(QEvent *ev) {
             return true;
         }
     }
-    // Intercept Tab/Backtab before Qt's focus-chain machinery consumes them.
-    // QWidget::event() normally converts these into focus-next/focus-prev and
-    // never calls keyPressEvent, so we must catch them here.
     if (ev->type() == QEvent::KeyPress) {
+        auto *ke = static_cast<QKeyEvent *>(ev);
+        const auto chord = core::KeyChord::fromEvent(*ke);
+        if (!chord.isControlTap()) {
+            m_modifierTap = {};
+            if (handleLocalPrint(*ke, core::KeyboardMapping::instance().lookup(chord))) {
+                ev->accept();
+                return true;
+            }
+        }
+
+        // Qt would use Tab and Backtab to move focus before keyPressEvent.
         if (m_readOnly && !m_mcpInjecting) return QWidget::event(ev);
-        QKeyEvent *ke = static_cast<QKeyEvent *>(ev);
         if (ke->key() == Qt::Key_Tab || ke->key() == Qt::Key_Backtab) {
             keyPressEvent(ke);
             return true;
@@ -114,14 +121,6 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
         event->ignore();
         return;
     }
-    m_modifierTap = {};
-
-    auto mapped = core::KeyboardMapping::instance().lookup(chord);
-    if (handleLocalPrint(*event, mapped)) {
-        event->accept();
-        return;
-    }
-
     // A past screen in history view is read-only: a key returns to the live
     // screen instead of acting on a screen the host is no longer showing.
     // Modifiers alone (the start of Ctrl+C or an Alt menu chord) and Copy,
@@ -164,6 +163,7 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
     }
 
     const auto mods = chord.modifiers;
+    auto mapped = core::KeyboardMapping::instance().lookup(chord);
     // Qt also calls Shift+Insert Paste on some platforms. Honor the 5250 Dup
     // binding on that alternate chord and keep the standard Paste key.
     const bool dupOnShiftInsert = event->key() == Qt::Key_Insert && mods == Qt::ShiftModifier

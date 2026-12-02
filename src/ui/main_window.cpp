@@ -1037,15 +1037,22 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Match & Replace rules saved with the session (#462)
     applySavedMatchReplace(session);
 
-    session->displayWidget->setLocalPrintHandler([this, session](bool activate) {
-        if (session != m_sessions.value(m_activeIndex))
+    auto *display = session->displayWidget;
+    display->setLocalPrintHandler([this, display](bool activate) {
+        const auto *current = m_sessions.value(m_activeIndex);
+        if (!current || current->displayWidget != display)
             return false;
         using State = tn5250::client::TN5250Client::ConnectionState;
-        const auto state = session->connectionStatus->state();
-        if (!session->config.isReplay() && state != State::Disconnected && state != State::Error)
+        const auto state = current->connectionStatus->state();
+        if (!current->config.isReplay() && state != State::Disconnected && state != State::Error)
             return false;
-        if (activate)
-            onPrintScreen();
+        if (activate) {
+            // Let the key event finish before the printer dialog starts its event loop.
+            QTimer::singleShot(0, display, [this, display] {
+                if (m_displayWidget == display && !QApplication::activeModalWidget())
+                    onPrintScreen();
+            });
+        }
         return true;
     });
 

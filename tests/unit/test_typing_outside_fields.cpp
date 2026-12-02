@@ -272,8 +272,12 @@ class TestTypingOutsideFields : public QObject {
         const auto restore = qScopeGuard([&] { mapping.replaceAllBindings(old); });
         mapping.setBinding({Qt::Key_5, Qt::KeypadModifier}, MappedAction::Print);
         mapping.setBinding({Qt::Key_F6, Qt::ControlModifier}, MappedAction::Print);
+        mapping.setBinding({Qt::Key_Tab, Qt::NoModifier}, MappedAction::Print);
 
-        Q5250ScreenWidget widget;
+        class FocusTraversingScreen : public Q5250ScreenWidget {
+          protected:
+            bool focusNextPrevChild(bool) override { return true; }
+        } widget;
         widget.setReadOnly(true);
         int prints = 0;
         bool local = true;
@@ -296,12 +300,14 @@ class TestTypingOutsideFields : public QObject {
         QSpontaneKeyEvent::setSpontaneous(&repeated);
         qApp->notify(&widget, &repeated);
         QCOMPARE(prints, 1);
+        QTest::keyPress(&widget, Qt::Key_Tab);
+        QCOMPARE(prints, 2);
         QCOMPARE(sent.count(), 0);
 
         widget.setReadOnly(false);
         local = false;
         QTest::keyPress(&widget, Qt::Key_5, Qt::KeypadModifier);
-        QCOMPARE(prints, 1);
+        QCOMPARE(prints, 2);
         QCOMPARE(sent.count(), 1);
         QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray::fromHex("0101f6"));
     }
