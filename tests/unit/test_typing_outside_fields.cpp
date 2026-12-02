@@ -148,6 +148,30 @@ class TestTypingOutsideFields : public QObject {
         QCOMPARE(buf->character(3, 12), uint8_t(0x40));
     }
 
+    void hexRejectsRestrictedFieldsAndFF() {
+        using core::MappedAction;
+        Q5250ScreenWidget widget;
+        auto *buf = widget.screenBuffer();
+        buf->setField(3, 10, 4, false);
+        widget.moveCursor(3, 10);
+        for (const uint8_t shift : {1, 3, 5, 6, 7}) {
+            buf->setFieldFFW(3, 10, uint8_t(0x40 | shift), 0x00);
+            widget.dispatchMappedAction(MappedAction::HexInput);
+            widget.dispatchCharacter('F');
+            widget.dispatchCharacter('1');
+            QCOMPARE(widget.operatorErrorCode(), 23);
+            QCOMPARE(buf->character(3, 10), uint8_t(0x40));
+            QCOMPARE(buf->cursorPosition(), QPoint(10, 3));
+            widget.dispatchMappedAction(MappedAction::Reset);
+        }
+        buf->setFieldFFW(3, 10, 0x40, 0x00);
+        widget.dispatchMappedAction(MappedAction::HexInput);
+        widget.dispatchCharacter('F');
+        widget.dispatchCharacter('F');
+        QCOMPARE(widget.operatorErrorCode(), 23);
+        QCOMPARE(buf->character(3, 10), uint8_t(0x40));
+    }
+
     void cursorSelectNewLineAndRecordRequests() {
         using core::MappedAction;
         Q5250ScreenWidget widget;
@@ -174,10 +198,12 @@ class TestTypingOutsideFields : public QObject {
         QSignalSpy testRequest(&widget, &Q5250ScreenWidget::testRequestRequested);
         widget.dispatchMappedAction(MappedAction::TestRequest);
         QCOMPARE(testRequest.count(), 1);
+        buf->setFieldFFW(3, 20, 0x40, 0x08);
+        buf->markFieldModified(3, 10);
         QSignalSpy sent(&widget, &Q5250ScreenWidget::inputReady);
         widget.dispatchMappedAction(MappedAction::RecordBackspace);
         QCOMPARE(sent.count(), 1);
-        QCOMPARE(static_cast<uint8_t>(sent.at(0).at(0).toByteArray().at(2)), uint8_t(0xF8));
+        QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray::fromHex("070df8"));
     }
 
     void physicalControlTapWaitsForRelease() {

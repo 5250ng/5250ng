@@ -755,7 +755,8 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
 
         // Right-adjust the current field before sending (per spec)
         QPoint cursor = m_screenBuffer->cursorPosition();
-        rightAdjustField(cursor.y(), cursor.x());
+        if (firstByte != 0xF8) // Record Backspace only sends the cursor and AID.
+            rightAdjustField(cursor.y(), cursor.x());
 
         // AID key: build field response and send to host
         QByteArray aidResponse = buildAIDResponse(firstByte);
@@ -777,7 +778,8 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
     } else {
         if (m_keyboardState == KeyboardState::ErrorLocked)
             return;
-        if (m_hexDigitsRemaining > 0) {
+        const bool enteringHex = m_hexDigitsRemaining > 0;
+        if (enteringHex) {
             const QChar digit = m_codePage.toUnicode(firstByte).toUpper();
             const int code = digit.unicode();
             const int value = code >= '0' && code <= '9' ? code - '0'
@@ -790,8 +792,8 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
             m_hexByte = static_cast<uint8_t>((m_hexByte << 4) | value);
             if (--m_hexDigitsRemaining > 0)
                 return;
-            // Keep presentation orders and unnegotiated shift codes out of fields.
-            if (m_hexByte < 0x40) {
+            // The Functions Reference permits keyboard hex values 40 through FE.
+            if (m_hexByte < 0x40 || m_hexByte == 0xFF) {
                 raiseOperatorError(OperatorError::InvalidHex);
                 return;
             }
@@ -808,6 +810,11 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         }
 
         ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
+        // Hex entry is limited to alpha, numeric, and Katakana shift fields.
+        if (enteringHex && field.shiftType != 0 && field.shiftType != 2 && field.shiftType != 4) {
+            raiseOperatorError(OperatorError::InvalidHex);
+            return;
+        }
         if (field.fieldExitReq && cursor == m_pendingFieldExit) {
             raiseOperatorError(OperatorError::FieldExitRequired);
             return;
@@ -1122,7 +1129,8 @@ void Q5250ScreenWidget::sendAutoEnter() {
 }
 
 bool Q5250ScreenWidget::aidSendsNoFieldData(const uint8_t mask[3], uint8_t aidByte) {
-    if (aidByte == 0xBD || aidByte == 0xF3 || aidByte == 0xF6) // Clear, Help, Print
+    if (aidByte == 0xBD || aidByte == 0xF3 || aidByte == 0xF6 || aidByte == 0xF8)
+        // Clear, Help, Print, Record Backspace
         return true;
     int pf = 0;
     if (aidByte >= 0x31 && aidByte <= 0x3C)
