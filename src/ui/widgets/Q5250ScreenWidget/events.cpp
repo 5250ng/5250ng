@@ -1331,6 +1331,10 @@ void Q5250ScreenWidget::writeSign(const ScreenBuffer::Field &field, uint8_t sign
 }
 
 bool Q5250ScreenWidget::finishFieldInput(const ScreenBuffer::Field &field, const QPoint &cursor) {
+    if (field.mandatoryEnter && !field.modified) {
+        raiseOperatorError(OperatorError::MandatoryEnterExit);
+        return false;
+    }
     const QPoint start(field.startCol, field.startRow);
     const bool mustBeFull = field.rightAdjust == 7 && cursor != start;
     if (mustBeFull) {

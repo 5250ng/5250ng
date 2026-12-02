@@ -130,6 +130,30 @@ class TestAutoEnterAid : public QObject {
         QCOMPARE(sent.at(0).at(0).toByteArray().size(), 3);
     }
 
+    void fieldExitCannotSatisfyMandatoryEntryWithoutInput_data() {
+        QTest::addColumn<int>("action");
+        QTest::newRow("FieldExit") << int(core::MappedAction::FieldExit);
+        QTest::newRow("FieldPlus") << int(core::MappedAction::FieldPlus);
+        QTest::newRow("FieldMinus") << int(core::MappedAction::FieldMinus);
+    }
+
+    void fieldExitCannotSatisfyMandatoryEntryWithoutInput() {
+        QFETCH(int, action);
+        auto *screen = m_widget->screenBuffer();
+        screen->setFieldFFW(4, 19, 0x40, 0x08);
+        screen->setCursorPosition(4, 19);
+        QSignalSpy sent(m_widget, &Q5250ScreenWidget::inputReady);
+        m_widget->dispatchMappedAction(static_cast<core::MappedAction>(action));
+        QCOMPARE(m_widget->operatorErrorCode(), 21);
+        QCOMPARE(screen->cursorPosition(), QPoint(19, 4));
+        QVERIFY(!screen->getField(4, 19).modified);
+
+        m_widget->dispatchMappedAction(core::MappedAction::Reset);
+        m_widget->dispatchMappedAction(core::MappedAction::Enter);
+        QCOMPARE(m_widget->operatorErrorCode(), 7);
+        QCOMPARE(sent.count(), 0);
+    }
+
     void clearHelpAndPrintSkipMandatoryEntry_data() {
         QTest::addColumn<int>("action");
         QTest::newRow("Clear") << int(core::MappedAction::Clear);

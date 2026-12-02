@@ -322,6 +322,7 @@ class Q5250ScreenWidget : public QWidget {
         InsertFull = 12,
         MandatoryFillExit = 17,
         FieldExitRequired = 18,
+        MandatoryEnterExit = 21,
         DigitsOnly = 24
     };
     void raiseOperatorError(OperatorError error);
