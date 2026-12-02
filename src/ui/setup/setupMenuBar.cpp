@@ -16,7 +16,9 @@
 
 #include "../main_window.h"
 #include "logger/logger.h"
+#include <QActionGroup>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -40,18 +42,6 @@ void MainWindow::setupMenuBar() {
 
     // File menu
     QMenu *fileMenu = bar->addMenu("&File");
-    m_connectAction =
-        fileMenu->addAction("&Connect...", this, &MainWindow::onConnect);
-    m_connectAction->setShortcut(QKeySequence::New);
-    m_disconnectAction =
-        fileMenu->addAction("&Disconnect", this, &MainWindow::onDisconnect);
-    m_disconnectAction->setEnabled(false);
-    m_reconnectAction =
-        fileMenu->addAction("&Reconnect", this, &MainWindow::onReconnect);
-    m_reconnectAction->setEnabled(false);
-    fileMenu->addSeparator();
-    fileMenu->addAction("Replay Session from &PCAP...", this, &MainWindow::onReplayPcap);
-    fileMenu->addSeparator();
     QAction *settingsAction =
         fileMenu->addAction("&Settings...", this, &MainWindow::onOpenSettings);
     settingsAction->setMenuRole(QAction::PreferencesRole);
@@ -61,19 +51,15 @@ void MainWindow::setupMenuBar() {
     m_mcpEnableAction = mcpMenu->addAction("&Enabled", this, &MainWindow::onMcpToggleEnabled);
     m_mcpEnableAction->setCheckable(true);
     m_mcpEnableAction->setChecked(false); // Updated in MainWindow constructor after config load
-    m_mcpReadOnlyAction = mcpMenu->addAction("&Read-Only Screen", this, [this]() {
-        if (m_displayWidget) {
-            bool readOnly = !m_displayWidget->isReadOnly();
-            m_displayWidget->setReadOnly(readOnly);
-            m_mcpReadOnlyAction->setChecked(readOnly);
-        }
-    });
-    m_mcpReadOnlyAction->setCheckable(true);
-    m_mcpReadOnlyAction->setChecked(false);
-    mcpMenu->addSeparator();
     mcpMenu->addAction("Show &Logs...", this, &MainWindow::onMcpShowLogs);
     fileMenu->addSeparator();
-    m_exitAction = fileMenu->addAction("E&xit", this, &QWidget::close);
+    m_exitAction = fileMenu->addAction("E&xit", this, [this] {
+        // Prompt for connected sessions and unsaved scripts before Qt closes
+        // remaining windows. A declined close keeps the whole app open.
+        if (close()) {
+            QCoreApplication::quit();
+        }
+    });
     m_exitAction->setMenuRole(QAction::QuitRole);
     m_exitAction->setShortcut(QKeySequence::Quit);
 
@@ -105,12 +91,33 @@ void MainWindow::setupMenuBar() {
 
     // Session menu
     QMenu *sessionMenu = bar->addMenu("&Session");
-    QAction *newSessionAction =
-        sessionMenu->addAction("&New", this, &MainWindow::onNewSession);
-    newSessionAction->setShortcut(QKeySequence::AddTab);
+    QAction *connectAction = sessionMenu->addAction("&Connect...", this, &MainWindow::onConnect);
+    auto connectShortcuts = QKeySequence::keyBindings(QKeySequence::New);
+    connectShortcuts.append(QKeySequence::keyBindings(QKeySequence::AddTab));
+    connectAction->setShortcuts(connectShortcuts);
+    sessionMenu->addAction("Edit Saved &Sessions...", this, &MainWindow::onEditSavedSessions);
+    sessionMenu->addAction("Replay Session from &PCAP...", this, &MainWindow::onReplayPcap);
+    sessionMenu->addSeparator();
+    m_disconnectAction =
+        sessionMenu->addAction("&Disconnect", this, &MainWindow::onDisconnect);
+    m_disconnectAction->setEnabled(false);
+    m_reconnectAction =
+        sessionMenu->addAction("&Reconnect", this, &MainWindow::onReconnect);
+    m_reconnectAction->setEnabled(false);
     m_duplicateAction =
         sessionMenu->addAction("&Duplicate Session", this, &MainWindow::onDuplicateSession);
     m_duplicateAction->setEnabled(false);
+    m_mcpReadOnlyAction = sessionMenu->addAction("&Read-Only Screen", this, [this]() {
+        if (m_displayWidget) {
+            bool readOnly = !m_displayWidget->isReadOnly();
+            m_displayWidget->setReadOnly(readOnly);
+            m_mcpReadOnlyAction->setChecked(readOnly);
+            persistViewOption(&session::SessionViewOptions::readOnly, readOnly);
+        }
+    });
+    m_mcpReadOnlyAction->setCheckable(true);
+    m_mcpReadOnlyAction->setEnabled(false);
+    sessionMenu->addSeparator();
     m_saveSessionAction =
         sessionMenu->addAction("&Save Session", this, &MainWindow::onSaveSession);
     m_saveSessionAction->setEnabled(false);
@@ -155,13 +162,20 @@ void MainWindow::setupMenuBar() {
     m_terminalZoomOutAction = addZoomAction(tr("Zoom &Out"), "terminalZoomOut", -1);
     m_terminalZoomResetAction = addZoomAction(tr("&Reset Zoom"), "terminalZoomReset", 0);
     viewMenu->addSeparator();
+    setupKeypadBar(viewMenu);
     m_agentPanelAction = viewMenu->addAction("&Agent Panel", this, &MainWindow::onToggleAgentPanel);
     m_agentPanelAction->setCheckable(true);
     m_agentPanelAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A));
     viewMenu->addSeparator();
-    viewMenu->addAction("History &Back", this, &MainWindow::onHistoryBack);
-    viewMenu->addAction("History &Forward", this, &MainWindow::onHistoryForward);
-    viewMenu->addAction("&Exit History", this, &MainWindow::onHistoryExit);
+    m_historyBackAction = viewMenu->addAction("History &Back", this, &MainWindow::onHistoryBack);
+    m_historyBackAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_PageUp));
+    m_historyBackAction->setEnabled(false);
+    m_historyForwardAction = viewMenu->addAction("History &Forward", this, &MainWindow::onHistoryForward);
+    m_historyForwardAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_PageDown));
+    m_historyForwardAction->setEnabled(false);
+    m_historyExitAction = viewMenu->addAction("&Exit History", this, &MainWindow::onHistoryExit);
+    m_historyExitAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_H));
+    m_historyExitAction->setEnabled(false);
     m_historyExportAction = viewMenu->addAction("Export History...", this, &MainWindow::onExportHistory);
     m_historyExportAction->setEnabled(false);
     m_historyImportAction = viewMenu->addAction("Import History...", this, &MainWindow::onImportHistory);
@@ -189,6 +203,24 @@ void MainWindow::setupMenuBar() {
     m_cursorRulesAction->setCheckable(true);
     m_sessionLoggingAction = toolsMenu->addAction("Session &Logging", this, &MainWindow::onToggleSessionLogging);
     m_sessionLoggingAction->setCheckable(true);
+    auto *logDetail = toolsMenu->addMenu(tr("Session Log Detail"));
+    auto *logModes = new QActionGroup(logDetail);
+    using Log = core::SessionLogger;
+    const int stored = QSettings().value(Log::kVerbositySetting, Log::ScreensAndKeys).toInt();
+    const int selected = stored >= Log::ScreensOnly && stored <= Log::FullProtocol
+        ? stored : Log::ScreensAndKeys;
+    auto addLogMode = [&](const QString &label, Log::Verbosity level) {
+        QAction *mode = logDetail->addAction(label);
+        mode->setCheckable(true);
+        logModes->addAction(mode);
+        mode->setChecked(level == selected);
+        connect(mode, &QAction::triggered, this, [level]() {
+            QSettings().setValue(Log::kVerbositySetting, int(level));
+        });
+    };
+    addLogMode(tr("Screens"), Log::ScreensOnly);
+    addLogMode(tr("Screens and keys"), Log::ScreensAndKeys);
+    addLogMode(tr("Screens, keys and protocol sizes"), Log::FullProtocol);
     toolsMenu->addSeparator();
     m_virtualKeyboardAction = toolsMenu->addAction("Virtual &Keyboard",
         this, &MainWindow::onToggleVirtualKeyboard);

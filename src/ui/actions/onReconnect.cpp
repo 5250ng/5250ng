@@ -43,6 +43,15 @@ void MainWindow::onReconnect() {
         reopen.logPath = s->sessionLogger->filePath();
         reopen.logVerbosity = s->sessionLogger->verbosity();
     }
+    if (auto *display = s->displayWidget) {
+        reopen.readOnly = display->isReadOnly();
+        reopen.hotspots = display->hotspotsEnabled();
+        reopen.cursorRules = display->showCursorRules();
+        reopen.fieldProtection = display->showFieldProtection();
+        reopen.inputFields = display->showInputFields();
+        reopen.cellGrid = display->showCellGrid();
+        reopen.history = *display->screenHistory();
+    }
     if (auto *panel = s->agentPanel) {
         reopen.agentPanel = panel;
         reopen.agentPanelVisible = !panel->isHidden();

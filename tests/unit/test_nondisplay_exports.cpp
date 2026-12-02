@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/ebcdic.h"
+#include "logger/logger.h"
 #include "mcp/McpSessionRegistry.h"
 #include "mcp/McpToolHandler.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
@@ -23,6 +24,8 @@
 #include <QClipboard>
 #include <QJsonArray>
 #include <QMouseEvent>
+#include <QKeyEvent>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
 
@@ -46,6 +49,7 @@ class TestNonDisplayExports : public QObject {
     void testHostStillGetsFieldData();
     void testClipboardExportsBlankNonDisplayCells();
     void testWordAndSingleCellSelection();
+    void typedSecretIsAbsentFromDiagnostics();
 
   private:
     QString call(const QString &tool, QJsonObject args);
@@ -184,6 +188,23 @@ void TestNonDisplayExports::testWordAndSingleCellSelection() {
     QTest::mouseRelease(m_widget, Qt::LeftButton, Qt::AltModifier, to);
     m_widget->copySelection();
     QCOMPARE(clipboard->text(), QStringLiteral("Pa"));
+}
+
+void TestNonDisplayExports::typedSecretIsAbsentFromDiagnostics() {
+    auto *log = logger::Logger::instance();
+    const auto previousLevel = log->logLevel();
+    const auto restoreLevel = qScopeGuard([&] { log->setLogLevel(previousLevel); });
+    log->setLogLevel(logger::LogLevel::Debug);
+    m_widget->moveCursor(4, 20);
+    m_widget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+    const QString secret = QStringLiteral("mockinput");
+    QKeyEvent key(QEvent::KeyPress, Qt::Key_M, Qt::NoModifier, secret);
+    QCoreApplication::sendEvent(m_widget, &key);
+
+    const QString diagnostics = log->recentLogs().join('\n');
+    QVERIFY(diagnostics.contains(QStringLiteral("character input length=9")));
+    QVERIFY(!diagnostics.contains(secret));
+    QVERIFY(!diagnostics.contains(QStringLiteral("key=0x4d")));
 }
 
 QTEST_MAIN(TestNonDisplayExports)

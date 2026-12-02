@@ -74,9 +74,6 @@ QList<session::SessionConfig> McpToolHandler::mcpAllowedSavedSessions() const {
 void McpToolHandler::onSessionCreated(const QString &sessionId,
                                       ui::widgets::Q5250ScreenWidget *widget) {
     m_registry->setDisplayWidget(sessionId, widget);
-    if (sessionId == m_pendingSessionId) {
-        m_sessionCreated = true;
-    }
 }
 
 QJsonObject McpToolHandler::makeResult(const QString &text, bool isError) const {
@@ -198,7 +195,8 @@ QJsonArray McpToolHandler::listTools() const {
 // Tool dispatch
 // ---------------------------------------------------------------------------
 
-QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arguments) {
+QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arguments,
+                                    QObject *requestContext, DeferredResult deferredResult) {
     MCP_LOG(QString("Tool call: %1").arg(name));
 
     // Per-session busy guard: only reject calls that target a session
@@ -214,7 +212,8 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     }
 
     // Session lifecycle
-    if (name == agent::kToolCreateSession)    return handleCreateSession(arguments);
+    if (name == agent::kToolCreateSession)
+        return handleCreateSession(arguments, requestContext, std::move(deferredResult));
     if (name == agent::kToolCloseSession)     return handleCloseSession(arguments);
     if (name == agent::kToolListSavedSessions) return handleListSavedSessions();
     if (name == agent::kToolListSessions)     return handleListSessions();
@@ -299,13 +298,23 @@ ui::widgets::Q5250ScreenWidget *McpToolHandler::resolveSession(
 // Session lifecycle tools
 // ---------------------------------------------------------------------------
 
-QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args) {
+QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, QObject *requestContext,
+                                               DeferredResult deferredResult) {
     QString hostname = args.value("hostname").toString();
     QString profile = args.value("profile").toString();
     if (!hostname.isEmpty() && !profile.isEmpty())
         return makeResult("Pass either hostname or profile, not both.", true);
     if (hostname.isEmpty() && profile.isEmpty())
         return makeResult("No hostname provided.", true);
+
+    const QJsonValue wait = args.value("await_ready_seconds");
+    const int waitSeconds = wait.isUndefined() ? 0 : wait.toInt(-1);
+    if (waitSeconds < 0 || waitSeconds > agent::kMaxCreateSessionWaitSeconds) {
+        return makeResult(QString("await_ready_seconds must be an integer between 0 and %1.")
+                              .arg(agent::kMaxCreateSessionWaitSeconds), true);
+    }
+    if (waitSeconds > 0 && (!requestContext || !deferredResult))
+        return makeResult("A request context is required to wait for connection readiness.", true);
 
     session::SessionConfig config;
     if (!profile.isEmpty()) {
@@ -341,55 +350,144 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args) {
     MCP_LOG(QString("Creating session to %1:%2 (TLS=%3, device=%4)")
                 .arg(hostname).arg(port).arg(useTLS).arg(deviceType));
 
-    // Generate session ID
-    QString sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
-    // Register session (widget will be set later via onSessionCreated)
-    McpSessionInfo info;
-    info.sessionId = sessionId;
-    info.hostname = hostname;
-    info.port = port;
-    info.useTLS = useTLS;
-    m_registry->addSession(info);
+    const auto startSession = [this, sessionId, config, savedProfile = !profile.isEmpty()] {
+        McpSessionInfo info;
+        info.sessionId = sessionId;
+        info.hostname = config.hostname();
+        info.port = config.port();
+        info.useTLS = config.useTLS();
+        m_registry->addSession(info);
+        // Keep a saved session's credentials for login in-process.
+        if (savedProfile && !config.password().isEmpty())
+            m_savedCredentials.insert(sessionId, {config.username(), config.password()});
+        emit createSessionRequested(sessionId, config);
+    };
 
-    // Set up wait for session creation. Mark this session as busy to reject
-    // reentrant tool calls targeting it during the event loop.
-    m_busySessions.insert(sessionId);
-    m_pendingSessionId = sessionId;
-    m_sessionCreated = false;
+    if (waitSeconds > 0) {
+        auto *timer = new QTimer(requestContext);
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+        const auto finish = [this, timer, requestContext, sessionId,
+                             callback = std::move(deferredResult)](bool expired) {
+            if (timer->property("finished").toBool())
+                return;
+            const auto info = m_registry->session(sessionId);
+            if (!expired && !info.sessionId.isEmpty() &&
+                (!info.displayWidget ||
+                 (info.state != McpConnectionState::Ready && info.connectionError.isEmpty())))
+                return;
 
-    QEventLoop loop;
-    QTimer::singleShot(15000, &loop, [&]() { loop.quit(); });
-
-    // Keep a saved session's credentials for login; they stay in-process.
-    if (!profile.isEmpty() && !config.password().isEmpty())
-        m_savedCredentials.insert(sessionId, {config.username(), config.password()});
-
-    // Emit the request — MainWindow creates the tab synchronously on the
-    // same thread, which calls onSessionCreated() before we reach loop.exec()
-    emit createSessionRequested(sessionId, config);
-
-    if (!m_sessionCreated)
-        loop.exec();
-
-    m_pendingSessionId.clear();
-    m_busySessions.remove(sessionId);
-
-    if (!m_sessionCreated) {
-        MCP_ERROR(QString("Session creation timed out for %1:%2").arg(hostname).arg(port));
-        m_registry->removeSession(sessionId);
-        return makeResult("Session creation timed out.", true);
+            timer->setProperty("finished", true);
+            timer->stop();
+            timer->deleteLater();
+            const auto result = createSessionResult(sessionId, info, true, expired);
+            if (expired && !info.displayWidget)
+                m_registry->removeSession(sessionId);
+            // The caller records the pending response after returning from
+            // this method. Queue completion even when the host is ready now.
+            const QPointer<QObject> request(requestContext);
+            QMetaObject::invokeMethod(this, [request, callback, result] {
+                if (request)
+                    callback(result);
+            }, Qt::QueuedConnection);
+        };
+        const auto sessionChanged = [sessionId, finish](const QString &changedSessionId) {
+            if (changedSessionId == sessionId)
+                finish(false);
+        };
+        connect(m_registry, &McpSessionRegistry::sessionChanged, timer, sessionChanged);
+        connect(m_registry, &McpSessionRegistry::sessionRemoved, timer, sessionChanged);
+        connect(timer, &QTimer::timeout, timer, [finish] { finish(true); });
+        timer->start(waitSeconds * 1000);
+        QMetaObject::invokeMethod(timer, [timer, startSession] {
+            if (!timer->property("finished").toBool())
+                startSession();
+        }, Qt::QueuedConnection);
+        return {};
     }
 
-    MCP_LOG(QString("Session created: %1 -> %2:%3").arg(sessionId, hostname).arg(port));
-    // The tab exists now, but its connection is still being opened: say
-    // so instead of claiming a connection that may never succeed
-    return makeResult(QString("session_id: %1\nConnecting to %2:%3. The connection is opened in "
-                              "the background: poll read_screen until the host's screen "
-                              "appears (it is blank until then). If list_sessions still "
-                              "shows connected: no after a few seconds, the connection "
-                              "failed.")
-                          .arg(sessionId, hostname).arg(port));
+    // MainWindow opens the tab synchronously. Retain the creation deadline
+    // for queued consumers, while leaving connection progress to the worker.
+    QEventLoop loop;
+    const auto tabChanged = [this, &loop, &sessionId](const QString &changedSessionId) {
+        if (changedSessionId != sessionId)
+            return;
+        const auto pending = m_registry->session(sessionId);
+        if (pending.sessionId.isEmpty() || pending.displayWidget)
+            loop.quit();
+    };
+    connect(m_registry, &McpSessionRegistry::sessionChanged, &loop, tabChanged);
+    connect(m_registry, &McpSessionRegistry::sessionRemoved, &loop, tabChanged);
+    QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+    m_busySessions.insert(sessionId);
+    startSession();
+    const auto sessionPending = m_registry->session(sessionId);
+    if (!sessionPending.sessionId.isEmpty() && !sessionPending.displayWidget)
+        loop.exec();
+    m_busySessions.remove(sessionId);
+
+    const auto created = m_registry->session(sessionId);
+    if (!created.displayWidget) {
+        MCP_ERROR(QString("Session creation timed out for %1:%2").arg(hostname).arg(port));
+        m_registry->removeSession(sessionId);
+    }
+    return createSessionResult(sessionId, created, false, !created.displayWidget);
+}
+
+static QJsonObject connectionDetails(const McpSessionInfo &info) {
+    QJsonObject details{{"session_id", info.sessionId},
+                        {"hostname", info.hostname},
+                        {"port", info.port},
+                        {"tls", info.useTLS},
+                        {"state", connectionStateName(info.state)},
+                        {"ready", info.state == McpConnectionState::Ready}};
+    if (!info.connectionError.isEmpty())
+        details["error"] = info.connectionError;
+    return details;
+}
+
+QJsonObject McpToolHandler::createSessionResult(const QString &sessionId, const McpSessionInfo &info,
+                                               bool waitRequested, bool expired) const {
+    QJsonObject details = connectionDetails(info);
+    QString text = QString("session_id: %1\n").arg(sessionId);
+    QString status;
+    bool isError = false;
+    if (info.sessionId.isEmpty()) {
+        status = "closed";
+        details = {{"session_id", sessionId}, {"ready", false}, {"error", "Session tab was closed."}};
+        text += details.value("error").toString();
+        isError = true;
+    } else if (!info.displayWidget) {
+        status = "failed";
+        details["error"] = "Session creation timed out.";
+        text += details.value("error").toString();
+        isError = true;
+    } else if (info.state == McpConnectionState::Ready) {
+        status = "ready";
+        text += QString("Connected to %1:%2. TN5250 negotiation finished.")
+                    .arg(info.hostname).arg(info.port);
+    } else if (info.state == McpConnectionState::Failed || info.state == McpConnectionState::Disconnected) {
+        status = connectionStateName(info.state);
+        const QString error = info.connectionError.isEmpty()
+            ? QStringLiteral("The connection ended before becoming ready.") : info.connectionError;
+        details["error"] = error;
+        text += error;
+        isError = waitRequested;
+    } else if (expired) {
+        status = "timeout";
+        text += "The connection is still opening. Check list_sessions for its current state.";
+    } else {
+        status = "connecting";
+        text += QString("Connecting to %1:%2 in the background. Check list_sessions for its "
+                        "current state and read_screen for the host's screen.")
+                    .arg(info.hostname).arg(info.port);
+    }
+    details["status"] = status;
+    auto result = makeResult(text, isError);
+    result["_meta"] = QJsonObject{{"5250ng/connection", details}};
+    return result;
 }
 
 QJsonObject McpToolHandler::handleCloseSession(const QJsonObject &args) {
@@ -445,18 +543,20 @@ QJsonObject McpToolHandler::handleListSavedSessions() {
 
 QJsonObject McpToolHandler::handleListSessions() {
     auto sessions = m_registry->allSessions();
-    if (sessions.isEmpty())
-        return makeResult("No active MCP sessions.");
-
     QStringList lines;
+    QJsonArray connections;
     for (const auto &s : sessions) {
-        lines << QString("session_id: %1  host: %2:%3  tls: %4  connected: %5")
+        lines << QString("session_id: %1  host: %2:%3  tls: %4  connected: %5  state: %6%7")
                      .arg(s.sessionId, s.hostname)
                      .arg(s.port)
                      .arg(s.useTLS ? "yes" : "no")
-                     .arg(s.connected ? "yes" : "no");
+                     .arg(s.connected() ? "yes" : "no", connectionStateName(s.state),
+                          s.connectionError.isEmpty() ? QString() : "  error: " + s.connectionError);
+        connections.append(connectionDetails(s));
     }
-    return makeResult(lines.join('\n'));
+    auto result = makeResult(lines.isEmpty() ? QStringLiteral("No active MCP sessions.") : lines.join('\n'));
+    result["_meta"] = QJsonObject{{"5250ng/connections", connections}};
+    return result;
 }
 
 // ---------------------------------------------------------------------------

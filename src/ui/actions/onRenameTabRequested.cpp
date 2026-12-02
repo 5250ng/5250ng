@@ -17,6 +17,7 @@
 #include "../main_window.h"
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QPointer>
 #include <QString>
 
 using namespace core;
@@ -25,12 +26,13 @@ void MainWindow::onRenameTabRequested(int index) {
     if (index < 0 || index >= m_sessions.size()) {
         return;
     }
+    const QPointer<QWidget> tab = m_tabWidget->widget(index);
     bool ok = false;
-    QString current = m_tabWidget->tabText(index);
-    QString name = QInputDialog::getText(
-        this, "Rename Session", "New name:", QLineEdit::Normal, current, &ok
-    );
-    if (ok && !name.isEmpty()) {
-        m_tabWidget->setTabText(index, name);
+    const QString label = QInputDialog::getText(
+        this, tr("Rename Tab"), tr("Tab label:"), QLineEdit::Normal, m_tabWidget->tabText(index), &ok
+    ).trimmed();
+    const int currentIndex = tab ? m_tabWidget->indexOf(tab) : -1;
+    if (ok && !label.isEmpty() && currentIndex >= 0) {
+        m_tabWidget->setTabText(currentIndex, label);
     }
 }

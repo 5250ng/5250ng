@@ -28,6 +28,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QLabel>
@@ -39,6 +40,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QStyleHints>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -108,6 +110,84 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(ui::themes::savedAppTheme(), theme);
         QCOMPARE(applied.size(), 0);
     }
+
+    void mcpBearerTokenIsReadOnlyAndCopyable() {
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "Integrations", "MCP Server"));
+        auto *token = currentPage(dialog)->findChild<QLineEdit *>("mcpBearerToken");
+        auto *copy = currentPage(dialog)->findChild<QPushButton *>("mcpCopyBearerToken");
+        QVERIFY(token && copy);
+        QVERIFY(token->isReadOnly() && token->text().isEmpty() && !copy->isEnabled());
+
+        auto *clipboard = QApplication::clipboard();
+        const QString previous = clipboard->text();
+        const auto restoreClipboard = qScopeGuard([&] { clipboard->setText(previous); });
+        dialog.setMcpBearerToken("synthetic-mcp-test-token");
+        QVERIFY(copy->isEnabled());
+        QCOMPARE(token->text(), QStringLiteral("synthetic-mcp-test-token"));
+        copy->click();
+        QCOMPARE(clipboard->text(), token->text());
+    }
+
+    void automaticAppThemeIsDefaultAndPersistsAsAChoice() {
+        using namespace ui::themes;
+        QSettings settings;
+        const QString key = QStringLiteral("Appearance/theme");
+        const QVariant previous = settings.value(key);
+        const auto restore = qScopeGuard([&] {
+            if (previous.isValid()) settings.setValue(key, previous);
+            else settings.remove(key);
+            ThemeManager::instance().setCurrentTheme(savedAppTheme());
+        });
+        settings.remove(key);
+        QCOMPARE(savedAppTheme(), automaticAppTheme());
+        auto &manager = ThemeManager::instance();
+        QVERIFY(manager.setCurrentTheme(automaticAppTheme()));
+        QVERIFY(manager.currentThemeName() == "dark" || manager.currentThemeName() == "light");
+
+        saveAppTheme(QStringLiteral("dark"));
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "Appearance", "Application"));
+        auto *choice = currentPage(dialog)->findChild<QComboBox *>();
+        QVERIFY(choice);
+        QCOMPARE(choice->currentData().toString(), QStringLiteral("dark"));
+        const int automatic = choice->findData(automaticAppTheme());
+        QVERIFY(automatic >= 0);
+        choice->setCurrentIndex(automatic);
+        QVERIFY(save(dialog));
+        QCOMPARE(savedAppTheme(), automaticAppTheme());
+        SettingsDialog reopened;
+        QVERIFY(select(reopened, "Appearance", "Application"));
+        auto *reopenedChoice = currentPage(reopened)->findChild<QComboBox *>();
+        QVERIFY(reopenedChoice);
+        QCOMPARE(reopenedChoice->currentData().toString(), automaticAppTheme());
+    }
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    void automaticAppThemeFollowsColorSchemeChanges() {
+        using namespace ui::themes;
+        auto *hints = QGuiApplication::styleHints();
+        auto &manager = ThemeManager::instance();
+        const auto restore = qScopeGuard([&] {
+            hints->unsetColorScheme();
+            manager.setCurrentTheme(savedAppTheme());
+        });
+        hints->setColorScheme(Qt::ColorScheme::Dark);
+        if (!QTest::qWaitFor([&] { return hints->colorScheme() == Qt::ColorScheme::Dark; }, 1000))
+            QSKIP("This platform plugin does not support a dark appearance override");
+        hints->setColorScheme(Qt::ColorScheme::Light);
+        if (!QTest::qWaitFor([&] { return hints->colorScheme() == Qt::ColorScheme::Light; }, 1000))
+            QSKIP("This platform plugin does not support a light appearance override");
+        QVERIFY(manager.setCurrentTheme(automaticAppTheme()));
+        QCOMPARE(manager.currentThemeName(), QStringLiteral("light"));
+        hints->setColorScheme(Qt::ColorScheme::Dark);
+        QTRY_COMPARE(manager.currentThemeName(), QStringLiteral("dark"));
+        QVERIFY(manager.setCurrentTheme(QStringLiteral("dark")));
+        hints->setColorScheme(Qt::ColorScheme::Light);
+        QCoreApplication::processEvents();
+        QCOMPARE(manager.currentThemeName(), QStringLiteral("dark"));
+    }
+#endif
 
     void panelInstructionsApprovalsAndMcpSettingsSaveTogether() {
         QSettings settings;
