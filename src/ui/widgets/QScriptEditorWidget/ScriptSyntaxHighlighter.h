@@ -35,9 +35,12 @@ class ScriptSyntaxHighlighter : public QSyntaxHighlighter {
   public:
     explicit ScriptSyntaxHighlighter(QTextDocument *document);
 
-    // Dark palette (VS Code extension colours) or a higher-contrast light one
+    // Dark or light palette, shared with the VS Code extension
     void setDarkPalette(bool dark);
     bool darkPalette() const { return m_dark; }
+
+    /// Produce an escaped, preformatted HTML fragment using the editor's token colors.
+    static QString scriptToHtml(const QString &script, const QColor &background);
 
     // Underline these problems; lines are 1-based like the linter's
     void setDiagnostics(const QVector<core::scripting::Diagnostic> &diagnostics);

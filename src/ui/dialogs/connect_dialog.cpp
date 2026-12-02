@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "connect_dialog.h"
+#include "ui/widgets/QScriptEditorWidget/ScriptSyntaxHighlighter.h"
 #include "5250script/script_parser.h"
 #include "5250script/script_utils.h"
 #include "core/codepage.h"
@@ -25,6 +26,7 @@
 #include "ui/themes/terminal_theme_manager.h"
 #include <QDesktopServices>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -35,8 +37,35 @@
 #include <QGroupBox>
 #include <QSplitter>
 #include <QUrl>
+#include <QtUiStyle/StyledFileDialog.h>
 #include <QtUiStyle/StyledInputDialog.h>
 #include <QtUiStyle/StyledMessageBox.h>
+
+namespace {
+
+class StartupScriptPreview : public QPlainTextEdit {
+  public:
+    explicit StartupScriptPreview(QWidget *parent)
+        : QPlainTextEdit(parent), m_highlighter(new ui::widgets::ScriptSyntaxHighlighter(document())) {
+        syncPalette();
+    }
+
+  protected:
+    void changeEvent(QEvent *event) override {
+        QPlainTextEdit::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)
+            syncPalette();
+    }
+
+  private:
+    void syncPalette() {
+        m_highlighter->setDarkPalette(palette().color(QPalette::Base).lightness() < 128);
+    }
+
+    ui::widgets::ScriptSyntaxHighlighter *m_highlighter;
+};
+
+} // namespace
 
 // A custom device type that names a known model cannot show a larger screen
 // than that model supports (issue #411). Warns and returns false when the
@@ -112,6 +141,16 @@ void ConnectDialog::setupUI() {
     sessionButtonsLayout->addWidget(m_loadSessionButton);
     sessionButtonsLayout->addWidget(m_deleteSessionButton);
     sessionLayout->addLayout(sessionButtonsLayout);
+    auto *transferLayout = new QHBoxLayout();
+    auto *importSessionButton = new QPushButton("Import Profile...", this);
+    m_exportSessionButton = new QPushButton("Export Profile...", this);
+    m_exportSessionButton->setEnabled(false);
+    transferLayout->addWidget(importSessionButton);
+    transferLayout->addWidget(m_exportSessionButton);
+    sessionLayout->addLayout(transferLayout);
+    connect(importSessionButton, &QPushButton::clicked, this, &ConnectDialog::onImportSessionClicked);
+    connect(m_exportSessionButton, &QPushButton::clicked, this, &ConnectDialog::onExportSessionClicked);
+
 
     sessionGroup->setLayout(sessionLayout);
     const int savedSessionsPage = addPage(sessionGroup);
@@ -256,7 +295,7 @@ void ConnectDialog::setupUI() {
     m_connectTimeoutSpin->setRange(session::SessionConfig::kMinConnectTimeoutSeconds,
                                    session::SessionConfig::kMaxConnectTimeoutSeconds);
     m_connectTimeoutSpin->setSuffix(" s");
-    m_connectTimeoutSpin->setToolTip("How long to wait for the connection and TLS handshake");
+    m_connectTimeoutSpin->setToolTip("Timeout for TCP/TLS setup and, separately, for Telnet negotiation");
     reliabilityLayout->addRow("Connect timeout:", m_connectTimeoutSpin);
 
     m_keepaliveSpin = new QSpinBox(this);
@@ -407,7 +446,7 @@ void ConnectDialog::setupUI() {
     m_newScriptButton = new QPushButton("New...", this);
     m_newScriptButton->setToolTip("Create a script in the library, attach it and open it for editing");
     m_editScriptButton = new QPushButton("Edit...", this);
-    m_editScriptButton->setToolTip("Edit the attached script (Settings > Scripts chooses the editor)");
+    m_editScriptButton->setToolTip("Edit the attached script using the editor selected in Settings > Scripts > Editor & Library");
     m_reloadScriptButton = new QPushButton("Reload", this);
     m_reloadScriptButton->setToolTip("Re-read the attached script file into this session");
     scriptButtonsLayout->addWidget(m_browseScriptButton);
@@ -443,7 +482,9 @@ void ConnectDialog::setupUI() {
     m_scriptOnReconnectCheck->setChecked(true);
     scriptLayout->addRow("", m_scriptOnReconnectCheck);
 
-    m_scriptPreview = new QPlainTextEdit(this);
+    m_scriptPreview = new StartupScriptPreview(this);
+    m_scriptPreview->setObjectName("startupScriptPreview");
+    m_scriptPreview->setAccessibleName("Startup script preview");
     m_scriptPreview->setReadOnly(true);
     m_scriptPreview->setLineWrapMode(QPlainTextEdit::NoWrap);
     m_scriptPreview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -722,7 +763,7 @@ void ConnectDialog::loadSession(const QString &sessionName) {
 
 bool ConnectDialog::isSavedSessionName(const QString &name) {
     return !name.isEmpty() && name != "Current Session"
-        && name != "Command Line Session";
+        && name != "Command Line Session" && name != "(New Session)";
 }
 
 bool ConnectDialog::promptSaveSessionAs(QWidget *parent, session::SessionConfig &config) {
@@ -817,6 +858,7 @@ void ConnectDialog::saveCurrentAsSession() {
         m_sessionCombo->setCurrentText(sessionName);
     }
     m_deleteSessionButton->setEnabled(true);
+    m_exportSessionButton->setEnabled(true);
     qt_ui_style::StyledMessageBox::information(
         this, "Save Session",
         QString("Session '%1' saved successfully.").arg(sessionName)
@@ -906,7 +948,80 @@ void ConnectDialog::onLoadSessionClicked() {
     loadSession(sessionName);
 }
 
+void ConnectDialog::onImportSessionClicked() {
+    const QString title = "Import Session Profile";
+    const QString path = qt_ui_style::StyledFileDialog::getOpenFileName(
+        this, title, QString(), "Session profiles (*.json);;All files (*)");
+    if (path.isEmpty())
+        return;
+
+    session::SessionConfig config;
+    QString error;
+    QStringList dependencies;
+    if (!session::SessionManager::readImportedSession(path, config, dependencies, error)) {
+        qt_ui_style::StyledMessageBox::warning(this, title, error);
+        return;
+    }
+    if (!deviceSupportsScreenSize(this, title, config))
+        return;
+
+    if (!isSavedSessionName(config.name()) || session::SessionManager().sessionExists(config.name())) {
+        bool ok = false;
+        const QString name = qt_ui_style::StyledInputDialog::getText(
+            this, title, "This name is in use or reserved. Choose a new profile name.",
+            QLineEdit::Normal, config.name() + " (imported)", &ok).trimmed();
+        if (!ok || name.isEmpty())
+            return;
+        config.setName(name);
+    }
+
+    session::SessionManager manager;
+    if (!isSavedSessionName(config.name()) || manager.sessionExists(config.name())) {
+        qt_ui_style::StyledMessageBox::warning(this, title, "That profile name is in use or reserved.");
+        return;
+    }
+    if (!manager.saveSession(config)) {
+        qt_ui_style::StyledMessageBox::warning(this, title, "Could not save the imported profile.");
+        return;
+    }
+
+    if (m_sessionCombo->findText(config.name()) < 0)
+        m_sessionCombo->addItem(config.name());
+    m_sessionCombo->setCurrentText(config.name());
+
+    QString message = QString("Imported profile \"%1\".").arg(config.name());
+    if (!dependencies.isEmpty()) {
+        message += "\n\nConfigure these files on this workstation before connecting:\n";
+        message += dependencies.join('\n');
+    }
+    // The dependency paths come from the file and must render as plain text.
+    qt_ui_style::StyledMessageBox::information(
+        this, title, "<p>" + message.toHtmlEscaped().replace('\n', "<br>") + "</p>");
+}
+
+void ConnectDialog::onExportSessionClicked() {
+    const QString name = m_sessionCombo->currentText();
+    if (!isSavedSessionName(name))
+        return;
+
+    const QString title = "Export Session Profile";
+    const QString path = qt_ui_style::StyledFileDialog::getSaveFileName(
+        this, title, QDir::home().filePath("5250ng-session.json"), "Session profiles (*.json)");
+    if (path.isEmpty())
+        return;
+
+    session::SessionManager manager;
+    QString error;
+    if (!manager.exportSession(name, path, error)) {
+        qt_ui_style::StyledMessageBox::warning(this, title, error);
+        return;
+    }
+    qt_ui_style::StyledMessageBox::information(this, title,
+        "Profile exported. Credentials, session variables, and startup script contents are excluded.");
+}
+
 void ConnectDialog::onSessionComboChanged(const QString &sessionName) {
+    m_exportSessionButton->setEnabled(isSavedSessionName(sessionName));
     if (sessionName != "(New Session)") {
         loadSession(sessionName);
         m_deleteSessionButton->setEnabled(true);
@@ -1196,6 +1311,7 @@ void ConnectDialog::onDeleteSessionClicked() {
                 m_sessionCombo->removeItem(idx);
             }
             m_sessionCombo->setCurrentIndex(m_sessionCombo->findText("(New Session)"));
+            m_exportSessionButton->setEnabled(false);
         }
         // Start a new session from defaults rather than the deleted values
         m_currentConfig = session::SessionConfig();

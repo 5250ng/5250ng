@@ -18,12 +18,9 @@
 
 #include <utility>
 #include "agent/config.h"
+#include "agent/provider.h"
 #include "ui/dialogs/mcp_log_viewer.h"
 #include "ui/dialogs/mcp_password_prompt_dialog.h"
-#include "agent/auth/api_key_auth.h"
-#include "agent/auth/oauth_auth.h"
-#include "agent/providers/anthropic_provider.h"
-#include "agent/providers/openai_provider.h"
 #include "core/ebcdic.h"
 #include "core/system_name.h"
 #include "logger/logger.h"
@@ -323,30 +320,31 @@ MainWindow::MainWindow(QWidget *parent)
             }
         }
     });
+    connect(m_mcpServer, &mcp::McpServer::error, this, [this](const QString &error) {
+        // Defer the dialog so the window and menu state are ready on startup.
+        QTimer::singleShot(0, this, [this, error] {
+            qt_ui_style::StyledMessageBox::warning(this, "MCP Server", error);
+        });
+    });
     auto &agentCfg = agent::AgentConfig::instance();
     agentCfg.load();
-    // Start server if enabled via CLI flag or auto-start setting
-    if (agentCfg.mcpServerEnabled() || agentCfg.mcpAutoStart()) {
-        agentCfg.setMcpServerEnabled(true);
-        m_mcpServer->start(agentCfg.mcpServerPort());
-    }
-    // Sync menu checkbox with state
-    m_mcpEnableAction->setChecked(agentCfg.mcpServerEnabled());
+    setMcpServerEnabled(agentCfg.mcpServerEnabled() || agentCfg.mcpAutoStart());
 }
 
 void MainWindow::onMcpToggleEnabled() {
+    setMcpServerEnabled(m_mcpEnableAction->isChecked());
+}
+
+void MainWindow::setMcpServerEnabled(bool enabled) {
     auto &cfg = agent::AgentConfig::instance();
-    bool enable = m_mcpEnableAction->isChecked();
+    if (enabled)
+        m_mcpServer->start(cfg.mcpServerPort());
+    else
+        m_mcpServer->stop();
 
-    cfg.setMcpServerEnabled(enable);
-
-    if (enable) {
-        if (!m_mcpServer->isRunning())
-            m_mcpServer->start(cfg.mcpServerPort());
-    } else {
-        if (m_mcpServer->isRunning())
-            m_mcpServer->stop();
-    }
+    const bool running = m_mcpServer->isRunning();
+    cfg.setMcpServerEnabled(running);
+    m_mcpEnableAction->setChecked(running);
 }
 
 void MainWindow::onMcpShowLogs() {
@@ -400,6 +398,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Taken first, so an early return cannot hand it to a later tab
     const std::optional<QByteArray> inheritedSnapshot =
         std::exchange(m_inheritProfileSnapshotOnce, std::nullopt);
+    const std::optional<ReopenedTab> reopened = std::exchange(m_reopenTabOnce, std::nullopt);
 
     m_currentSession = config;
 
@@ -557,49 +556,30 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         session->displayWidget->setReadOnly(true);
     }
 
-    // Agent panel (hidden by default, second child of splitter)
-    // Skipped for MCP-controlled sessions
+    // MCP-controlled sessions do not expose the built-in agent panel.
     if (!session->mcpControlled) {
-        session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
-        session->agentPanel->setVisible(false);
-
-        // Wire provider to agent panel
-        {
+        if (reopened && reopened->agentPanel) {
+            session->agentPanel = reopened->agentPanel;
+            session->splitter->addWidget(session->agentPanel);
+            setAgentPanelVisible(session, reopened->agentPanelVisible);
+        } else {
             auto &cfg = agent::AgentConfig::instance();
             cfg.load();
-            agent::Provider *provider = nullptr;
-            if (cfg.activeProviderId() == "anthropic") {
-                auto *p = new agent::AnthropicProvider(session->agentPanel);
-                p->setModel(cfg.anthropicModel());
-                if (cfg.anthropicAuthType() == agent::AuthType::OAuth) {
-                    auto *auth = new agent::OAuthAuth(cfg.anthropicOAuthConfig(), "anthropic", p);
-                    auth->loadFromStorage();
-                    p->setAuthMethod(auth);
-                } else {
-                    p->setApiKey(cfg.anthropicApiKey());
-                }
-                provider = p;
-            } else {
-                auto *p = new agent::OpenAiProvider(session->agentPanel);
-                p->setModel(cfg.openaiModel());
-                if (cfg.openaiAuthType() == agent::AuthType::OAuth) {
-                    auto *auth = new agent::OAuthAuth(cfg.openaiOAuthConfig(), "openai", p);
-                    auth->loadFromStorage();
-                    p->setAuthMethod(auth);
-                } else {
-                    p->setApiKey(cfg.openaiApiKey());
-                }
-                provider = p;
-            }
-            session->agentPanel->setProvider(provider);
+            session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
+            setAgentPanelVisible(session, !config.isReplay() && cfg.showPanelForNewSessions());
+            session->agentPanel->setProvider(
+                agent::createConfiguredProvider(cfg, session->agentPanel));
+        }
+
+        {
             session->agentPanel->setDisplayWidget(session->displayWidget);
 
             // Feed screen content to agent panel on screen changes
             auto *agentPanel = session->agentPanel;
             auto *screenBuf = session->displayWidget->screenBuffer();
             connect(screenBuf, &ui::widgets::ScreenBuffer::screenChanged,
-                    agentPanel, [agentPanel, screenBuf]() {
-                        if (!screenBuf) return;
+                    agentPanel, [agentPanel, screenBuf, display = QPointer<ui::widgets::Q5250ScreenWidget>(session->displayWidget)]() {
+                        if (!screenBuf || !display) return;
                         QString screenText;
                         screenText.reserve(screenBuf->rows() * (screenBuf->cols() + 1));
                         for (int r = 0; r < screenBuf->rows(); ++r) {
@@ -607,7 +587,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                             line.reserve(screenBuf->cols());
                             for (int c = 0; c < screenBuf->cols(); ++c) {
                                 uint8_t ch = screenBuf->displayedCharacter(r, c);
-                                QChar qc = core::EBCDIC::ebcdicToChar(ch);
+                                QChar qc = display->codePage().toUnicode(ch);
                                 line += qc.isPrint() ? qc : QChar(' ');
                             }
                             // Trim trailing spaces
@@ -633,6 +613,11 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     m_skipStartupScriptOnce = false;
     connect(session->worker, &tn5250::session::Worker::stateChanged, this,
         [this, session, startupScriptRan](tn5250::client::TN5250Client::ConnectionState state) {
+            if (session->agentPanel) {
+                session->agentPanel->setTerminalConnected(
+                    !session->config.isReplay() &&
+                    state == tn5250::client::TN5250Client::ConnectionState::Connected);
+            }
             if (session->connectionStatus) {
                 session->connectionStatus->setState(state);
                 switch (state) {
@@ -661,6 +646,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     if (session->displayWidget && session->displayWidget->screenBuffer()) {
                         session->displayWidget->screenBuffer()->clear();
                         session->displayWidget->screenBuffer()->clearFields();
+                        session->displayWidget->invalidateLiveHistorySnapshot();
                         session->displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
                         session->displayWidget->updateScreen();
                     }
@@ -750,7 +736,11 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         tabDisplayName = QString("%1:%2").arg(config.hostname()).arg(config.port());
     }
 
-    int newIndex = m_tabWidget->addTab(session->container, tabDisplayName);
+    // A reconnected tab goes back where it was, under the label it had
+    int newIndex = reopened
+                       ? m_tabWidget->insertTab(qBound(0, reopened->index, m_tabWidget->count()),
+                                                session->container, reopened->label)
+                       : m_tabWidget->addTab(session->container, tabDisplayName);
     // Close button on the right side of the tab
     {
         QPushButton *closeBtn = new QPushButton(QString::fromUtf8("\xe2\x9c\x95"), this);
@@ -772,7 +762,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // A tab an MCP client opens stays in the background when the user already
     // has a tab open, so it does not take the screen away from them (#413)
     const int previousIndex = m_activeIndex;
-    if (session->mcpControlled && previousIndex >= 0 && previousIndex < m_sessions.size() &&
+    // Not for a reconnected tab: it was the current one, and stays so
+    if (session->mcpControlled && !reopened && previousIndex >= 0 && previousIndex < m_sessions.size() &&
         previousIndex != newIndex) {
         // The window-wide session and code page were set for the new tab
         // above; give them back to the tab that stays current. The later
@@ -882,7 +873,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     QByteArray row;
                     for (int c = 0; c < buf->cols(); ++c)
                         row.append(static_cast<char>(buf->character(r, c)));
-                    rows << core::EBCDIC::ebcdicToString(row);
+                    rows << display->codePage().toUnicode(row);
                 }
                 const QString systemName = core::signOnSystemName(rows);
                 if (!systemName.isEmpty())
@@ -931,6 +922,9 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Create per-session macro recorder and session logger
     session->macroRecorder = new core::MacroRecorder(session->container);
     session->sessionLogger = new core::SessionLogger(session->container);
+    // Reconnect keeps a running log going, appending to the same file
+    if (reopened && !reopened->logPath.isEmpty())
+        session->sessionLogger->start(reopened->logPath, reopened->logVerbosity);
 
     // Wire keyboard events to macro recorder for real-time capture
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::keyRecorded, this,
@@ -996,6 +990,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // truth and prevents accidental "enabled but no policy" states.
     session->commandHandler->setCommandRunner(session->commandRunner);
     session->commandHandler->setCodePage(session->config.codePage());
+    session->displayWidget->setCodePage(session->config.codePage());
     session->commandHandler->setHostname(session->config.hostname());
     session->commandHandler->setDialogParent(session->container);
     session->commandHandler->setPcCommandPolicy(session->config.pcCommandPolicy());
@@ -1013,6 +1008,9 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->thread->start();
     // Status indicator will be updated via worker stateChanged signal
     updateEmptyState();
+    // Opening the optional agent panel must leave keyboard input with the terminal.
+    if (m_activeIndex == newIndex && session->agentPanel && !session->agentPanel->isHidden())
+        session->displayWidget->setFocus();
 }
 
 void MainWindow::refreshAgentProviders() {
@@ -1020,32 +1018,7 @@ void MainWindow::refreshAgentProviders() {
     cfg.load();
     for (Session *session : m_sessions) {
         if (!session->agentPanel) continue;
-        agent::Provider *provider = nullptr;
-        if (cfg.activeProviderId() == "anthropic") {
-            auto *p = new agent::AnthropicProvider(session->agentPanel);
-            p->setModel(cfg.anthropicModel());
-            if (cfg.anthropicAuthType() == agent::AuthType::OAuth) {
-                auto *auth = new agent::OAuthAuth(cfg.anthropicOAuthConfig(), "anthropic", p);
-                auth->loadFromStorage();
-                p->setAuthMethod(auth);
-            } else {
-                p->setApiKey(cfg.anthropicApiKey());
-            }
-            provider = p;
-        } else {
-            auto *p = new agent::OpenAiProvider(session->agentPanel);
-            p->setModel(cfg.openaiModel());
-            if (cfg.openaiAuthType() == agent::AuthType::OAuth) {
-                auto *auth = new agent::OAuthAuth(cfg.openaiOAuthConfig(), "openai", p);
-                auth->loadFromStorage();
-                p->setAuthMethod(auth);
-            } else {
-                p->setApiKey(cfg.openaiApiKey());
-            }
-            provider = p;
-        }
-        session->agentPanel->setProvider(provider);
-        session->agentPanel->setDisplayWidget(session->displayWidget);
+        session->agentPanel->refreshProviderSettings();
     }
 }
 
@@ -1166,6 +1139,8 @@ void MainWindow::syncSessionActions(Session *s) {
         action->setChecked(enabled && checked);
     };
     set(m_hotspotsAction, display, display && display->hotspotsEnabled());
+    set(m_historyExportAction, display, false);
+    set(m_historyImportAction, display, false);
     set(m_cursorRulesAction, display, display && display->showCursorRules());
     set(m_showFieldProtectionAction, display, display && display->showFieldProtection());
     set(m_showInputFieldsAction, display, display && display->showInputFields());
@@ -1174,7 +1149,7 @@ void MainWindow::syncSessionActions(Session *s) {
     set(m_matchReplaceEnableAction, s, s && s->matchReplace && s->matchReplace->isEnabled());
     set(m_scriptRecordAction, s, s && s->macroRecorder && s->macroRecorder->isRecording());
     // MCP-controlled sessions have no agent panel
-    set(m_agentPanelAction, s && s->agentPanel, s && s->agentPanel && s->agentPanel->isVisible());
+    set(m_agentPanelAction, s && s->agentPanel, s && s->agentPanel && !s->agentPanel->isHidden());
     if (m_scriptStopAction) {
         // Stop applies while recording, playing a macro or running a script
         m_scriptStopAction->setEnabled(

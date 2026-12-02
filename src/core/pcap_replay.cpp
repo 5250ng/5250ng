@@ -20,6 +20,7 @@
 #include <QHash>
 #include <QHostAddress>
 #include <algorithm>
+#include <limits>
 
 namespace core::pcap {
 
@@ -125,6 +126,20 @@ bool isPcapNg(const QByteArray &data) {
             || readU32(d + 8, false) == PCAPNG_BYTE_ORDER_MAGIC);
 }
 
+// A capture timestamp in microseconds, clamped to [0, INT64_MAX]: a 64-bit
+// tick count at a coarse resolution (if_tsresol) may not fit, and converting
+// an out-of-range value to an integer is undefined
+qint64 ticksToUsec(quint64 ticks, quint64 ticksPerSecond) {
+    if (ticksPerSecond == 1000000)
+        return ticks > quint64(std::numeric_limits<qint64>::max())
+                   ? std::numeric_limits<qint64>::max()
+                   : qint64(ticks);
+    const long double usec = (long double)ticks * 1000000.0L / (long double)ticksPerSecond;
+    if (!(usec < (long double)std::numeric_limits<qint64>::max()))
+        return std::numeric_limits<qint64>::max();
+    return qint64(usec);
+}
+
 struct PcapNgInterface {
     quint32 linkType = LINKTYPE_ETHERNET;
     quint64 ticksPerSecond = 1000000; // from if_tsresol, default 10^-6
@@ -194,9 +209,7 @@ bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, QString *error
                 PcapNgInterface iface = (ifId < quint32(interfaces.size()))
                     ? interfaces[ifId] : PcapNgInterface{};
                 RawPacket pkt;
-                pkt.tsUsec = (iface.ticksPerSecond == 1000000)
-                    ? qint64(ts)
-                    : qint64((long double)ts * 1000000.0L / iface.ticksPerSecond);
+                pkt.tsUsec = ticksToUsec(ts, iface.ticksPerSecond);
                 pkt.linkType = iface.linkType;
                 pkt.frame = QByteArray(reinterpret_cast<const char *>(body + 20), capLen);
                 out->append(pkt);
@@ -322,8 +335,13 @@ bool parseTcpPacket(const RawPacket &pkt, ParsedTcp *out) {
         if ((fragField & 0x2000) || (fragField & 0x1FFF)) return false;
         if (ip[9] != 6) return false; // not TCP
         qsizetype totalLen = readBE16(ip + 2);
-        // Bound by the IP total length to trim Ethernet trailer padding
-        ipPayloadEnd = qMin<qsizetype>(size, ipOff + totalLen);
+        // Bound by the IP total length to trim Ethernet trailer padding. A
+        // total length of 0 is what segmentation offload (TSO) leaves in a
+        // capture taken on the sending host: the frame holds the datagram
+        if (totalLen == 0)
+            ipPayloadEnd = size;
+        else
+            ipPayloadEnd = qMin<qsizetype>(size, ipOff + totalLen);
         tcpOff = ipOff + ihl;
         out->srcAddr = QByteArray(reinterpret_cast<const char *>(ip + 12), 4);
         out->dstAddr = QByteArray(reinterpret_cast<const char *>(ip + 16), 4);
@@ -336,7 +354,12 @@ bool parseTcpPacket(const RawPacket &pkt, ParsedTcp *out) {
         out->srcAddr = QByteArray(reinterpret_cast<const char *>(ip + 8), 16);
         out->dstAddr = QByteArray(reinterpret_cast<const char *>(ip + 24), 16);
         qsizetype hdrOff = ipOff + 40;
-        ipPayloadEnd = qMin<qsizetype>(size, hdrOff + payloadLen);
+        // A payload length of 0 is a TSO/LSO capture or a jumbogram: either
+        // way the frame holds the datagram (as for IPv4 total length 0)
+        if (payloadLen == 0)
+            ipPayloadEnd = size;
+        else
+            ipPayloadEnd = qMin<qsizetype>(size, hdrOff + payloadLen);
         // Walk extension headers until TCP
         while (nextHeader != 6) {
             if (nextHeader == 0 || nextHeader == 43 || nextHeader == 60) {
@@ -425,9 +448,10 @@ struct Flow {
 struct StreamChunk {
     qint64 tsUsec = 0;
     QByteArray data;
+    qint64 missingBefore = 0; // bytes lost between the previous chunk and this one
 };
 
-QVector<StreamChunk> reassembleDirection(const FlowDirection &dir) {
+QVector<StreamChunk> reassembleDirection(const FlowDirection &dir, qsizetype prefixLimit = 0) {
     QVector<StreamChunk> chunks;
     if (dir.segments.isEmpty()) return chunks;
 
@@ -453,20 +477,31 @@ QVector<StreamChunk> reassembleDirection(const FlowDirection &dir) {
         });
 
     qint64 nextExpected = 0;
+    qsizetype prefixRemaining = prefixLimit;
     for (const TcpSegment *s : ordered) {
         qint64 relStart = qint64(qint32(s->seq - base));
+        qint64 missing = 0;
         if (relStart > nextExpected) {
-            // Hole in the capture: bytes were lost. The telnet stream can't
-            // be parsed past the gap, so stop here.
-            break;
+            // A probe never combines bytes from opposite sides of a gap.
+            if (prefixLimit && !chunks.isEmpty())
+                break;
+            // Hole in the capture: bytes were lost. Mark it and go on from
+            // here; extractRecords() drops the record that spans it
+            missing = relStart - nextExpected;
+            nextExpected = relStart;
         }
         qint64 skip = nextExpected - relStart; // retransmitted/overlapping prefix
         if (skip >= s->payload.size()) continue;
         StreamChunk chunk;
         chunk.tsUsec = s->tsUsec;
-        chunk.data = s->payload.mid(skip);
+        chunk.missingBefore = missing;
+        chunk.data = s->payload.mid(skip, prefixLimit ? prefixRemaining : -1);
         nextExpected += chunk.data.size();
+        if (prefixLimit)
+            prefixRemaining -= chunk.data.size();
         chunks.append(chunk);
+        if (prefixLimit && prefixRemaining == 0)
+            break;
     }
     return chunks;
 }
@@ -478,15 +513,25 @@ QVector<StreamChunk> reassembleDirection(const FlowDirection &dir) {
 // Strips the telnet layer from a reassembled host→client stream and splits
 // the application data into records at IAC EOR boundaries. Mirrors the
 // parsing semantics of TN5250Client::processTelnetData, minus the replies.
-QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks) {
+QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks,
+                                     QVector<ReplayGap> *gaps = nullptr) {
     QByteArray stream;
     QVector<qsizetype> chunkEnds;
     QVector<qint64> chunkTs;
+    QVector<qsizetype> gapOffsets; // stream offsets where bytes are missing
     for (const StreamChunk &c : chunks) {
+        if (c.missingBefore > 0) {
+            gapOffsets.append(stream.size());
+            if (gaps) gaps->append({c.tsUsec, c.missingBefore});
+        }
         stream.append(c.data);
         chunkEnds.append(stream.size());
         chunkTs.append(c.tsUsec);
     }
+    int gapIdx = 0;
+    // After a gap the stream is resumed mid-record: everything up to the
+    // next IAC EOR belongs to the record that lost bytes, and is skipped
+    bool resync = false;
 
     int tsIdx = 0;
     auto timestampAt = [&](qsizetype offset) -> qint64 {
@@ -503,10 +548,34 @@ QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks) {
     qsizetype i = 0;
     const qsizetype size = stream.size();
     while (i < size) {
+        if (gapIdx < gapOffsets.size() && i >= gapOffsets[gapIdx]) {
+            while (gapIdx < gapOffsets.size() && i >= gapOffsets[gapIdx]) ++gapIdx;
+            current.clear();
+            inSubnegotiation = false;
+            resync = true;
+        }
+        // No telnet sequence is read across the next gap: the bytes after
+        // it are not the ones that followed. A sequence cut by the gap
+        // resumes at the gap, which starts the resync
+        const qsizetype limit = gapIdx < gapOffsets.size() ? gapOffsets[gapIdx] : size;
         uchar byte = static_cast<uchar>(stream[i]);
 
+        if (resync) {
+            if (byte == IAC && i + 1 < limit
+                && static_cast<uchar>(stream[i + 1]) == static_cast<uchar>(TelnetCommand::EOR))
+                resync = false;
+            // IAC IAC is a data byte: skip both so its second byte is not
+            // taken for the start of a command
+            i += (byte == IAC && i + 1 < limit) ? 2 : 1;
+            continue;
+        }
+
         if (byte == IAC) {
-            if (i + 1 >= size) break; // truncated escape at capture end
+            if (i + 1 >= limit) {
+                if (limit == size) break; // truncated escape at capture end
+                i = limit;
+                continue;
+            }
             uchar next = static_cast<uchar>(stream[i + 1]);
 
             if (next == IAC) {
@@ -534,7 +603,11 @@ QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks) {
             }
 
             // WILL / WONT / DO / DONT / SB take an option byte
-            if (i + 2 >= size) break;
+            if (i + 2 >= limit) {
+                if (limit == size) break;
+                i = limit;
+                continue;
+            }
             if (next == static_cast<uchar>(TelnetCommand::SB)) {
                 inSubnegotiation = true;
             }
@@ -560,16 +633,12 @@ QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks) {
 // negotiation (IAC) or, for captures started mid-session, directly with a
 // GDS record (record type 0x12A0 at offset 2 of the length-prefixed record).
 bool looksLikeTn5250(const FlowDirection &dir) {
-    for (const TcpSegment &s : dir.segments) {
-        if (s.payload.isEmpty()) continue;
-        if (static_cast<uchar>(s.payload[0]) == static_cast<uchar>(TelnetCommand::IAC)) {
-            return true;
-        }
-        return s.payload.size() >= 4
-            && static_cast<uchar>(s.payload[2]) == 0x12
-            && static_cast<uchar>(s.payload[3]) == 0xA0;
-    }
-    return false;
+    QByteArray prefix;
+    for (const StreamChunk &chunk : reassembleDirection(dir, 4))
+        prefix.append(chunk.data);
+    return prefix.startsWith(static_cast<char>(TelnetCommand::IAC)) ||
+           (prefix.size() == 4 && static_cast<uchar>(prefix[2]) == 0x12 &&
+            static_cast<uchar>(prefix[3]) == 0xA0);
 }
 
 bool isTelnetServerPort(quint16 port) {
@@ -693,7 +762,8 @@ bool PcapReplayLoader::loadData(const QByteArray &data, ReplaySession *out, QStr
     const FlowDirection &hostToClient = serverIsA ? selected->ab : selected->ba;
     out->serverEndpoint = (serverIsA ? selected->a : selected->b).toString();
     out->clientEndpoint = (serverIsA ? selected->b : selected->a).toString();
-    out->records = extractRecords(reassembleDirection(hostToClient));
+    out->gaps.clear();
+    out->records = extractRecords(reassembleDirection(hostToClient), &out->gaps);
 
     if (out->records.isEmpty()) {
         if (error) *error = QStringLiteral("No TN5250 session data found in capture");

@@ -408,8 +408,7 @@ void Q5250ScreenWidget::mousePressEvent(QMouseEvent *event) {
     }
     if (event->button() == Qt::LeftButton) {
         QPoint cellPos = screenToCell(event->pos());
-        if (m_screenBuffer && cellPos.x() >= 0 && cellPos.y() >= 0 &&
-            cellPos.y() < m_screenBuffer->rows() && cellPos.x() < m_screenBuffer->cols()) {
+        if (cellPos.x() >= 0 && cellPos.y() >= 0) {
             if (m_selectionEnabled) {
                 // Prepare for click-or-drag: start selection at pressed cell
                 m_selecting = true;
@@ -433,7 +432,7 @@ void Q5250ScreenWidget::mouseMoveEvent(QMouseEvent *event) {
         }
     }
     // Hotspot hover cursor
-    if (m_hotspotDetector.isEnabled() && !(event->buttons() & Qt::LeftButton)) {
+    if (m_hotspotDetector.isEnabled() && !isViewingHistory() && !(event->buttons() & Qt::LeftButton)) {
         QPoint cellPos = screenToCell(event->pos());
         if (cellPos.x() >= 0 && cellPos.y() >= 0) {
             const core::Hotspot *hs = core::HotspotDetector::hotspotAt(

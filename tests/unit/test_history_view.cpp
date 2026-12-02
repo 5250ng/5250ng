@@ -19,6 +19,7 @@
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QMouseEvent>
 #include <QtTest/QtTest>
 
 using ui::widgets::KeyboardState;
@@ -35,13 +36,18 @@ class TestHistoryView : public QObject {
     void cleanup();
 
     void testHistoryViewPaintsSnapshot();
+    void testHistoryNavigationSkipsTheLiveScreen();
+    void testClearedLiveScreenKeepsNewestHistoryBrowsable();
     void testExitPaintsLiveScreenAgain();
     void testKeyReturnsToLiveScreen();
     void testNewSnapshotKeepsViewedScreen();
     void testModifierKeyStaysInHistory();
     void testCopyTakesViewedScreen();
+    void testHistoryKeepsItsOwnGraphicsPlane();
     void testInputRefusedWhileViewing();
     void testClickDoesNotMoveLiveCursor();
+    void testClickUsesRenderedCellBounds();
+    void testWideSnapshotFitsAndCanBeSelected();
     void testDroppedSnapshotReturnsToLiveScreen();
 
   private:
@@ -64,16 +70,17 @@ void TestHistoryView::cleanup() {
     m_widget = nullptr;
 }
 
-// Writes the text cell by cell, as the host data stream does, and waits for
-// the screen to be recorded in history
+// Render one host presentation without a network connection.
 void TestHistoryView::drawScreen(const QString &text) {
     auto *buf = m_widget->screenBuffer();
     const int before = m_widget->screenHistory()->count();
+    m_widget->beginHostScreenUpdate();
     buf->clear();
     buf->setCursorVisible(false);
     for (int i = 0; i < text.size(); ++i)
         buf->writeChar(0, i, core::EBCDIC::charToEBCDIC(text[i]));
-    QTRY_COMPARE_WITH_TIMEOUT(m_widget->screenHistory()->count(), before + 1, 2000);
+    m_widget->endHostScreenUpdate();
+    QCOMPARE(m_widget->screenHistory()->count(), before + 1);
 }
 
 QImage TestHistoryView::paint() {
@@ -89,6 +96,48 @@ void TestHistoryView::testHistoryViewPaintsSnapshot() {
 
     m_widget->viewHistoryScreen(1); // index 0 is the newest snapshot
     QCOMPARE(paint(), first);
+}
+
+void TestHistoryView::testHistoryNavigationSkipsTheLiveScreen() {
+    drawScreen("FIRST SCREEN");
+    const auto first = paint();
+    m_widget->historyBack();
+    QVERIFY(!m_widget->isViewingHistory());
+
+    drawScreen("SECOND SCREEN");
+    const auto second = paint();
+    drawScreen("THIRD SCREEN");
+    const auto live = paint();
+    QSignalSpy footer(m_widget, &Q5250ScreenWidget::historyViewChanged);
+
+    m_widget->historyBack();
+    QCOMPARE(paint(), second);
+    QCOMPARE(footer.last().at(0).toInt(), 0);
+    QCOMPARE(footer.last().at(1).toInt(), 2);
+
+    m_widget->historyBack();
+    QCOMPARE(paint(), first);
+    m_widget->historyBack();
+    QCOMPARE(paint(), first);
+    m_widget->historyForward();
+    QCOMPARE(paint(), second);
+    m_widget->historyForward();
+    QVERIFY(!m_widget->isViewingHistory());
+    QCOMPARE(paint(), live);
+}
+
+void TestHistoryView::testClearedLiveScreenKeepsNewestHistoryBrowsable() {
+    drawScreen("LAST HOST SCREEN");
+    const auto lastHostScreen = paint();
+    m_widget->screenBuffer()->clear();
+    m_widget->invalidateLiveHistorySnapshot();
+    const auto cleared = paint();
+
+    m_widget->historyBack();
+    QCOMPARE(paint(), lastHostScreen);
+    m_widget->historyForward();
+    QVERIFY(!m_widget->isViewingHistory());
+    QCOMPARE(paint(), cleared);
 }
 
 void TestHistoryView::testExitPaintsLiveScreenAgain() {
@@ -145,6 +194,36 @@ void TestHistoryView::testCopyTakesViewedScreen() {
     QVERIFY2(copied.startsWith(QStringLiteral("FIRST SCREEN")), qPrintable(copied.left(20)));
 }
 
+void TestHistoryView::testHistoryKeepsItsOwnGraphicsPlane() {
+    drawScreen("SAME TEXT");
+    const auto textOnly = paint();
+    auto *history = m_widget->screenHistory();
+
+    QImage plane(64, 32, QImage::Format_RGB32);
+    plane.fill(Qt::red);
+    m_widget->beginHostScreenUpdate();
+    m_widget->setGddmGraphicsPlane(plane, true);
+    m_widget->endHostScreenUpdate();
+    QCOMPARE(history->count(), 2);
+    const auto red = paint();
+    QVERIFY(red != textOnly);
+
+    plane.fill(Qt::blue);
+    m_widget->beginHostScreenUpdate();
+    m_widget->setGddmGraphicsPlane(plane, true);
+    m_widget->endHostScreenUpdate();
+    QCOMPARE(history->count(), 3);
+    const auto blue = paint();
+    QVERIFY(blue != red);
+
+    m_widget->viewHistoryScreen(1);
+    QCOMPARE(paint(), red);
+    m_widget->viewHistoryScreen(2);
+    QCOMPARE(paint(), textOnly);
+    m_widget->exitHistoryView();
+    QCOMPARE(paint(), blue);
+}
+
 void TestHistoryView::testInputRefusedWhileViewing() {
     // Hotspots, the virtual keyboard and paste ask acceptsInput() first
     drawScreen(QStringLiteral("FIRST SCREEN"));
@@ -152,6 +231,61 @@ void TestHistoryView::testInputRefusedWhileViewing() {
     m_widget->viewHistoryScreen(0);
     QVERIFY(!m_widget->acceptsInput(core::MappedAction::Enter));
     QVERIFY(!m_widget->acceptsInput(core::MappedAction::None));
+}
+
+void TestHistoryView::testClickUsesRenderedCellBounds() {
+    using ui::themes::TerminalTheme;
+    m_widget->setGridMode(TerminalTheme::Wide);
+    m_widget->resize(840, 492);
+    m_widget->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_widget));
+
+    // Both axes have fractional dimensions (10.5 px and 20.5 px).
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::NoModifier, QPoint(801, 413));
+    QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(76, 20));
+
+    // A boundary rounded down still belongs to the cell drawn there.
+    m_widget->resize(832, 492);
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::NoModifier, QPoint(10, 0));
+    QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(1, 0));
+
+    m_widget->resize(1100, 492);
+    m_widget->setGridMode(TerminalTheme::Packed);
+    const int margin = (m_widget->width() - qRound(80 * m_widget->cellWidthF())) / 2;
+    QVERIFY(margin > 0);
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::NoModifier, QPoint(margin - 1, 30));
+    QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(1, 0));
+}
+
+void TestHistoryView::testWideSnapshotFitsAndCanBeSelected() {
+    m_widget->setCursorEnabled(false);
+    m_widget->setGridMode(ui::themes::TerminalTheme::Wide);
+    m_widget->resize(840, 480);
+    m_widget->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_widget));
+
+    m_widget->setScreenSize(27, 132);
+    drawScreen(QString(130, ' ') + "AB");
+    const auto original = paint();
+    m_widget->setScreenSize(24, 80);
+    drawScreen("LIVE");
+
+    m_widget->viewHistoryScreen(1);
+    QCOMPARE(m_widget->cellWidthF(), qreal(840) / 132);
+    QCOMPARE(paint(), original);
+
+    const QPoint start(830, 5);
+    const QPoint end(838, 5);
+    QTest::mousePress(m_widget, Qt::LeftButton, Qt::NoModifier, start);
+    QMouseEvent move(QEvent::MouseMove, end, m_widget->mapToGlobal(end),
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_widget, &move);
+    QTest::mouseRelease(m_widget, Qt::LeftButton, Qt::NoModifier, end);
+    m_widget->copySelection();
+    QCOMPARE(QApplication::clipboard()->text(), QString("AB"));
+
+    m_widget->exitHistoryView();
+    QCOMPARE(m_widget->cellWidthF(), qreal(840) / 80);
 }
 
 void TestHistoryView::testClickDoesNotMoveLiveCursor() {
@@ -170,11 +304,13 @@ void TestHistoryView::testDroppedSnapshotReturnsToLiveScreen() {
     drawScreen(QStringLiteral("SECOND SCREEN"));
     m_widget->viewHistoryScreen(1); // the oldest, dropped by the next push
     auto *buf = m_widget->screenBuffer();
+    m_widget->beginHostScreenUpdate();
     buf->clear();
     const QString third = QStringLiteral("THIRD SCREEN");
     for (int i = 0; i < third.size(); ++i)
         buf->writeChar(0, i, core::EBCDIC::charToEBCDIC(third[i]));
-    QTRY_VERIFY_WITH_TIMEOUT(!m_widget->isViewingHistory(), 2000);
+    m_widget->endHostScreenUpdate();
+    QVERIFY(!m_widget->isViewingHistory());
 }
 
 QTEST_MAIN(TestHistoryView)

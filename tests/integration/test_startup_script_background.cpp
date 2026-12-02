@@ -14,11 +14,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "core/session_logger.h"
 #include "session/config.h"
 #include "ui/main_window.h"
 #include "ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.h"
 
+#include <QFile>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -82,6 +85,54 @@ class TestStartupScriptBackground : public QObject {
         QCOMPARE(tabs->currentIndex(), 1);
         QVERIFY2(global->statusText().contains(portB), qPrintable(global->statusText()));
     }
+    void manualScriptLogsToItsOwnTab() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString scriptPath = directory.filePath("test.5250script");
+        QFile script(scriptPath);
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("WAIT 500\nLOG \"from A\"\n");
+        script.close();
+
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        connect(&host, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = host.nextPendingConnection())
+                socket->write(QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+        });
+        session::SessionConfig config;
+        config.setName("script-log");
+        config.setHostname("127.0.0.1");
+        config.setPort(host.serverPort());
+
+        MainWindow window;
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        window.autoConnect(config);
+        QTRY_COMPARE(tabs->count(), 1);
+        window.autoConnect(config);
+        QTRY_COMPARE(tabs->count(), 2);
+
+        auto *logA = tabs->widget(0)->findChild<core::SessionLogger *>();
+        auto *logB = tabs->widget(1)->findChild<core::SessionLogger *>();
+        QVERIFY(logA && logB);
+        const QString pathA = directory.filePath("a.log");
+        const QString pathB = directory.filePath("b.log");
+        QVERIFY(logA->start(pathA));
+        QVERIFY(logB->start(pathB));
+
+        tabs->setCurrentIndex(0);
+        QVERIFY(QMetaObject::invokeMethod(&window, "onRunScript", Q_ARG(QString, scriptPath)));
+        tabs->setCurrentIndex(1);
+
+        const auto hasMessage = [](const QString &path) {
+            QFile log(path);
+            return log.open(QIODevice::ReadOnly) && log.readAll().contains("[SCRIPT] from A");
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(hasMessage(pathA), 3000);
+        QVERIFY(!hasMessage(pathB));
+    }
+
 };
 
 QTEST_MAIN(TestStartupScriptBackground)

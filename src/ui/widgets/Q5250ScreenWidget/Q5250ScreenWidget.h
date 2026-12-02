@@ -30,6 +30,7 @@
 #include <QMouseEvent>
 #include <QTimer>
 #include <QWidget>
+#include <memory>
 #include "Q5250Cursor.h"
 
 namespace ui::widgets {
@@ -79,14 +80,29 @@ class Q5250ScreenWidget : public QWidget {
     // Match and Replace
     void setMatchReplaceEngine(core::MatchReplaceEngine *engine);
     core::MatchReplaceEngine *matchReplaceEngine() const { return m_matchReplace; }
+
+    // This session's code page. core::EBCDIC holds the active tab's, so a
+    // reader serving a background session decodes with this one (#481)
+    void setCodePage(core::CodePage::ID id) {
+        m_codePage = core::CodePage(id);
+        if (m_encoder) m_encoder->setCodePage(id);
+    }
+    const core::CodePage &codePage() const { return m_codePage; }
     void refreshMatchReplaceOverlay();
 
     // Screen history
     core::ScreenHistory *screenHistory() { return &m_screenHistory; }
+    bool importHistoryJson(const QString &path, QString &error);
     bool isViewingHistory() const { return m_historyIndex >= 0; }
     int historyIndex() const { return m_historyIndex; }
+    void historyBack();
+    void historyForward();
     void viewHistoryScreen(int index);
     void exitHistoryView();
+    void invalidateLiveHistorySnapshot();
+    void beginHostScreenUpdate();
+    void captureHostScreen();
+    void endHostScreenUpdate();
 
     // Screen buffer access
     ScreenBuffer *screenBuffer() { return m_screenBuffer; }
@@ -246,7 +262,7 @@ class Q5250ScreenWidget : public QWidget {
   private:
     // Rendering
     void renderScreen(QPainter &painter);
-    void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell);
+    void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell, bool graphicsVisible);
     void renderCursorRules(QPainter &painter);
     void renderCellGrid(QPainter &painter);
     void renderSelectionBorder(QPainter &painter);
@@ -382,13 +398,27 @@ class Q5250ScreenWidget : public QWidget {
 
     // Match and Replace overlay
     core::MatchReplaceEngine *m_matchReplace = nullptr;
+    core::CodePage m_codePage;
+    bool m_matchReplaceDirty = false; // screen changed since the last overlay rebuild
 
     // Screen history / scrollback
     core::ScreenHistory m_screenHistory;
     int m_historyIndex = -1; // -1 = live screen
-    QTimer m_historyTimer;   // snapshots a screen once it stops changing
+    bool m_latestSnapshotIsLive = false;
+    int firstBrowsableHistoryIndex() const;
+    void notifyHistoryViewChanged();
+    bool m_hostScreenUpdateInProgress = false;
+    QSize m_hostComparisonGrid;
+    QVector<ScreenCell> m_hostComparisonCells;
+    QImage m_hostComparisonGraphics;
     void pushScreenToHistory();
+    std::unique_ptr<core::CodePage> m_historyCodePage;
+    const core::CodePage &displayedCodePage() const {
+        return m_historyCodePage ? *m_historyCodePage : m_codePage;
+    }
     ScreenBuffer *m_historyBuffer = nullptr; // the viewed snapshot, for painting
+    const core::ScreenSnapshot *viewedSnapshot() const;
+    QSize displayedGridSize() const;
     const ScreenBuffer *displayedBuffer();
 };
 

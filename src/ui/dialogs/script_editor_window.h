@@ -44,7 +44,7 @@ class ScriptEditorWindow : public qt_ui_style::BaseFramelessWindow {
     static ScriptEditorWindow *existingInstance();
     static void setDefaultParent(QWidget *parent);
 
-    // "Edit scripts with" setting (Settings > Scripts), stored in QSettings
+    // Editor preference (Settings > Scripts > Editor & Library), stored in QSettings
     static EditorPreference editorPreference();
     static void setEditorPreference(EditorPreference preference);
 

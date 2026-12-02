@@ -38,8 +38,8 @@ QSize Q5250ScreenWidget::sizeHint() const {
         QFontMetrics fm(m_font);
         int cellWidth = fm.horizontalAdvance('M');
         int cellHeight = fm.height();
-        return QSize(cellWidth * m_screenBuffer->cols(),
-                     cellHeight * m_screenBuffer->rows());
+        const QSize grid = displayedGridSize();
+        return QSize(cellWidth * grid.width(), cellHeight * grid.height());
     }
     return QSize(640, 480);
 }
@@ -71,8 +71,9 @@ void Q5250ScreenWidget::calculateCellSize() {
         return;
     }
 
-    int cols = m_screenBuffer->cols();
-    int rows = m_screenBuffer->rows();
+    const QSize grid = displayedGridSize();
+    const int cols = grid.width();
+    const int rows = grid.height();
 
     if (cols <= 0 || rows <= 0) {
         QFontMetrics fm(m_baseFont);

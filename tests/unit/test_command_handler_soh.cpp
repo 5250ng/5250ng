@@ -69,6 +69,9 @@ class TestCommandHandlerSoh : public QObject {
     void testUnmaskedKeysSendFieldData();
     void testClearUnitResetsKeyMask();
 
+    void testHostHistoryCapturesRecordsAndIgnoresLocalInput();
+    void testReentrantDecoderWaitsForCurrentPresentation();
+
     // Issue #237: SOH clears the format table and the pending IC, so a host
     // window without an IC order gets the cursor in its own field.
     void testSohStartsNewFormatTable();
@@ -519,6 +522,64 @@ void TestCommandHandlerSoh::testClearUnitResetsKeyMask() {
     m_handler->onSohReceived(0, 0x00, 0x00, 0x04);
     m_handler->onClearScreenAlternateRequested();
     QCOMPARE(int(m_widget->cmdKeyMask()[2]), 0);
+}
+
+void TestCommandHandlerSoh::testHostHistoryCapturesRecordsAndIgnoresLocalInput() {
+    tn5250::client::DecoderAdapter decoder;
+    m_handler->connectDecoder(&decoder);
+    auto *history = m_widget->screenHistory();
+    auto *screen = m_widget->screenBuffer();
+    const auto presentation = [](const QString &label) {
+        const auto header = QByteArray::fromHex("0440" "04110008" "110101" "20");
+        const auto inputField = QByteArray::fromHex("130514" "110513" "1d400020000a");
+        return gdsRecord(header + core::EBCDIC::stringToEBCDIC(label) + inputField);
+    };
+
+    // The first record is fragmented and the following record shares its last chunk.
+    const QByteArray first = presentation("FIRST SCREEN");
+    decoder.parseData(first.left(8));
+    QCOMPARE(history->count(), 0);
+    decoder.parseData(first.mid(8) + presentation("SECOND SCREEN"));
+    QCOMPARE(history->count(), 2);
+    QVERIFY(history->at(0).cellData.startsWith(" SECOND SCREEN"));
+    QVERIFY(history->at(1).cellData.startsWith(" FIRST SCREEN"));
+
+    QTest::keyClick(m_widget, Qt::Key_A);
+    QTest::qWait(200);
+    QCOMPARE(screen->character(4, 19), core::EBCDIC::charToEBCDIC('a'));
+    QCOMPARE(history->count(), 2);
+
+    // A keyboard-only host record must not snapshot the pending input either.
+    decoder.parseData(gdsRecord(QByteArray::fromHex("04112000")));
+    QCOMPARE(history->count(), 2);
+
+    // Rewriting the existing label must not capture the operator's field.
+    const auto redraw = QByteArray::fromHex("04110008" "110101" "20") +
+        core::EBCDIC::stringToEBCDIC("SECOND SCREEN");
+    decoder.parseData(gdsRecord(redraw));
+    QCOMPARE(history->count(), 2);
+
+    decoder.parseData(presentation("THIRD SCREEN"));
+    QCOMPARE(history->count(), 3);
+    QVERIFY(history->at(0).cellData.startsWith(" THIRD SCREEN"));
+}
+
+void TestCommandHandlerSoh::testReentrantDecoderWaitsForCurrentPresentation() {
+    tn5250::client::DecoderAdapter decoder;
+    m_handler->connectDecoder(&decoder);
+    auto *history = m_widget->screenHistory();
+    connect(&decoder, &tn5250::client::DecoderAdapter::clearScreenRequested, this, [&] {
+        // A nested event loop can dispatch the next chunk before the current
+        // record has finished drawing. A keyboard-only record changes no cells.
+        decoder.parseData(gdsRecord(QByteArray::fromHex("04112000")));
+        QCOMPARE(history->count(), 0);
+    });
+
+    const auto payload = QByteArray::fromHex("0440" "04110008" "110101" "20") +
+        core::EBCDIC::stringToEBCDIC("COMPLETE");
+    decoder.parseData(gdsRecord(payload));
+    QCOMPARE(history->count(), 1);
+    QVERIFY(history->at(0).cellData.startsWith(" COMPLETE"));
 }
 
 void TestCommandHandlerSoh::testSohStartsNewFormatTable() {

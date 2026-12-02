@@ -24,9 +24,37 @@
 
 namespace agent {
 
-OpenAiProvider::OpenAiProvider(QObject *parent) : Provider(parent) {}
+OpenAiProvider::OpenAiProvider(QObject *parent)
+    : Provider(parent), m_endpoint(defaultChatEndpoint()) {}
+
+OpenAiProvider::OpenAiProvider(const QString &localServerUrl, QObject *parent)
+    : Provider(parent), m_local(true), m_endpoint(localChatEndpoint(localServerUrl)) {}
+
+QUrl OpenAiProvider::defaultChatEndpoint() {
+    return QUrl(QStringLiteral("https://api.openai.com/v1/chat/completions"));
+}
+
+QUrl OpenAiProvider::localChatEndpoint(const QString &serverUrl) {
+    QUrl url(serverUrl.trimmed(), QUrl::StrictMode);
+    if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https") ||
+        url.host().isEmpty() || url.authority().contains('@') || url.hasQuery() ||
+        url.hasFragment() || url.port() == 0)
+        return {};
+
+    QString path = url.path(QUrl::FullyEncoded);
+    while (path.endsWith('/'))
+        path.chop(1);
+    if (path.isEmpty())
+        path = "/v1";
+    if (!path.endsWith("/chat/completions"))
+        path += "/chat/completions";
+    url.setPath(path, QUrl::StrictMode);
+    return url;
+}
 
 QStringList OpenAiProvider::availableModels() const {
+    if (m_local)
+        return {};
     return {
         "gpt-4o",
         "gpt-4o-mini",
@@ -36,14 +64,27 @@ QStringList OpenAiProvider::availableModels() const {
 }
 
 bool OpenAiProvider::isConfigured() const {
+    if (m_local)
+        return !m_endpoint.isEmpty() && !m_model.trimmed().isEmpty();
     if (m_authMethod && m_authMethod->isAuthenticated() && !m_model.isEmpty())
         return true;
     return !m_apiKey.isEmpty() && !m_model.isEmpty();
 }
 
 void OpenAiProvider::sendMessage(const QString &userMessage, const QString &systemContext) {
+    sendMessage(userMessage, systemContext, true);
+}
+
+void OpenAiProvider::testLocalConnection() {
+    sendMessage("Say OK.", "Reply with only the word OK.", false);
+}
+
+void OpenAiProvider::sendMessage(const QString &userMessage, const QString &systemContext,
+                                 bool includeTools) {
     if (!isConfigured()) {
-        emit responseError("OpenAI provider is not configured. Please set an API key and model in Settings \u2192 Agent.");
+        emit responseError(m_local
+            ? QStringLiteral("Enter a server URL and model in Settings \u2192 AI \u2192 Provider.")
+            : QStringLiteral("OpenAI provider is not configured. Set up authentication and a model in Settings \u2192 AI \u2192 Provider."));
         return;
     }
 
@@ -56,7 +97,7 @@ void OpenAiProvider::sendMessage(const QString &userMessage, const QString &syst
     userMsg["content"] = userMessage;
     m_conversationHistory.append(userMsg);
 
-    sendRequest();
+    sendRequest(includeTools);
 }
 
 void OpenAiProvider::sendToolResult(const ToolResult &result) {
@@ -83,7 +124,7 @@ void OpenAiProvider::clearHistory() {
     m_pendingAssistantMessage = QJsonObject();
 }
 
-void OpenAiProvider::sendRequest() {
+void OpenAiProvider::sendRequest(bool includeTools) {
     cancel();
 
     // Build messages array: system + conversation history
@@ -101,19 +142,27 @@ void OpenAiProvider::sendRequest() {
     QJsonObject body;
     body["model"] = m_model;
     body["messages"] = messages;
-    body["tools"] = openaiToolsArray();
-    // This client executes exactly one tool call per turn (handleResponse
-    // dispatches a single ToolCall and sendToolResult appends a single
-    // role:"tool" message). A turn with N>1 tool_calls would require N tool
-    // messages in the continuation or the API rejects it with a 400 — so
-    // tell the API not to emit parallel tool calls.
-    body["parallel_tool_calls"] = false;
+    if (includeTools) {
+        const auto tools = openaiToolsArray();
+        if (!m_local || !tools.isEmpty())
+            body["tools"] = tools;
+        // The hosted API supports requesting only one tool call. Compatible
+        // local servers often require that this parameter be omitted.
+        if (!m_local)
+            body["parallel_tool_calls"] = false;
+    }
 
-    QNetworkRequest request(QUrl("https://api.openai.com/v1/chat/completions"));
+    QNetworkRequest request(m_endpoint);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    if (m_authMethod) {
+    if (m_local) {
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::SameOriginRedirectPolicy);
+        if (!includeTools)
+            request.setTransferTimeout(120000);
+    }
+    if (!m_local && m_authMethod) {
         m_authMethod->applyAuth(request);
-    } else {
+    } else if (!m_apiKey.isEmpty()) {
         request.setRawHeader("Authorization", ("Bearer " + m_apiKey).toUtf8());
     }
 
@@ -138,7 +187,7 @@ void OpenAiProvider::handleResponse(QNetworkReply *reply) {
         if (detail.isEmpty()) {
             detail = reply->errorString();
         }
-        emit responseError("OpenAI error: " + detail);
+        emit responseError(displayName() + " error: " + detail);
         return;
     }
 
@@ -148,13 +197,13 @@ void OpenAiProvider::handleResponse(QNetworkReply *reply) {
 void OpenAiProvider::processResponseBody(const QByteArray &responseData) {
     QJsonDocument doc = QJsonDocument::fromJson(responseData);
     if (!doc.isObject()) {
-        emit responseError("Invalid response from OpenAI.");
+        emit responseError(QStringLiteral("Invalid response from %1.").arg(displayName()));
         return;
     }
 
     QJsonArray choices = doc.object()["choices"].toArray();
     if (choices.isEmpty()) {
-        emit responseError("No response from OpenAI.");
+        emit responseError(QStringLiteral("No response from %1.").arg(displayName()));
         return;
     }
 
@@ -167,6 +216,8 @@ void OpenAiProvider::processResponseBody(const QByteArray &responseData) {
     if (!toolCalls.isEmpty() && finishReason == "tool_calls") {
         // Save the full assistant message for continuation
         m_pendingAssistantMessage = message;
+        if (m_local && toolCalls.size() > 1)
+            m_pendingAssistantMessage["tool_calls"] = QJsonArray{toolCalls.at(0)};
 
         QJsonObject tc = toolCalls[0].toObject();
         QJsonObject function = tc["function"].toObject();
@@ -199,8 +250,12 @@ void OpenAiProvider::processResponseBody(const QByteArray &responseData) {
             emit responseError(QStringLiteral("The response was cut off (%1) before its tool call "
                                               "was complete; the tool call was not run.")
                                    .arg(finishReason.isEmpty() ? QStringLiteral("no finish reason") : finishReason));
+        } else if (finishReason == "length") {
+            if (!content.isEmpty())
+                emit responseReceived(content);
+            emit responseError("The reply reached a token limit and may be incomplete.");
         } else if (content.isEmpty()) {
-            emit responseError("No response from OpenAI.");
+            emit responseError(QStringLiteral("No response from %1.").arg(displayName()));
         } else {
             emit responseReceived(content);
         }

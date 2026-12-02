@@ -41,6 +41,7 @@
  - [x] Screen overlays: cursor rules (crosshair), field protection, input field indicators, cell grid
  - [x] Code page support: `CP037`, `CP273`, `CP277`, `CP278`, `CP280`, `CP284`, `CP285`, `CP297`, `CP500`, `CP870`, `CP420`, `CP424`, `CP838`
  - [x] Hotspot detection, screen history/scrollback, regex match & replace, session logging
+ - [x] Per-session approval policy for host-requested PC commands (STRPCCMD)
  - [x] Session logging with configurable verbosity (screens only, screens + keys, full protocol)
  - [x] Session replay from pcap/pcapng capture files with original timing
  - [x] Screenshot capture to PNG
@@ -174,6 +175,41 @@ Options:
     ./build/bin/5250ng --replay-pcap session-capture.pcapng
     ```
 
+### Host-requested PC commands (STRPCCMD)
+
+Set the policy for a trusted host in its connection profile under
+**Connection → PC Commands**.
+
+| Policy | What 5250ng does |
+|---|---|
+| Deny silently | Refuses the request. |
+| Deny and alert (default) | Refuses the request and shows the attempted command. |
+| Allow with confirmation | Shows the command and asks for approval before launching it. |
+| Allow without prompting | Gives the host permission to launch programs under your local account without asking. This option is insecure. |
+
+IBM i CL normally converts an unquoted `PCCMD` value to uppercase. Put
+apostrophes around the value to preserve its case. Enter the apostrophes
+yourself in the F4 prompter.
+
+```text
+STRPCCMD PCCMD('date') PAUSE(*NO)
+STRPCCMD PCCMD(date) PAUSE(*NO)
+```
+
+The first form sends `date` to 5250ng. The second sends `DATE`. 5250ng
+preserves the case it receives. Executable lookup typically distinguishes
+case on Linux and on case-sensitive macOS volumes. Windows lookup usually
+ignores case.
+
+5250ng splits the received value into a program and arguments on whitespace.
+Use double quotes around an argument that contains spaces, inside the CL
+apostrophes, as in `PCCMD('viewer "My Report.txt"')`. An unmatched double quote
+refuses the request. 5250ng launches the program directly, so shell operators
+are passed as arguments.
+
+See IBM’s [STRPCCMD reference](https://www.ibm.com/docs/en/i/7.5.0?topic=ssw_ibm_i_75%2Fcl%2Fstrpccmd.html)
+and [CL character-string rules](https://www.ibm.com/docs/en/i/7.4.0?topic=values-character-strings).
+
 ### Collecting logs for a bug report
 
 No command line needed:
@@ -201,18 +237,17 @@ No command line needed:
 <details>
 <summary><strong>Themes</strong></summary>
 
-5250ng ships with 13 terminal themes. Switch themes instantly from the menu or per-session settings.
+5250ng ships with 12 terminal themes. Switch themes instantly from the menu or per-session settings.
 
 | Theme | Style |
 |-------|-------|
 | `amber_phosphor` | Classic amber CRT |
 | `blue_terminal` | Blue-on-black retro |
-| `classic_green` | IBM 3270-style green screen |
 | `classic_white` | White terminal |
 | `dracula` | Dark with purple/red accents |
 | `high_contrast` | Accessibility-focused |
 | `ibm_3179` | Faithful IBM 3179 color display |
-| `ibm_infowindow_ii` | IBM InfoWindow II emulation |
+| `ibm_infowindow_ii` | IBM InfoWindow II 3488 green screen (default) |
 | `matrix` | Green Matrix style |
 | `modern_dark` | Contemporary dark |
 | `monokai` | Developer-friendly dark |
@@ -242,6 +277,16 @@ Browse, upload, and download files from the IBM i Integrated File System (IFS). 
 
 Open multiple connections in tabs. Each session has its own settings, theme, and connection profile. Sessions can be duplicated, renamed, and persist across restarts.
 
+Use **View → Export History…** to save the active tab's recorded screens as
+JSON. **View → Import History…** replaces the active tab's history. Use History
+Back and Forward to browse the imported screens.
+
+In **Connect… → Saved Sessions**, use **Export Profile…** and **Import Profile…**
+to move connection profiles between workstations. Exports omit credentials,
+session variables, and startup script contents. If the profile refers to local
+scripts or certificate files, the import lists those paths so you can attach
+the files on the destination workstation.
+
 </details>
 
 <details>
@@ -254,13 +299,34 @@ Automatically detects clickable elements on screen - function key labels (F3=Exi
 <details>
 <summary><strong>MCP Server & AI Integration</strong></summary>
 
+Open **Settings → AI → Provider** to choose a model and configure authentication
+for the built-in agent. **AI → Agent Panel** controls whether the panel opens
+with new terminal tabs. For MCP startup and port settings, use **Settings →
+Integrations → MCP Server**.
+
 5250ng includes a built-in [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server that exposes terminal tools over JSON-RPC 2.0, enabling AI agents to interact with AS/400 sessions programmatically. Tools include screen reading, keystroke sending, session management, screenshot capture, and 5250script execution.
 
 To sign an MCP session on without handing the IBM i password to the agent, call `login` with only `username`: 5250ng asks you for the password in a masked dialog and types it into the sign-on screen itself, so the password never appears in the MCP client's tool calls or results.
 
 For unattended use, tick **Allow MCP clients to open this session** on a saved session that stores a username and password. MCP clients can then find it with `list_saved_sessions` and open it with `create_session` and `profile`; its saved credentials are used for encrypted sign-on, or by `login` without a username and password, and are never returned to the client.
 
+The bundled Python client exposes the same flow through `list_saved_sessions()`,
+`create_session(profile="My profile")`, and `login(session_id)`. Pass a username
+without a password to prompt in the desktop app when saved credentials do not
+apply. Run `python3 tools/mcp_client.py --list-saved-sessions` to discover profiles,
+or `python3 tools/mcp_client.py --profile "My profile" --login` to open one and sign on.
+
 The integrated AI assistant supports OpenAI and Anthropic providers with API key or OAuth 2.0 authentication. It can generate 5250script from natural language descriptions and execute it on the terminal.
+
+For a self-hosted server such as [Ollama](https://docs.ollama.com/api/openai-compatibility)
+or [LM Studio](https://lmstudio.ai/docs/developer/openai-compat), open
+**Settings → AI → Provider** and select **Local (OpenAI-compatible)**.
+Enter the server URL, such as `http://localhost:11434/v1`, and the exact model
+name served by your installation. Enter an API key only if the server requires
+one. Click **Test Connection**, then **Save**. Agent Panel chat and script
+generation both use that server and model. Choose a tool-capable model for
+agent tools, or disable the tools under **Settings → AI → Tools** for plain
+chat with models that reject tool requests.
 
 </details>
 

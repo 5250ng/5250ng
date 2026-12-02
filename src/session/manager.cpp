@@ -30,6 +30,20 @@
 
 namespace session {
 
+namespace {
+
+void removePrivateSessionSettings(QJsonObject &json) {
+    for (const char *key : {"username", "password", "sessionVariables", "mcpAllowed",
+                           "allowInvalidCertificates", "pcCommandPolicy",
+                           "pcCommandEnabled", "pcCommandConfirmEachTime",
+                           "startupScriptSource", "startupScriptName", "startupScriptLinked",
+                           "startupScriptTrigger", "startupScriptOnReconnect"}) {
+        json.remove(QLatin1String(key));
+    }
+}
+
+} // namespace
+
 SessionManager::SessionManager(QObject *parent) : QObject(parent) {
     // Use application data directory for sessions
     QString appDataDir =
@@ -169,6 +183,100 @@ bool SessionManager::loadSessionFile(const QString &filePath,
     }
 
     return config.fromJson(doc.object());
+}
+
+bool SessionManager::exportSession(const QString &name, const QString &path, QString &error) {
+    SessionConfig config;
+    if (!loadSession(name, config)) {
+        error = QString("Could not load saved profile \"%1\".").arg(name);
+        return false;
+    }
+
+    QJsonObject json = config.toJson();
+    if (!config.startupScriptSource().isEmpty())
+        json["requiresStartupScript"] = true;
+    removePrivateSessionSettings(json);
+
+    QSaveFile file(path);
+    const QByteArray data = QJsonDocument(json).toJson();
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() ||
+        !file.flush() || !file.commit()) {
+        error = QString("Could not write the profile: %1").arg(file.errorString());
+        return false;
+    }
+    return true;
+}
+
+bool SessionManager::readImportedSession(const QString &path, SessionConfig &config,
+                                         QStringList &dependencies, QString &error) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        error = QString("Could not read the profile: %1").arg(file.errorString());
+        return false;
+    }
+
+    QJsonParseError parseError;
+    const auto doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError) {
+        error = QString("Invalid profile JSON: %1").arg(parseError.errorString());
+        return false;
+    }
+    if (!doc.isObject()) {
+        error = "A session profile must be a JSON object.";
+        return false;
+    }
+
+    QJsonObject json = doc.object();
+    const QString name = json.value("name").toString().trimmed();
+    const QString hostname = json.value("hostname").toString().trimmed();
+    if (name.isEmpty() || hostname.isEmpty()) {
+        error = "A session name and hostname are required.";
+        return false;
+    }
+    json["name"] = name;
+    json["hostname"] = hostname;
+    if (json.contains("useTLS") && !json.value("useTLS").isBool()) {
+        error = "The TLS mode must be a boolean.";
+        return false;
+    }
+    for (const char *key : {"port", "screenRows", "screenCols", "codePage"}) {
+        const auto value = json.value(QLatin1String(key));
+        if (!value.isUndefined() && !value.isDouble()) {
+            error = QString("The profile field \"%1\" must be a number.").arg(QLatin1String(key));
+            return false;
+        }
+    }
+
+    QStringList localFiles;
+    const bool usesStartupScript = json.take("requiresStartupScript").toBool() ||
+                                   !json.value("startupScriptSource").toString().isEmpty();
+    const auto script = json.take("startupScriptPath").toString();
+    if (!script.isEmpty())
+        localFiles << QString("Startup script: %1").arg(script);
+    else if (usesStartupScript)
+        localFiles << "Startup script (no source path in this profile)";
+
+    struct LocalFile {
+        const char *key;
+        const char *label;
+    };
+    for (const LocalFile &entry : {LocalFile{"tlsCaCertificateFile", "TLS CA certificate"},
+                                    LocalFile{"tlsClientCertificateFile", "TLS client certificate"},
+                                    LocalFile{"tlsClientKeyFile", "TLS client key"}}) {
+        const QString filePath = json.take(QLatin1String(entry.key)).toString();
+        if (!filePath.isEmpty())
+            localFiles << QString("%1: %2").arg(QLatin1String(entry.label), filePath);
+    }
+    removePrivateSessionSettings(json);
+
+    SessionConfig imported;
+    if (!imported.fromJson(json)) {
+        error = "One or more connection settings are out of range.";
+        return false;
+    }
+    config = imported;
+    dependencies = localFiles;
+    return true;
 }
 
 bool SessionManager::deleteSession(const QString &name) {

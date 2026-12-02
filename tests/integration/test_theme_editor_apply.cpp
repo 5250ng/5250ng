@@ -22,6 +22,10 @@
 #include "ui/themes/terminal_theme_manager.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QLabel>
+#include <QScopeGuard>
+#include <QUuid>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QTabWidget>
@@ -45,6 +49,43 @@ class TestThemeEditorApply : public QObject {
         TerminalThemeManager::instance().loadBuiltinThemes();
     }
 
+    void failedSaveKeepsEditedTheme() {
+        auto &manager = TerminalThemeManager::instance();
+        auto theme = manager.resolvedTheme("classic_green");
+        theme.id = "test_save_failure_" + QUuid::createUuid().toString(QUuid::Id128);
+        theme.builtin = false;
+        const QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+            + "/terminal_themes/" + theme.id + ".json";
+        // An existing directory at the JSON path forces failure on each platform.
+        QVERIFY(QDir().mkpath(path));
+        const auto cleanup = qScopeGuard([&] {
+            QDir().rmdir(path);
+            manager.deleteUserTheme(theme.id);
+        });
+        manager.registerTheme(theme);
+
+        SessionSettingsDialog editor;
+        editor.showTheme(theme.id);
+        QVERIFY(QMetaObject::invokeMethod(&editor, "onThemePropertyChanged"));
+        QVERIFY(editor.isThemeEdited());
+
+        QString message;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &dismiss, [&] {
+            auto *dialog = QApplication::activeModalWidget();
+            if (!dialog || dialog->windowTitle() != "Save Theme")
+                return;
+            for (auto *label : dialog->findChildren<QLabel *>())
+                message += label->text();
+            dialog->close();
+        });
+        dismiss.start(20);
+        QVERIFY(QMetaObject::invokeMethod(&editor, "onSaveTheme"));
+        QVERIFY(message.contains("Could not save theme"));
+        QVERIFY(editor.isThemeEdited());
+        QCOMPARE(editor.selectedThemeId(), theme.id);
+    }
+
     void applyFromThemePage() {
         QTcpServer host;
         QVERIFY(host.listen(QHostAddress::LocalHost, 0));
@@ -59,7 +100,7 @@ class TestThemeEditorApply : public QObject {
         config.setName(QStringLiteral("theme-editor"));
         config.setHostname(QStringLiteral("127.0.0.1"));
         config.setPort(host.serverPort());
-        config.setTerminalThemeId(QStringLiteral("classic_green"));
+        config.setTerminalThemeId(QStringLiteral("ibm_infowindow_ii"));
 
         MainWindow window;
         window.autoConnect(config);
@@ -69,7 +110,7 @@ class TestThemeEditorApply : public QObject {
             QStringList ids;
             auto &mgr = TerminalThemeManager::instance();
             for (const QString &id : mgr.availableThemes())
-                if (mgr.theme(id).parentThemeId == QStringLiteral("classic_green"))
+                if (mgr.theme(id).parentThemeId == QStringLiteral("ibm_infowindow_ii"))
                     ids << id;
             return ids;
         };
@@ -105,7 +146,7 @@ class TestThemeEditorApply : public QObject {
         QCOMPARE(afterFirstEdit.size(), before + 1);
         QVERIFY(afterFirstEdit.contains(shownAfterEdit)); // the editor follows the new theme
         QCOMPARE(afterSecondEdit, afterFirstEdit);        // updated in place
-        QVERIFY(TerminalThemeManager::instance().theme(QStringLiteral("classic_green")).builtin);
+        QVERIFY(TerminalThemeManager::instance().theme(QStringLiteral("ibm_infowindow_ii")).builtin);
     }
 };
 

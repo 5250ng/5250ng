@@ -15,6 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "../main_window.h"
+#include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 
 void MainWindow::onReconnect() {
     if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
@@ -32,8 +34,32 @@ void MainWindow::onReconnect() {
     // the finished thread delete the worker, which onCloseTabRequested()
     // then still uses.
     int oldIndex = m_activeIndex;
+    // The new tab takes this one's place and label, keeps a running log
+    // going, and keeps an MCP client's session id (#470)
+    ReopenedTab reopen;
+    reopen.index = oldIndex;
+    reopen.label = m_tabWidget->tabText(oldIndex);
+    if (s->sessionLogger && s->sessionLogger->isActive()) {
+        reopen.logPath = s->sessionLogger->filePath();
+        reopen.logVerbosity = s->sessionLogger->verbosity();
+    }
+    if (auto *panel = s->agentPanel) {
+        reopen.agentPanel = panel;
+        reopen.agentPanelVisible = !panel->isHidden();
+        if (s->displayWidget)
+            QObject::disconnect(s->displayWidget->screenBuffer(), nullptr, panel, nullptr);
+        panel->prepareForReconnect();
+        panel->hide();
+        panel->setParent(this);
+    }
+    const QString mcpSessionId = s->mcpControlled ? s->mcpSessionId : QString();
+    m_closingForReconnect = s;
     onCloseTabRequested(oldIndex);
+    m_closingForReconnect = nullptr;
     m_skipStartupScriptOnce = !config.startupScriptOnReconnect();
     m_inheritProfileSnapshotOnce = snapshot;
-    connectToServer(config);
+    m_reopenTabOnce = reopen;
+    connectToServer(config, mcpSessionId);
+    if (reopen.agentPanel && reopen.agentPanel->parentWidget() == this)
+        reopen.agentPanel->deleteLater();
 }

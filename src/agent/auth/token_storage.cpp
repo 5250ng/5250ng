@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "token_storage.h"
+#include "oauth_config.h"
 #include "core/settings_permissions.h"
 #include <QSettings>
 
@@ -26,24 +27,37 @@ TokenStorage &TokenStorage::instance() {
 }
 
 void TokenStorage::saveTokens(const QString &providerId, const QString &accessToken,
-                              const QString &refreshToken, const QDateTime &expiresAt) {
+                              const QString &refreshToken, const QDateTime &expiresAt,
+                              const OAuthConfig *binding) {
     QSettings settings;
     settings.beginGroup("AI/OAuth/" + providerId);
     settings.setValue("accessToken", accessToken);
     settings.setValue("refreshToken", refreshToken);
     settings.setValue("expiresAt", expiresAt.toString(Qt::ISODate));
+    if (binding) {
+        settings.setValue("tokenClientId", binding->clientId);
+        settings.setValue("tokenEndpoint", binding->tokenEndpoint);
+    } else {
+        settings.remove("tokenClientId");
+        settings.remove("tokenEndpoint");
+    }
     settings.endGroup();
     // OAuth access and refresh tokens must not be readable by other users
     core::restrictSettingsToOwner(settings);
 }
 
 bool TokenStorage::loadTokens(const QString &providerId, QString &accessToken,
-                              QString &refreshToken, QDateTime &expiresAt) const {
+                              QString &refreshToken, QDateTime &expiresAt,
+                              OAuthConfig *binding) const {
     QSettings settings;
     settings.beginGroup("AI/OAuth/" + providerId);
     accessToken = settings.value("accessToken").toString();
     refreshToken = settings.value("refreshToken").toString();
     QString expiresStr = settings.value("expiresAt").toString();
+    if (binding) {
+        binding->clientId = settings.value("tokenClientId").toString();
+        binding->tokenEndpoint = settings.value("tokenEndpoint").toString();
+    }
     settings.endGroup();
 
     if (accessToken.isEmpty()) return false;

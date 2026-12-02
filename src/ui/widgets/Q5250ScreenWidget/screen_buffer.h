@@ -62,6 +62,7 @@ class ScreenBuffer : public QObject {
     void resize(int rows, int cols);
 
     // Cell access
+    const QVector<ScreenCell> &cells() const { return m_buffer; }
     ScreenCell &cell(int row, int col);
     const ScreenCell &cell(int row, int col) const;
     uint8_t character(int row, int col) const;
