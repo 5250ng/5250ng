@@ -15,7 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "pcap_replay.h"
-#include "network/tn5250_qt/telnet/commands.h"
+#include "network/tn5250_qt/telnet/options.h"
+#include "network/tn5250_qt/telnet/stream_reader.h"
 #include <QFile>
 #include <QHash>
 #include <QHostAddress>
@@ -510,122 +511,64 @@ QVector<StreamChunk> reassembleDirection(const FlowDirection &dir, qsizetype pre
 // Passive telnet stream extraction
 // ---------------------------------------------------------------------------
 
-// Strips the telnet layer from a reassembled host→client stream and splits
-// the application data into records at IAC EOR boundaries. Mirrors the
-// parsing semantics of TN5250Client::processTelnetData, minus the replies.
+// Prefer EOR framing for captures that start mid-session and may have missed
+// negotiation. When neither negotiation nor a delimiter is found, the
+// capture may instead be an ordinary Telnet stream.
 QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks,
-                                     QVector<ReplayGap> *gaps = nullptr) {
-    QByteArray stream;
-    QVector<qsizetype> chunkEnds;
-    QVector<qint64> chunkTs;
-    QVector<qsizetype> gapOffsets; // stream offsets where bytes are missing
-    for (const StreamChunk &c : chunks) {
-        if (c.missingBefore > 0) {
-            gapOffsets.append(stream.size());
-            if (gaps) gaps->append({c.tsUsec, c.missingBefore});
-        }
-        stream.append(c.data);
-        chunkEnds.append(stream.size());
-        chunkTs.append(c.tsUsec);
-    }
-    int gapIdx = 0;
-    // After a gap the stream is resumed mid-record: everything up to the
-    // next IAC EOR belongs to the record that lost bytes, and is skipped
-    bool resync = false;
-
-    int tsIdx = 0;
-    auto timestampAt = [&](qsizetype offset) -> qint64 {
-        while (tsIdx < chunkEnds.size() - 1 && offset >= chunkEnds[tsIdx]) tsIdx++;
-        return chunkTs.isEmpty() ? 0 : chunkTs[tsIdx];
-    };
-
+                                     bool assumeEor, QVector<ReplayGap> &gaps) {
+    telnet::StreamReader reader;
+    using Kind = telnet::StreamReader::Kind;
+    enum class Framing { Unframed, AssumedEor, Eor };
+    constexpr auto iac = static_cast<uint8_t>(TelnetCommand::IAC);
+    constexpr auto eor = static_cast<uint8_t>(TelnetCommand::EOR);
+    constexpr auto eorOption = static_cast<uint8_t>(telnet::TelnetOption::END_OF_RECORD);
     QVector<ReplayRecord> records;
     QByteArray current;
     qint64 currentTs = 0;
-    bool inSubnegotiation = false;
-    const uchar IAC = static_cast<uchar>(TelnetCommand::IAC);
+    Framing framing = assumeEor ? Framing::AssumedEor : Framing::Unframed;
+    bool resync = false;
 
-    qsizetype i = 0;
-    const qsizetype size = stream.size();
-    while (i < size) {
-        if (gapIdx < gapOffsets.size() && i >= gapOffsets[gapIdx]) {
-            while (gapIdx < gapOffsets.size() && i >= gapOffsets[gapIdx]) ++gapIdx;
+    for (const StreamChunk &chunk : chunks) {
+        if (chunk.missingBefore > 0) {
+            gaps.append({chunk.tsUsec, chunk.missingBefore});
+            // Discard the partial record and any Telnet sequence cut by the
+            // gap. Skip through the next real EOR before accepting data again.
+            reader.reset();
             current.clear();
-            inSubnegotiation = false;
             resync = true;
         }
-        // No telnet sequence is read across the next gap: the bytes after
-        // it are not the ones that followed. A sequence cut by the gap
-        // resumes at the gap, which starts the resync
-        const qsizetype limit = gapIdx < gapOffsets.size() ? gapOffsets[gapIdx] : size;
-        uchar byte = static_cast<uchar>(stream[i]);
 
-        if (resync) {
-            if (byte == IAC && i + 1 < limit
-                && static_cast<uchar>(stream[i + 1]) == static_cast<uchar>(TelnetCommand::EOR))
+        reader.append(chunk.data);
+        while (const auto token = reader.next(resync || (framing != Framing::Unframed && !current.isEmpty()))) {
+            if (token->kind == Kind::Command && token->byte == eor) {
+                if (!current.isEmpty()) {
+                    records.append({chunk.tsUsec, telnet::repairGdsRecordLength(current)});
+                    current.clear();
+                }
+                framing = Framing::Eor;
                 resync = false;
-            // IAC IAC is a data byte: skip both so its second byte is not
-            // taken for the start of a command
-            i += (byte == IAC && i + 1 < limit) ? 2 : 1;
-            continue;
-        }
-
-        if (byte == IAC) {
-            if (i + 1 >= limit) {
-                if (limit == size) break; // truncated escape at capture end
-                i = limit;
-                continue;
+            } else if (token->kind == Kind::Negotiation && token->option == eorOption &&
+                       (token->byte == static_cast<uint8_t>(TelnetCommand::DO) ||
+                        token->byte == static_cast<uint8_t>(TelnetCommand::WILL))) {
+                framing = Framing::Eor;
+            } else if (!resync && (token->kind == Kind::Data || token->kind == Kind::UnescapedIac)) {
+                const auto byte = token->kind == Kind::Data ? token->byte : iac;
+                current.append(static_cast<char>(byte));
+                currentTs = chunk.tsUsec;
             }
-            uchar next = static_cast<uchar>(stream[i + 1]);
-
-            if (next == IAC) {
-                // Literal 0xFF. Inside a subnegotiation it belongs to the SB
-                // payload (which replay discards); outside it is app data.
-                if (!inSubnegotiation) {
-                    current.append(char(0xFF));
-                    currentTs = timestampAt(i);
-                }
-                i += 2;
-                continue;
-            }
-
-            if (telnet::isStandaloneTelnetCommand(next)) {
-                if (next == static_cast<uchar>(TelnetCommand::SE)) {
-                    inSubnegotiation = false;
-                } else if (next == static_cast<uchar>(TelnetCommand::EOR)) {
-                    if (!current.isEmpty()) {
-                        records.append({timestampAt(i), current});
-                        current.clear();
-                    }
-                }
-                i += 2;
-                continue;
-            }
-
-            // WILL / WONT / DO / DONT / SB take an option byte
-            if (i + 2 >= limit) {
-                if (limit == size) break;
-                i = limit;
-                continue;
-            }
-            if (next == static_cast<uchar>(TelnetCommand::SB)) {
-                inSubnegotiation = true;
-            }
-            i += 3;
-        } else if (inSubnegotiation) {
-            i++;
-        } else {
-            current.append(char(byte));
-            currentTs = timestampAt(i);
-            i++;
         }
     }
 
-    // Capture ended mid-record (no final IAC EOR): keep what we have, the
-    // decoder parses by GDS length prefix and tolerates a short tail.
-    if (!current.isEmpty()) {
+    if (framing == Framing::AssumedEor) {
+        current.clear();
+        gaps.clear();
+        return extractRecords(chunks, false, gaps);
+    }
+
+    // Without a final EOR the actual GDS length is unknown. Preserve the
+    // tail as captured and let the existing decoder use its length prefix.
+    if (!current.isEmpty())
         records.append({currentTs, current});
-    }
     return records;
 }
 
@@ -763,7 +706,7 @@ bool PcapReplayLoader::loadData(const QByteArray &data, ReplaySession *out, QStr
     out->serverEndpoint = (serverIsA ? selected->a : selected->b).toString();
     out->clientEndpoint = (serverIsA ? selected->b : selected->a).toString();
     out->gaps.clear();
-    out->records = extractRecords(reassembleDirection(hostToClient), &out->gaps);
+    out->records = extractRecords(reassembleDirection(hostToClient), !hostToClient.isnKnown, out->gaps);
 
     if (out->records.isEmpty()) {
         if (error) *error = QStringLiteral("No TN5250 session data found in capture");
