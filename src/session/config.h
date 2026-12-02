@@ -17,6 +17,7 @@
 #pragma once
 
 #include "core/codepage.h"
+#include "network/tn5250_qt/client/sign_on_options.h"
 #include "core/match_replace_engine.h"
 #include "core/pcap_replay.h"
 #include <QHash>
@@ -91,7 +92,7 @@ class SessionConfig : public QObject {
 
     // Device type is the terminal model (e.g. IBM-3179-2) sent via TERMINAL_TYPE
     QString deviceType() const { return m_deviceType; }
-    void setDeviceType(const QString &type) { m_deviceType = type; }
+    void setDeviceType(const QString &type);
 
     // Device name is the workstation identifier (e.g. MYTERM01) sent via DEVNAME.
     // Empty = server auto-assigns (recommended).
@@ -157,6 +158,8 @@ class SessionConfig : public QObject {
 
     QString password() const { return m_password; }
     void setPassword(const QString &password) { m_password = password; }
+    const tn5250::client::SignOnOptions &signOnOptions() const { return m_signOnOptions; }
+    void setSignOnOptions(const tn5250::client::SignOnOptions &options) { m_signOnOptions = options; }
 
     // Whether MCP clients may list and open this saved session and sign on
     // with its saved credentials (never returned to the client). Off unless
@@ -272,6 +275,7 @@ class SessionConfig : public QObject {
     QHash<QString, QString> m_sessionVariables;
     QString m_username;
     QString m_password;
+    tn5250::client::SignOnOptions m_signOnOptions;
     bool m_mcpAllowed = false;
     PcCommandPolicy m_pcCommandPolicy = PcCommandPolicy::DenyAndAlert;
     int m_connectTimeoutSeconds = kDefaultConnectTimeoutSeconds;

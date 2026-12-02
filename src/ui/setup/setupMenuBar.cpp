@@ -72,6 +72,19 @@ void MainWindow::setupMenuBar() {
     QAction *copyAction =
         editMenu->addAction("&Copy", this, &MainWindow::onEditCopy);
     copyAction->setShortcut(QKeySequence::Copy);
+    auto *copyScreen = editMenu->addAction(tr("Copy &Screen"), this, [this]() {
+        if (m_displayWidget)
+            m_displayWidget->copyScreen();
+    });
+    auto *copyTable = editMenu->addAction(tr("Copy as &Table"), this, [this]() {
+        if (m_displayWidget)
+            m_displayWidget->copyFieldsAsTable();
+    });
+    connect(editMenu, &QMenu::aboutToShow, this, [this, copyScreen, copyTable]() {
+        copyScreen->setEnabled(m_displayWidget != nullptr);
+        copyTable->setEnabled(m_displayWidget && !m_displayWidget->isViewingHistory()
+                              && !m_displayWidget->screenBuffer()->fields().isEmpty());
+    });
     QAction *pasteAction =
         editMenu->addAction("&Paste", this, &MainWindow::onEditPaste);
     pasteAction->setShortcut(QKeySequence::Paste);

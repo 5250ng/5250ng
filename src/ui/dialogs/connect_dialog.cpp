@@ -32,6 +32,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFrame>
+#include <QRegularExpressionValidator>
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QGroupBox>
@@ -177,22 +178,6 @@ void ConnectDialog::setupUI() {
         "certificates are accepted. Leave off unless you trust the host.");
     formLayout->addRow("", m_allowInvalidCertsCheck);
 
-    m_usernameEdit = new QLineEdit(this);
-    m_usernameEdit->setPlaceholderText("(optional - for encrypted sign-on)");
-    formLayout->addRow("Username:", m_usernameEdit);
-
-    m_passwordEdit = new QLineEdit(this);
-    m_passwordEdit->setPlaceholderText("(optional - for encrypted sign-on)");
-    m_passwordEdit->setEchoMode(QLineEdit::Password);
-    formLayout->addRow("Password:", m_passwordEdit);
-
-    m_mcpAllowedCheck = new QCheckBox("Allow MCP clients to open this session", this);
-    m_mcpAllowedCheck->setToolTip(
-        "When enabled, MCP clients can list this saved session, open it with "
-        "create_session and sign on with the username and password above. "
-        "The credentials are never sent to the MCP client.");
-    formLayout->addRow("", m_mcpAllowedCheck);
-
     // Emulated device dropdown
     m_deviceCombo = new QComboBox(this);
     // Populate supported devices
@@ -238,6 +223,43 @@ void ConnectDialog::setupUI() {
 
     connectionGroup->setLayout(formLayout);
     const int connectionPage = addPage(connectionGroup);
+
+    auto *signOnGroup = new QGroupBox(tr("Automatic sign-on"), this);
+    auto *signOnLayout = new QFormLayout(signOnGroup);
+    m_usernameEdit = new QLineEdit(signOnGroup);
+    m_usernameEdit->setPlaceholderText(tr("Optional"));
+    signOnLayout->addRow(tr("Username"), m_usernameEdit);
+    m_passwordEdit = new QLineEdit(signOnGroup);
+    m_passwordEdit->setPlaceholderText(tr("Optional"));
+    m_passwordEdit->setEchoMode(QLineEdit::Password);
+    signOnLayout->addRow(tr("Password"), m_passwordEdit);
+
+    using tn5250::client::PasswordSubstitute;
+    m_passwordSubstituteCombo = new QComboBox(signOnGroup);
+    m_passwordSubstituteCombo->setObjectName("passwordSubstitute");
+    m_passwordSubstituteCombo->addItem(tr("DES (QPWDLVL 0 or 1)"), int(PasswordSubstitute::Des));
+    m_passwordSubstituteCombo->addItem(tr("SHA-1 (QPWDLVL 2 or 3)"), int(PasswordSubstitute::Sha1));
+    m_passwordSubstituteCombo->addItem(tr("SHA-512 (QPWDLVL 4)"), int(PasswordSubstitute::Sha512));
+    m_passwordSubstituteCombo->setToolTip(tr("Choose the password level configured on the IBM i host."));
+    signOnLayout->addRow(tr("Password substitute"), m_passwordSubstituteCombo);
+
+    auto addStartupField = [&](const QString &label, const char *name) {
+        auto *edit = new QLineEdit(signOnGroup);
+        edit->setObjectName(QString::fromLatin1(name));
+        edit->setMaxLength(10);
+        edit->setValidator(new QRegularExpressionValidator(QRegularExpression("[ -~]{0,10}"), edit));
+        edit->setPlaceholderText(tr("Host default"));
+        signOnLayout->addRow(label, edit);
+        return edit;
+    };
+    m_currentLibraryEdit = addStartupField(tr("Current library"), "currentLibrary");
+    m_initialMenuEdit = addStartupField(tr("Initial menu"), "initialMenu");
+    m_initialProgramEdit = addStartupField(tr("Initial program"), "initialProgram");
+
+    m_mcpAllowedCheck = new QCheckBox(tr("Allow MCP clients to open this session"), signOnGroup);
+    m_mcpAllowedCheck->setToolTip(tr("Allow MCP clients to open this saved session using its sign-on settings."));
+    signOnLayout->addRow(m_mcpAllowedCheck);
+    const int signOnPage = addPage(signOnGroup);
 
     // TLS certificates
     QGroupBox *tlsGroup = new QGroupBox("TLS Certificates", this);
@@ -372,6 +394,14 @@ void ConnectDialog::setupUI() {
                                  static_cast<int>(cpId));
     }
     codePageLayout->addRow("EBCDIC Code Page:", m_codePageCombo);
+    m_keyboardTypeEdit = new QLineEdit(this);
+    m_keyboardTypeEdit->setObjectName("keyboardType");
+    m_keyboardTypeEdit->setMaxLength(3);
+    m_keyboardTypeEdit->setValidator(new QRegularExpressionValidator(QRegularExpression("[A-Za-z0-9]{0,3}"),
+                                                                     m_keyboardTypeEdit));
+    m_keyboardTypeEdit->setPlaceholderText(tr("Automatic from code page"));
+    m_keyboardTypeEdit->setToolTip(tr("Enter the three-character IBM keyboard type sent to the host."));
+    codePageLayout->addRow(tr("Keyboard type"), m_keyboardTypeEdit);
     codePageGroup->setLayout(codePageLayout);
     const int codePage = addPage(codePageGroup);
 
@@ -526,6 +556,7 @@ void ConnectDialog::setupUI() {
 
     QTreeWidgetItem *connectionCategory = addCategory(nullptr, "Connection", connectionPage);
     QTreeWidgetItem *serverItem = addCategory(connectionCategory, "Server", connectionPage);
+    addCategory(connectionCategory, tr("Sign-on"), signOnPage);
     addCategory(connectionCategory, "TLS Certificates", tlsPage);
     addCategory(connectionCategory, "Timeouts & Reconnect", reliabilityPage);
     addCategory(connectionCategory, "PC Commands", pcCommandsPage);
@@ -623,6 +654,12 @@ void ConnectDialog::updateUI() {
     m_tlsClientCertEdit->setText(m_currentConfig.tlsClientCertificateFile());
     m_tlsClientKeyEdit->setText(m_currentConfig.tlsClientKeyFile());
     m_passwordEdit->setText(m_currentConfig.password());
+    const auto &signOn = m_currentConfig.signOnOptions();
+    m_passwordSubstituteCombo->setCurrentIndex(qMax(0, m_passwordSubstituteCombo->findData(int(signOn.passwordSubstitute))));
+    m_currentLibraryEdit->setText(signOn.currentLibrary);
+    m_initialMenuEdit->setText(signOn.initialMenu);
+    m_initialProgramEdit->setText(signOn.initialProgram);
+    m_keyboardTypeEdit->setText(signOn.keyboardType);
     m_mcpAllowedCheck->setChecked(m_currentConfig.mcpAllowed());
     // Select device type in combo if supported
     int idx = m_deviceCombo->findText(m_currentConfig.deviceType());
@@ -721,6 +758,13 @@ session::SessionConfig ConnectDialog::getSessionConfig() const {
     config.setScreenCols(m_colsSpin->value());
     config.setUsername(m_usernameEdit->text());
     config.setPassword(m_passwordEdit->text());
+    tn5250::client::SignOnOptions signOn;
+    signOn.passwordSubstitute = static_cast<tn5250::client::PasswordSubstitute>(m_passwordSubstituteCombo->currentData().toInt());
+    signOn.currentLibrary = m_currentLibraryEdit->text().trimmed();
+    signOn.initialMenu = m_initialMenuEdit->text().trimmed();
+    signOn.initialProgram = m_initialProgramEdit->text().trimmed();
+    signOn.keyboardType = m_keyboardTypeEdit->text().trimmed().toUpper();
+    config.setSignOnOptions(signOn);
     config.setMcpAllowed(m_mcpAllowedCheck->isChecked());
     config.setCodePage(static_cast<core::CodePage::ID>(
         m_codePageCombo->currentData().toInt()));
