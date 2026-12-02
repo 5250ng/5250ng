@@ -20,10 +20,6 @@ namespace tn5250::devices {
 
 const QVector<Device> &supportedDevices() {
     static const QVector<Device> kDevices = {
-        // IBM-5555-C01   24 x 80 Double-Byte Character Set color display
-        {"IBM-5555-C01", 24, 80, true, true},
-        // IBM-5555-B01   24 x 80 Double-Byte Character Set (DBCS)
-        {"IBM-5555-B01", 24, 80, false, true},
         // IBM-3477-FC    27 x 132 color display
         {"IBM-3477-FC", 27, 132, true, false},
         // IBM-3477-FG    27 x 132 monochrome display

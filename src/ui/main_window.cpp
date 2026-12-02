@@ -42,6 +42,7 @@
 #include <QShortcut>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QIcon>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMenu>
@@ -70,6 +71,28 @@
 #include <QScreen>
 #include <QStyleOptionTab>
 #include <climits>
+
+static QString formatCursorPosition(const QPoint &cursor) {
+    return QStringLiteral("%1/%2").arg(cursor.y() + 1, 2, 10, QLatin1Char('0'))
+                                 .arg(cursor.x() + 1, 3, 10, QLatin1Char('0'));
+}
+
+static QIcon tlsLockIcon(const QColor &color) {
+    QIcon icon;
+    for (int scale : {1, 2}) {
+        QPixmap pixmap(16 * scale, 16 * scale);
+        pixmap.setDevicePixelRatio(scale);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(color, 1.5));
+        painter.drawArc(QRectF(4.5, 2.5, 7, 9), 0, 180 * 16);
+        painter.drawRoundedRect(QRectF(3, 7, 10, 7), 1.5, 1.5);
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
 
 // ---------------------------------------------------------------------------
 // Custom tab bar style: custom-paints ALL tabs with rounded top corners,
@@ -496,15 +519,52 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->connectionStatus = new ui::widgets::QConnectionStatusWidget(session->terminalContainer);
     session->connectionStatus->setState(tn5250::client::TN5250Client::ConnectionState::Disconnected);
     session->connectionStatus->setVisible(false);
-    // Keyboard state indicator
-    session->kbdStateLabel = new QLabel("", session->terminalContainer);
-    session->kbdStateLabel->setStyleSheet("padding: 0px 4px;");
-    footerLayout->addWidget(session->kbdStateLabel);
+    // Operator information for this tab, including a keyboard-accessible TLS action.
+    session->tlsDetailsButton = new QToolButton(session->terminalContainer);
+    session->tlsDetailsButton->setObjectName("oiaTls");
+    session->tlsDetailsButton->setText("TLS");
+    session->tlsDetailsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    session->tlsDetailsButton->setAccessibleName("TLS connection details");
+    session->tlsDetailsButton->setToolTip("Show certificate and cipher");
+    session->tlsDetailsButton->setFocusPolicy(Qt::StrongFocus);
+    session->tlsDetailsButton->setAutoRaise(true);
+    session->tlsDetailsButton->hide();
+    footerLayout->addWidget(session->tlsDetailsButton);
+    auto *tlsButton = session->tlsDetailsButton;
+    connect(tlsButton, &QToolButton::clicked, this, [this, tlsButton] {
+        const QString details = tlsButton->property("tlsDetails").toString();
+        if (details.isEmpty()) return;
+        QMessageBox dialog(QMessageBox::Information, "TLS Connection", details, QMessageBox::Ok, this);
+        dialog.setTextFormat(Qt::PlainText);
+        dialog.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        dialog.exec();
+    });
 
-    // System name indicator (detected from screen content)
-    session->systemNameLabel = new QLabel("", session->terminalContainer);
-    session->systemNameLabel->setStyleSheet("padding: 0px 4px;");
+    session->systemNameLabel = new QLabel(session->terminalContainer);
+    session->systemNameLabel->setObjectName("oiaSystemName");
+    session->systemNameLabel->setTextFormat(Qt::PlainText);
+    session->systemNameLabel->setAccessibleName("System name");
+    session->systemNameLabel->hide();
     footerLayout->addWidget(session->systemNameLabel);
+
+    session->deviceNameLabel = new QLabel(session->terminalContainer);
+    session->deviceNameLabel->setObjectName("oiaDevice");
+    session->deviceNameLabel->setTextFormat(Qt::PlainText);
+    session->deviceNameLabel->setAccessibleName("Device name");
+    session->deviceNameLabel->hide();
+    footerLayout->addWidget(session->deviceNameLabel);
+
+    session->codePageLabel = new QLabel(
+        QStringLiteral("CP %1").arg(static_cast<int>(config.codePage()), 3, 10, QLatin1Char('0')),
+        session->terminalContainer);
+    session->codePageLabel->setObjectName("oiaCodePage");
+    session->codePageLabel->setToolTip(core::CodePage::codepageName(config.codePage()));
+    footerLayout->addWidget(session->codePageLabel);
+
+    session->kbdStateLabel = new QLabel(session->terminalContainer);
+    session->kbdStateLabel->setObjectName("oiaState");
+    session->kbdStateLabel->setAccessibleName("Operator information");
+    footerLayout->addWidget(session->kbdStateLabel);
 
     // Screen history position indicator
     session->historyLabel = new QLabel("", session->terminalContainer);
@@ -517,7 +577,9 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     footerLayout->addWidget(session->macroLabel);
 
     footerLayout->addStretch();
-    session->coordinatesLabel = new QLabel("0/0", session->terminalContainer);
+    session->coordinatesLabel = new QLabel(formatCursorPosition(QPoint()), session->terminalContainer);
+    session->coordinatesLabel->setObjectName("oiaCursor");
+    session->coordinatesLabel->setAccessibleName("Cursor row and column");
     session->coordinatesLabel->setStyleSheet("padding: 0px;");
     footerLayout->addWidget(session->coordinatesLabel);
     QWidget *footerWidget = new QWidget(session->terminalContainer);
@@ -572,6 +634,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Keep overlay sized to terminalContainer
     session->terminalContainer->installEventFilter(this);
 
+    const auto &viewOptions = config.viewOptions();
     // MCP-controlled sessions: read-only for user input, but MCP-injected
     // input bypasses the read-only gate via the mcpInjecting flag.
     if (!mcpSessionId.isEmpty()) {
@@ -580,8 +643,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         session->displayWidget->setReadOnly(true);
     }
 
-    // Replay sessions have no peer to answer input: lock the screen
-    if (config.isReplay()) {
+    // Replay sessions have no peer to answer input: lock the screen.
+    if (config.isReplay() || viewOptions.readOnly.value_or(false)) {
         session->displayWidget->setReadOnly(true);
     }
 
@@ -595,7 +658,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             auto &cfg = agent::AgentConfig::instance();
             cfg.load();
             session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
-            setAgentPanelVisible(session, !config.isReplay() && cfg.showPanelForNewSessions());
+            setAgentPanelVisible(session, !config.isReplay() &&
+                viewOptions.agentPanelVisible.value_or(cfg.showPanelForNewSessions()));
             session->agentPanel->setProvider(
                 agent::createConfiguredProvider(cfg, session->agentPanel));
         }
@@ -642,13 +706,39 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     m_skipStartupScriptOnce = false;
     connect(session->worker, &tn5250::session::Worker::stateChanged, this,
         [this, session, startupScriptRan](tn5250::client::TN5250Client::ConnectionState state) {
+            using State = tn5250::client::TN5250Client::ConnectionState;
             if (session->agentPanel) {
                 session->agentPanel->setTerminalConnected(
                     !session->config.isReplay() &&
                     state == tn5250::client::TN5250Client::ConnectionState::Connected);
             }
             if (session->connectionStatus) {
+                const auto previousState = session->connectionStatus->state();
                 session->connectionStatus->setState(state);
+                if (state == State::Connecting || state == State::Disconnected || state == State::Error) {
+                    ++session->connectionGeneration;
+                    session->hostAvailable = false;
+                    session->confirmedSystemName = false;
+                    session->systemNameLabel->clear();
+                    session->systemNameLabel->hide();
+                    session->deviceNameLabel->clear();
+                    session->deviceNameLabel->hide();
+                    session->tlsDetailsButton->setProperty("tlsDetails", QString());
+                    session->tlsDetailsButton->hide();
+                }
+                // Error preserves the previous screen for inspection. Replace
+                // it before processing the first presentation of a retry.
+                if (state == State::Disconnected || (state == State::Connecting && previousState == State::Error)) {
+                    if (session->displayWidget && session->displayWidget->screenBuffer()) {
+                        // Unlock first so restoring a saved operator-error line
+                        // cannot put an old row back into the cleared screen.
+                        session->displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+                        session->displayWidget->screenBuffer()->clear();
+                        session->displayWidget->invalidateLiveHistorySnapshot();
+                        session->displayWidget->updateScreen();
+                    }
+                }
+                updateOperatorStatus(session);
                 switch (state) {
                 case tn5250::client::TN5250Client::ConnectionState::Connected:
                     session->connectionStatus->setStatusText(
@@ -673,14 +763,6 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     if (session->replayControls)
                         session->replayControls->stop();
                     session->connectionStatus->setStatusText("Not connected");
-                    // Clear the screen when the remote host closes the connection
-                    if (session->displayWidget && session->displayWidget->screenBuffer()) {
-                        session->displayWidget->screenBuffer()->clear();
-                        session->displayWidget->screenBuffer()->clearFields();
-                        session->displayWidget->invalidateLiveHistorySnapshot();
-                        session->displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
-                        session->displayWidget->updateScreen();
-                    }
                     break;
                 default:
                     break;
@@ -697,14 +779,66 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 // Sync global bottom-bar status from active session
                 m_globalConnectionStatus->setState(state);
                 m_globalConnectionStatus->setStatusText(session->connectionStatus->statusText());
+                updateKeypadActions();
             }
-            // Update MCP registry with connection status
+            // Readiness requires the completed TN5250 negotiation.
             if (session->mcpControlled && m_mcpServer) {
-                bool isConnected = (state == tn5250::client::TN5250Client::ConnectionState::Connected
-                                 || state == tn5250::client::TN5250Client::ConnectionState::Negotiating);
-                m_mcpServer->updateSessionStatus(session->mcpSessionId, isConnected);
+                using State = tn5250::client::TN5250Client::ConnectionState;
+                using McpState = mcp::McpConnectionState;
+                switch (state) {
+                case State::Connecting:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Connecting);
+                    break;
+                case State::Negotiating:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Negotiating);
+                    break;
+                case State::Connected:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Ready);
+                    break;
+                case State::Error:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Failed);
+                    break;
+                case State::Disconnected:
+                    m_mcpServer->updateSessionStatus(session->mcpSessionId, McpState::Disconnected);
+                    break;
+                }
             }
         });
+    connect(session->worker, &tn5250::session::Worker::tlsDetailsReceived,
+            tlsButton, [tlsButton](const QString &details) {
+                tlsButton->setProperty("tlsDetails", details);
+                tlsButton->show();
+            });
+    connect(session->worker, &tn5250::session::Worker::deviceNameRequested, this,
+            [session](const QString &name) {
+                if (!session->connectionStatus) return;
+                session->deviceNameLabel->setText(name.isEmpty()
+                    ? QString() : QObject::tr("Device %1 (requested)").arg(name));
+                session->deviceNameLabel->setVisible(!name.isEmpty());
+            });
+    connect(session->worker, &tn5250::session::Worker::deviceConfirmed, this,
+            [session](const QString &name, const QString &system) {
+                using State = tn5250::client::TN5250Client::ConnectionState;
+                if (!session->connectionStatus || session->connectionStatus->state() != State::Connected)
+                    return;
+                session->hostAvailable = true;
+                if (!name.isEmpty()) {
+                    session->deviceNameLabel->setText(QObject::tr("Device %1").arg(name));
+                    session->deviceNameLabel->show();
+                }
+                if (!system.isEmpty()) {
+                    session->confirmedSystemName = true;
+                    session->systemNameLabel->setText(system);
+                    session->systemNameLabel->show();
+                }
+                updateOperatorStatus(session);
+            });
+    connect(session->worker, &tn5250::session::Worker::stoppedByUser, this, [this, session] {
+        if (session->mcpControlled && m_mcpServer) {
+            m_mcpServer->updateSessionStatus(session->mcpSessionId, mcp::McpConnectionState::Disconnected,
+                                              QStringLiteral("Disconnected by user."));
+        }
+    });
     // Automatic reconnect after a dropped connection: show progress in the
     // status bar and let the startup script run again if the session wants it.
     connect(session->worker, &tn5250::session::Worker::reconnectScheduled, this,
@@ -730,17 +864,35 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     connect(session->worker, &tn5250::session::Worker::errorOccurred, this,
         [this, session](const QString &error) {
             logger::Logger::instance()->error(QString("Connection error: %1").arg(error));
+            if (session->mcpControlled && m_mcpServer) {
+                m_mcpServer->updateSessionStatus(session->mcpSessionId,
+                                                  mcp::McpConnectionState::Failed, error);
+                if (session->connectionStatus)
+                    session->connectionStatus->setStatusText(error);
+                const int sessionIndex = m_sessions.indexOf(session);
+                if (sessionIndex >= 0 && sessionIndex == m_activeIndex)
+                    m_globalConnectionStatus->setStatusText(error);
+                return;
+            }
             int idx = m_sessions.indexOf(session);
             if (idx >= 0 && idx != m_activeIndex) {
                 m_tabWidget->setCurrentIndex(idx);
             }
             qt_ui_style::StyledMessageBox::warning(this, "Connection Error", error);
         });
-    // App data: feed this session's parser directly
-    connect(session->worker, &tn5250::session::Worker::appData, this, [this, session](const QByteArray &bytes) {
-        if (session->parser) {
-            session->parser->parseData(bytes);
-        } }, Qt::QueuedConnection);
+    // Live and replay records share the same protocol metadata path.
+    auto receiveRecord = [session](const QByteArray &bytes) {
+        using State = tn5250::client::TN5250Client::ConnectionState;
+        if (!session->parser || (!session->config.isReplay()
+                                && session->connectionStatus->state() != State::Connected))
+            return;
+        if (session->sessionLogger)
+            session->sessionLogger->logProtocolData(bytes.size(), true);
+        session->parser->parseData(bytes);
+    };
+    // Closing a tab drains its queued worker deliveries addressed here.
+    connect(session->worker, &tn5250::session::Worker::appData,
+            this, receiveRecord, Qt::QueuedConnection);
     if (auto *controls = session->replayControls) {
         connect(session->worker, &tn5250::session::Worker::replayLoaded, this,
             [session](const core::pcap::ReplaySession &capture) {
@@ -748,7 +900,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     session->replayControls->loadCapture(capture);
             });
         connect(controls, &ui::widgets::QReplayControls::recordReady,
-                session->parser, &tn5250::client::DecoderAdapter::parseData);
+                session->parser, receiveRecord);
         connect(controls, &ui::widgets::QReplayControls::resetRequested, this, [session] {
             session->parser->reset();
             session->commandHandler->resetReplayState();
@@ -867,6 +1019,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         display->setShowCellGrid(reopened->cellGrid);
         // Keep archived screens available while starting the new connection live.
         *display->screenHistory() = *reopened->history;
+    } else {
+        auto *display = session->displayWidget;
+        if (viewOptions.hotspots.has_value())
+            display->setHotspotsEnabled(*viewOptions.hotspots);
+        if (viewOptions.cursorRules.has_value())
+            display->setShowCursorRules(*viewOptions.cursorRules);
+        if (viewOptions.fieldProtection.has_value())
+            display->setShowFieldProtection(*viewOptions.fieldProtection);
+        if (viewOptions.inputFields.has_value())
+            display->setShowInputFields(*viewOptions.inputFields);
+        if (viewOptions.cellGrid.has_value())
+            display->setShowCellGrid(*viewOptions.cellGrid);
     }
 
     // Match & Replace rules saved with the session (#462)
@@ -875,6 +1039,9 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Wire display input - per-session, routes directly to this session's worker
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::inputReady, this,
         [session](const QByteArray &data) {
+            if (session->sessionLogger && data.size() >= 3)
+                session->sessionLogger->logAIDKey(
+                    QStringLiteral("0x%1").arg(static_cast<uint8_t>(data[2]), 2, 16, QLatin1Char('0')));
             if (session->worker) {
                 QMetaObject::invokeMethod(session->worker, "sendInput",
                     Qt::QueuedConnection, Q_ARG(QByteArray, data));
@@ -883,6 +1050,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // RFC 1205 Help in Error State uses the HLP bit and a No-Op GDS record.
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::operatorHelpRequested, this,
         [session](const QByteArray &packedErrorCode) {
+            if (session->sessionLogger)
+                session->sessionLogger->logAIDKey(QStringLiteral("Error Help"));
             if (session->worker) {
                 QMetaObject::invokeMethod(session->worker, "sendGDS", Qt::QueuedConnection,
                     Q_ARG(uint8_t, 0x01), Q_ARG(uint8_t, 0x00), Q_ARG(QByteArray, packedErrorCode));
@@ -891,6 +1060,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Attention key - telnet-level GDS(flags=0x40)
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::attentionRequested, this,
         [session]() {
+            if (session->sessionLogger)
+                session->sessionLogger->logAIDKey(QStringLiteral("Attention"));
             if (session->worker) {
                 QMetaObject::invokeMethod(session->worker, "sendAttention",
                     Qt::QueuedConnection);
@@ -899,6 +1070,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // System Request - telnet-level GDS(flags=0x04)
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::systemRequestRequested, this,
         [session]() {
+            if (session->sessionLogger)
+                session->sessionLogger->logAIDKey(QStringLiteral("System Request"));
             if (session->worker) {
                 QMetaObject::invokeMethod(session->worker, "sendSystemRequest",
                     Qt::QueuedConnection);
@@ -907,13 +1080,11 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     if (session->displayWidget->screenBuffer()) {
         connect(session->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::cursorMoved, this,
             [this, session]() {
-                if (m_sessions.indexOf(session) != m_activeIndex) return;
-                if (!session->displayWidget || !session->displayWidget->screenBuffer()
-                    || !session->coordinatesLabel) return;
-                updateCursorCoordinatesFont();
-                QPoint pos = session->displayWidget->screenBuffer()->cursorPosition();
-                session->coordinatesLabel->setText(
-                    QString("%1/%2").arg(pos.y() + 1).arg(pos.x() + 1));
+                if (!session->coordinatesLabel) return;
+                if (m_sessions.indexOf(session) == m_activeIndex)
+                    updateCursorCoordinatesFont();
+                const QPoint pos = session->displayWidget->screenBuffer()->cursorPosition();
+                session->coordinatesLabel->setText(formatCursorPosition(pos));
             });
     }
 
@@ -924,63 +1095,56 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             updateCursorCoordinatesFont();
         });
 
-    // Show the system named on the sign-on screen in the footer. The screen
-    // changes once per order while a record is drawn, so look once it has
-    // settled; the pointers guard against the tab closing meanwhile.
-    {
-        QPointer<ui::widgets::Q5250ScreenWidget> display = session->displayWidget;
-        QPointer<QLabel> label = session->systemNameLabel;
-        auto pending = std::make_shared<bool>(false);
-        connect(session->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::screenChanged,
-                session->displayWidget, [display, label, pending]() {
-            if (*pending) return;
-            *pending = true;
-            QTimer::singleShot(100, display.data(), [display, label, pending]() {
-                *pending = false;
-                if (!display || !label || !display->screenBuffer()) return;
-                auto *buf = display->screenBuffer();
-                QStringList rows;
-                for (int r = 0; r < qMin(buf->rows(), 8); ++r) {
-                    QByteArray row;
-                    for (int c = 0; c < buf->cols(); ++c)
-                        row.append(static_cast<char>(buf->character(r, c)));
-                    rows << display->codePage().toUnicode(row);
-                }
-                const QString systemName = core::signOnSystemName(rows);
-                if (!systemName.isEmpty())
-                    label->setText(systemName);
-            });
-        });
-    }
+    connect(session->parser, &tn5250::client::DecoderAdapter::parsingStarted, this, [session] {
+        session->presentationGeneration = session->connectionGeneration;
+    });
+    // Detect a sign-on label after the host's presentation is drawn, before
+    // any asynchronous events can substitute a screen from another connection.
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::hostPresentationChanged,
+            this, [session] {
+        using State = tn5250::client::TN5250Client::ConnectionState;
+        if (session->config.isReplay() || session->connectionStatus->state() != State::Connected ||
+            session->presentationGeneration != session->connectionGeneration)
+            return;
+        if (!session->hostAvailable) {
+            session->hostAvailable = true;
+            updateOperatorStatus(session);
+        }
+        if (session->confirmedSystemName || !session->systemNameLabel->text().isEmpty())
+            return;
+        const auto *display = session->displayWidget;
+        const auto *buf = display->screenBuffer();
+        QStringList rows;
+        for (int r = 0; r < qMin(buf->rows(), 8); ++r) {
+            QByteArray row;
+            row.reserve(buf->cols());
+            for (int c = 0; c < buf->cols(); ++c)
+                row.append(static_cast<char>(buf->displayedCharacter(r, c)));
+            rows << display->codePage().toUnicode(row);
+        }
+        const QString systemName = core::signOnSystemName(rows);
+        if (!systemName.isEmpty()) {
+            session->systemNameLabel->setText(systemName);
+            session->systemNameLabel->show();
+        }
+    });
+
+    auto syncKeypad = [this, display = session->displayWidget] {
+        if (display == m_displayWidget)
+            updateKeypadActions();
+    };
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::terminalStateChanged, this, syncKeypad);
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::historyViewChanged, this, syncKeypad);
 
     // Wire terminal state to status bar indicators
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::terminalStateChanged, this,
-        [session]() {
-            if (!session->displayWidget || !session->kbdStateLabel) return;
-            QString state;
-            switch (session->displayWidget->keyboardState()) {
-            case ui::widgets::KeyboardState::Locked:
-                state = "KBD LOCKED";
-                break;
-            case ui::widgets::KeyboardState::ErrorLocked:
-                state = "ERROR";
-                break;
-            case ui::widgets::KeyboardState::SystemRequest:
-                state = "SYSREQ";
-                break;
-            default:
-                if (session->displayWidget->insertMode())
-                    state = "INS";
-                break;
-            }
-            session->kbdStateLabel->setText(state);
-            if (session->displayWidget->messageWaiting())
-                session->kbdStateLabel->setText(state.isEmpty() ? "MW" : state + " MW");
-        });
+        [session]() { updateOperatorStatus(session); });
 
     // Wire history view changes
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::historyViewChanged, this,
-        [session](int index, int total) {
+        [this, session](int index, int total) {
+            if (m_activeIndex >= 0 && m_sessions[m_activeIndex] == session)
+                syncHistoryActions(session->displayWidget);
             if (!session->historyLabel) return;
             if (index < 0) {
                 session->historyLabel->setText("");
@@ -993,6 +1157,14 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Create per-session macro recorder and session logger
     session->macroRecorder = new core::MacroRecorder(session->container);
     session->sessionLogger = new core::SessionLogger(session->container);
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::displayedScreenRecorded,
+            session->sessionLogger, &core::SessionLogger::logScreenTransition);
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::sessionKeyUsed,
+            session->sessionLogger, &core::SessionLogger::logKeystroke);
+    connect(session->worker, &tn5250::session::Worker::applicationBytesQueued,
+            session->sessionLogger, [logger = session->sessionLogger](qsizetype bytes) {
+                logger->logProtocolData(bytes, false);
+            });
     // Reconnect keeps a running log going, appending to the same file
     if (reopened && !reopened->logPath.isEmpty())
         session->sessionLogger->start(reopened->logPath, reopened->logVerbosity);
@@ -1097,10 +1269,37 @@ void MainWindow::refreshAgentProviders() {
     }
 }
 
+void MainWindow::persistViewOption(session::SessionViewOption option, bool enabled) {
+    if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
+        return;
+
+    auto *session = m_sessions[m_activeIndex];
+    session->config.setViewOption(option, enabled);
+    m_currentSession.setViewOption(option, enabled);
+
+    const QString name = session->config.name();
+    if (session->mcpControlled || session->config.isReplay() || name.isEmpty() ||
+        name == "Current Session" || name == "Command Line Session")
+        return;
+
+    session::SessionManager manager;
+    session::SessionConfig saved;
+    if (!manager.loadSession(name, saved))
+        return;
+
+    // Apply just this toggle to the current profile. A second tab or the
+    // Connect dialog may have changed another preference since this tab opened.
+    const auto snapshot = QJsonDocument(saved.toJson()).toJson(QJsonDocument::Compact);
+    saved.setViewOption(option, enabled);
+    if (manager.saveSession(saved) && snapshot == session->profileSnapshot)
+        session->profileSnapshot = QJsonDocument(saved.toJson()).toJson(QJsonDocument::Compact);
+}
+
 void MainWindow::onToggleCursorRules() {
     if (m_displayWidget) {
         m_displayWidget->toggleCursorRules();
         m_cursorRulesAction->setChecked(m_displayWidget->showCursorRules());
+        persistViewOption(&session::SessionViewOptions::cursorRules, m_displayWidget->showCursorRules());
     }
 }
 
@@ -1108,6 +1307,7 @@ void MainWindow::onToggleFieldProtection() {
     if (m_displayWidget) {
         m_displayWidget->toggleFieldProtection();
         m_showFieldProtectionAction->setChecked(m_displayWidget->showFieldProtection());
+        persistViewOption(&session::SessionViewOptions::fieldProtection, m_displayWidget->showFieldProtection());
     }
 }
 
@@ -1115,6 +1315,7 @@ void MainWindow::onToggleInputFields() {
     if (m_displayWidget) {
         m_displayWidget->toggleInputFields();
         m_showInputFieldsAction->setChecked(m_displayWidget->showInputFields());
+        persistViewOption(&session::SessionViewOptions::inputFields, m_displayWidget->showInputFields());
     }
 }
 
@@ -1122,6 +1323,7 @@ void MainWindow::onToggleCellGrid() {
     if (m_displayWidget) {
         m_displayWidget->toggleCellGrid();
         m_showCellGridAction->setChecked(m_displayWidget->showCellGrid());
+        persistViewOption(&session::SessionViewOptions::cellGrid, m_displayWidget->showCellGrid());
     }
 }
 
@@ -1169,12 +1371,7 @@ void MainWindow::updateCursorCoordinates() {
     // Update font to match display widget (in case it changed due to resize)
     updateCursorCoordinatesFont();
 
-    QPoint cursorPos = m_displayWidget->screenBuffer()->cursorPosition();
-    // Display as 1-based (row/col) as terminals typically do
-    int row = cursorPos.y() + 1;
-    int col = cursorPos.x() + 1;
-
-    m_cursorCoordinates->setText(QString("%1/%2").arg(row).arg(col));
+    m_cursorCoordinates->setText(formatCursorPosition(m_displayWidget->screenBuffer()->cursorPosition()));
 }
 
 /**
@@ -1207,13 +1404,17 @@ void MainWindow::updateCursorCoordinatesFont() {
  * session is open: their handlers act on the active session only.
  */
 void MainWindow::syncSessionActions(Session *s) {
+    updateKeypadActions();
     auto *display = s ? s->displayWidget : nullptr;
+    syncHistoryActions(display);
     auto set = [](QAction *action, bool enabled, bool checked) {
         if (!action) return;
         action->setEnabled(enabled);
         action->setChecked(enabled && checked);
     };
     set(m_hotspotsAction, display, display && display->hotspotsEnabled());
+    m_mcpReadOnlyAction->setEnabled(display && !s->config.isReplay());
+    m_mcpReadOnlyAction->setChecked(display && display->isReadOnly());
     if (m_terminalZoomInAction) m_terminalZoomInAction->setEnabled(s != nullptr);
     if (m_terminalZoomOutAction) m_terminalZoomOutAction->setEnabled(s != nullptr);
     if (m_terminalZoomResetAction) m_terminalZoomResetAction->setEnabled(s != nullptr);
@@ -1248,7 +1449,6 @@ void MainWindow::setActiveSession(int index) {
         m_parser = nullptr;
         m_currentSession.setReplayPcapFile({});
         m_connected = false;
-        m_connectAction->setEnabled(true);
         m_disconnectAction->setEnabled(false);
         m_reconnectAction->setEnabled(false);
         m_duplicateAction->setEnabled(false);
@@ -1285,8 +1485,6 @@ void MainWindow::setActiveSession(int index) {
     m_globalConnectionStatus->setState(state);
     m_globalConnectionStatus->setStatusText(s->connectionStatus->statusText());
     syncSessionActions(s);
-    m_mcpReadOnlyAction->setEnabled(!s->config.isReplay());
-    m_mcpReadOnlyAction->setChecked(m_displayWidget->isReadOnly());
     updateCursorCoordinatesFont();
     updateCursorCoordinates();
 }
@@ -1381,11 +1579,12 @@ void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {
             QString("color: %1; background-color: %2; padding: 0px 4px;")
                 .arg(kbdColor.name(QColor::HexRgb), bgRgba));
     }
-    if (session->systemNameLabel) {
-        session->systemNameLabel->setStyleSheet(
-            QString("color: %1; background-color: %2; padding: 0px 4px;")
-                .arg(sysColor.name(QColor::HexRgb), bgRgba));
+    for (auto *label : {session->systemNameLabel, session->deviceNameLabel, session->codePageLabel}) {
+        label->setStyleSheet(QString("color: %1; background-color: %2;")
+                                 .arg(sysColor.name(QColor::HexRgb), bgRgba));
     }
+    session->tlsDetailsButton->setStyleSheet(QString("color: %1;").arg(sysColor.name(QColor::HexRgb)));
+    session->tlsDetailsButton->setIcon(tlsLockIcon(sysColor));
     if (session->historyLabel) {
         session->historyLabel->setStyleSheet(
             QString("color: %1; background-color: %2; padding: 0px 4px;")

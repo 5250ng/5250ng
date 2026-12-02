@@ -95,6 +95,7 @@ class Q5250ScreenWidget : public QWidget {
     bool importHistoryJson(const QString &path, QString &error);
     bool isViewingHistory() const { return m_historyIndex >= 0; }
     int historyIndex() const { return m_historyIndex; }
+    bool canBrowseHistoryBack() const;
     void historyBack();
     void historyForward();
     void viewHistoryScreen(int index);
@@ -160,7 +161,11 @@ class Q5250ScreenWidget : public QWidget {
 
     // Read-only mode (blocks user keyboard/mouse input except copy)
     // MCP-injected input bypasses read-only when m_mcpInjecting is set.
-    void setReadOnly(bool readOnly) { m_readOnly = readOnly; }
+    void setReadOnly(bool readOnly) {
+        if (m_readOnly == readOnly) return;
+        m_readOnly = readOnly;
+        emit terminalStateChanged();
+    }
     bool isReadOnly() const { return m_readOnly; }
 
     // MCP injection guard — set by AgentScriptRunner around sendEvent() calls
@@ -169,9 +174,15 @@ class Q5250ScreenWidget : public QWidget {
 
     // 5250 terminal state (keyboard lock, insert mode, etc.)
     KeyboardState keyboardState() const { return m_keyboardState; }
-    void setKeyboardState(KeyboardState state);
+    void setKeyboardState(KeyboardState state, bool awaitingHost = false);
+    bool awaitingHost() const { return m_awaitingHost; }
     bool insertMode() const { return m_insertMode; }
-    void setInsertMode(bool enabled) { m_insertMode = enabled; update(); }
+    void setInsertMode(bool enabled) {
+        if (m_insertMode == enabled) return;
+        m_insertMode = enabled;
+        emit terminalStateChanged();
+        update();
+    }
     bool messageWaiting() const { return m_messageWaiting; }
     void setMessageWaiting(bool on) { m_messageWaiting = on; emit terminalStateChanged(); }
     int icRow() const { return m_icRow; }
@@ -240,11 +251,14 @@ class Q5250ScreenWidget : public QWidget {
     void attentionRequested();
     void systemRequestRequested();
     void terminalStateChanged();
+    void hostPresentationChanged();
     void hotspotActivated(const core::Hotspot &hotspot);
     void historyViewChanged(int index, int total);
     void cellSizeChanged();
     void keyRecorded(int key, Qt::KeyboardModifiers mods, const QString &text);
     void aidKeyRecorded(uint8_t aidByte);
+    void displayedScreenRecorded(const QString &text, int rows, int cols);
+    void sessionKeyUsed(const QString &description);
 
   protected:
     bool event(QEvent *event) override;
@@ -252,6 +266,7 @@ class Q5250ScreenWidget : public QWidget {
     void resizeEvent(QResizeEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
@@ -293,8 +308,11 @@ class Q5250ScreenWidget : public QWidget {
     bool isCellSelected(int row,
                         int col) const; // Check if a cell is in the selection
     bool hasSelection() const;
+    void copyDisplayRectangle(const QRect &cells);
   public:
     void copySelection();
+    void copyScreen();
+    void copyFieldsAsTable();
     void clearSelection();
     void selectAll();
   private:
@@ -389,6 +407,7 @@ class Q5250ScreenWidget : public QWidget {
     // Selection state
     bool m_selecting;
     QPoint m_selectionStart; // Cell coordinates (row, col)
+    bool m_selectSingleCell = false;
     QPoint m_selectionEnd;   // Cell coordinates (row, col)
     bool m_selectionEnabled = true;
     bool m_readOnly = false;
@@ -406,6 +425,7 @@ class Q5250ScreenWidget : public QWidget {
 
     // 5250 terminal state
     KeyboardState m_keyboardState;
+    bool m_awaitingHost = false;
     bool m_insertMode;
     int m_wheelAccumulator = 0; // wheel delta not yet turned into a Roll
     bool m_messageWaiting;

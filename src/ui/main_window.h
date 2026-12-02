@@ -51,6 +51,8 @@
 #include <QTabWidget>
 #include <QThread>
 #include <QTimer>
+#include <QToolButton>
+#include <QToolBar>
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
@@ -113,7 +115,7 @@ class MainWindow : public MainWindowBase {
     void onTabMoved(int from, int to);
     void onCloseTabRequested(int index);
     void onRenameTabRequested(int index);
-    void onNewSession();
+    void onEditSavedSessions();
     void onAbout();
     void onTakeScreenshot();
     void onToggleCursorRules();
@@ -176,6 +178,10 @@ class MainWindow : public MainWindowBase {
   private:
     void setupUI();
     void setupMenuBar();
+    void setupKeypadBar(QMenu *viewMenu);
+    void saveKeypadBarState() const;
+    void updateKeypadActions();
+    bool keypadAcceptsInput(core::MappedAction action) const;
     void setupStatusBar();
     void connectToServer(const session::SessionConfig &config,
                          const QString &mcpSessionId = QString());
@@ -201,6 +207,13 @@ class MainWindow : public MainWindowBase {
         QLabel *coordinatesLabel;
         QLabel *kbdStateLabel;     // Keyboard lock/insert indicator
         QLabel *systemNameLabel;   // Detected system name
+        QLabel *deviceNameLabel;
+        QLabel *codePageLabel;
+        QToolButton *tlsDetailsButton;
+        bool hostAvailable = false;
+        bool confirmedSystemName = false;
+        quint64 connectionGeneration = 0;
+        quint64 presentationGeneration = 0;
         QLabel *historyLabel;      // Screen history position
         QLabel *macroLabel;        // Macro recording/playback indicator
         QWidget *statusBar;
@@ -236,6 +249,9 @@ class MainWindow : public MainWindowBase {
     void adjustTerminalZoom(Session *session, int steps);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
+    static void updateOperatorStatus(Session *session);
+    void syncHistoryActions(const ui::widgets::Q5250ScreenWidget *display);
+    void persistViewOption(session::SessionViewOption option, bool enabled);
     // The tab configuration as Session > Save writes it
     static session::SessionConfig savedConfig(const Session *s);
     // The saved profile of the tab's session as serialized JSON, or empty
@@ -301,7 +317,6 @@ class MainWindow : public MainWindowBase {
     const Session *m_closingForReconnect = nullptr;
 
     // UI elements
-    QAction *m_connectAction;
     QAction *m_disconnectAction;
     QAction *m_exitAction;
     QAction *m_reconnectAction;
@@ -325,8 +340,13 @@ class MainWindow : public MainWindowBase {
     QAction *m_showInputFieldsAction;
     QAction *m_showCellGridAction;
     QAction *m_agentPanelAction;
+    QAction *m_historyBackAction = nullptr;
+    QAction *m_historyForwardAction = nullptr;
+    QAction *m_historyExitAction = nullptr;
     QAction *m_historyExportAction = nullptr;
     QAction *m_historyImportAction = nullptr;
+    QToolBar *m_keypadBar = nullptr;
+    QList<QPair<core::MappedAction, QAction *>> m_keypadActions;
     QAction *m_mcpEnableAction;
     QAction *m_mcpReadOnlyAction;
     QAction *m_matchReplaceEnableAction;

@@ -26,6 +26,7 @@ void MainWindow::onToggleAgentPanel() {
 
     const bool show = s->agentPanel->isHidden();
     setAgentPanelVisible(s, show);
+    persistViewOption(&session::SessionViewOptions::agentPanelVisible, show);
     if (show)
         s->agentPanel->setFocus();
     if (m_agentPanelAction)

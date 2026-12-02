@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 from typing import Any
 
 
 DEFAULT_MCP_PORT = 9250
+MCP_TOKEN_ENV = "MCP_5250NG_TOKEN"
 
 
 class McpError(Exception):
@@ -41,13 +43,18 @@ class McpError(Exception):
 class Client5250:
     """High-level Python wrapper around the 5250ng MCP server.
 
-    All tool methods return the text content of the MCP response on success
-    and raise :class:`McpError` on failure.
+    Most tool methods return text and raise :class:`McpError` on failure.
+    `create_session_and_wait` returns the structured connection outcome.
     """
 
-    def __init__(self, host: str = "localhost", port: int = DEFAULT_MCP_PORT):
+    def __init__(
+        self, host: str = "localhost", port: int = DEFAULT_MCP_PORT, *, token: str | None = None
+    ):
         self._host = host
         self._port = port
+        self._token = os.getenv(MCP_TOKEN_ENV) if token is None else token
+        if self._token and any(not 33 <= ord(char) <= 126 for char in self._token):
+            raise McpError("Invalid MCP access token format")
         self._request_id = 0
         self._session_id: str | None = None  # MCP protocol session
         self._endpoint = "/mcp"
@@ -62,6 +69,8 @@ class Client5250:
 
     def _exchange(self, method: str, body: bytes | None = None) -> tuple[bytes, str | None]:
         headers = {"Accept": "application/json, text/event-stream"}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
         if body is not None:
             headers["Content-Type"] = "application/json"
         if self._session_id:
@@ -78,6 +87,8 @@ class Client5250:
             conn.close()
 
         if status >= 400:
+            if status == 401:
+                raise McpError(f"MCP authentication failed. Set {MCP_TOKEN_ENV} to the current access token.", 401)
             if status == 404:
                 self._session_id = None
             try:
@@ -174,6 +185,18 @@ class Client5250:
     # Session lifecycle tools
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _create_session_arguments(
+        hostname: str | None, port: int, use_tls: bool, profile: str | None,
+    ) -> dict[str, Any]:
+        if bool(hostname) == bool(profile):
+            raise ValueError("Provide either hostname or profile")
+        if profile:
+            if port != 23 or use_tls:
+                raise ValueError("Port and TLS settings come from the saved profile")
+            return {"profile": profile}
+        return {"hostname": hostname, "port": port, "useTLS": use_tls}
+
     def create_session(
         self,
         hostname: str | None = None,
@@ -184,23 +207,37 @@ class Client5250:
     ) -> str:
         """Create a new session using a hostname or an allowed saved profile.
 
-        Returns the ``session_id`` needed by all session-aware methods.
-        A profile supplies its own port and TLS settings.
+        Returns the ``session_id`` when the tab opens. A saved profile supplies
+        its own port and TLS settings.
         """
-        if bool(hostname) == bool(profile):
-            raise ValueError("Provide either hostname or profile")
-        if profile:
-            if port != 23 or use_tls:
-                raise ValueError("Port and TLS settings come from the saved profile")
-            args = {"profile": profile}
-        else:
-            args = {"hostname": hostname, "port": port, "useTLS": use_tls}
+        args = self._create_session_arguments(hostname, port, use_tls, profile)
         text = self._call_tool("create_session", args)
         # Response format: "session_id: <uuid>\nConnecting to host:port. ..."
         for line in text.splitlines():
             if line.startswith("session_id:"):
                 return line.split(":", 1)[1].strip()
         raise McpError("Could not parse session_id from response: " + text)
+
+    def create_session_and_wait(
+        self,
+        hostname: str | None = None,
+        port: int = 23,
+        use_tls: bool = False,
+        *,
+        profile: str | None = None,
+        await_ready_seconds: int = 15,
+    ) -> dict[str, Any]:
+        """Open a tab and return the connection outcome after a bounded wait."""
+        if type(await_ready_seconds) is not int or not 1 <= await_ready_seconds <= 60:
+            raise ValueError("await_ready_seconds must be an integer between 1 and 60")
+        args = self._create_session_arguments(hostname, port, use_tls, profile)
+        args["await_ready_seconds"] = await_ready_seconds
+        result = self._rpc("tools/call", {"name": "create_session", "arguments": args})
+        outcome = result.get("_meta", {}).get("5250ng/connection")
+        if outcome is None:
+            text = "\n".join(content.get("text", "") for content in result.get("content", []))
+            raise McpError(text if result.get("isError") else "Server did not return a connection outcome")
+        return outcome
 
     def close_session(self, session_id: str) -> str:
         """Close a TN5250 session."""
@@ -516,9 +553,9 @@ if __name__ == "__main__":
     if args.password is not None and not args.username:
         parser.error("--password requires --username")
 
-    client = Client5250(args.mcp_host, args.mcp_port)
-
+    client = None
     try:
+        client = Client5250(args.mcp_host, args.mcp_port)
         print("[*] Initializing MCP session ...")
         info = client.initialize()
         print(f"    Server: {info['serverInfo']['name']} v{info['serverInfo']['version']}")
@@ -527,17 +564,13 @@ if __name__ == "__main__":
             print(client.list_saved_sessions())
             sys.exit(0)
 
-        try:
-            if args.profile:
-                print(f"[*] Opening saved profile {args.profile!r} ...")
-                session_id = client.create_session(profile=args.profile)
-            else:
-                port = 23 if args.port is None else args.port
-                print(f"[*] Creating session to {args.hostname}:{port} (TLS={args.tls}) ...")
-                session_id = client.create_session(args.hostname, port, args.tls)
-        except McpError as e:
-            print(f"    ERROR: {e}", file=sys.stderr)
-            sys.exit(1)
+        if args.profile:
+            print(f"[*] Opening saved profile {args.profile!r} ...")
+            session_id = client.create_session(profile=args.profile)
+        else:
+            port = 23 if args.port is None else args.port
+            print(f"[*] Creating session to {args.hostname}:{port} (TLS={args.tls}) ...")
+            session_id = client.create_session(args.hostname, port, args.tls)
         print(f"    Session ID: {session_id}")
 
         if args.login or args.username:
@@ -558,9 +591,13 @@ if __name__ == "__main__":
         client.close_session(session_id)
         print("[*] Done.")
 
+    except McpError as error:
+        print(f"    ERROR: {error}", file=sys.stderr)
+        sys.exit(1)
     finally:
-        try:
-            client.close()
-        except (McpError, OSError, http.client.HTTPException):
-            # Preserve the command's original result if the connection is gone.
-            pass
+        if client is not None:
+            try:
+                client.close()
+            except (McpError, OSError, http.client.HTTPException):
+                # Preserve the command's original result if the connection is gone.
+                pass

@@ -182,6 +182,44 @@ class TestTelnetOptionState : public QObject {
         QVERIFY2(reply.contains("DEVNAME") && reply.contains("QPADEV9999"), reply.toHex().constData());
     }
 
+    void startupResponseReportsConfirmedDeviceAndSystem() {
+        QSignalSpy requested(m_client.get(), &TN5250Client::deviceNameRequested);
+        QSignalSpy confirmed(m_client.get(), &TN5250Client::deviceConfirmed);
+        QSignalSpy data(m_client.get(), &TN5250Client::dataReceived);
+        const QByteArray end = QByteArray() + IAC + SE;
+        m_peer->write(QByteArray() + IAC + SB + NEW_ENVIRON + '\x01' + end);
+        const auto environment = readUntil(end);
+        QVERIFY(environment.contains(QByteArray("IBMSENDCONFREC\x01YES")));
+        QCOMPARE(requested.size(), 1);
+        QCOMPARE(requested.first().first().toString(), QStringLiteral("QPADEV9999"));
+        m_peer->write(QByteArray() + IAC + SB + NEW_ENVIRON + '\x01' + end);
+        QVERIFY(readUntil(end).contains(QByteArray("IBMSENDCONFREC\x01YES")));
+        QCOMPARE(requested.size(), 2);
+        QVERIFY(requested.last().first().toString().isEmpty());
+
+        m_peer->write(QByteArray::fromHex("fffb19fffb00fffa1801fff0"));
+        QTRY_COMPARE(m_client->state(), TN5250Client::ConnectionState::Connected);
+
+        // A refused startup response must not be reported as a device.
+        const QByteArray refused = QByteArray::fromHex(
+            "004912a09000056006008200003d0000f8f9f0f2e3c1d9c7c5e34040"
+            "d7c3d7d9c9d5e3c5d940") + QByteArray(35, '\0');
+        const QByteArray accepted = QByteArray::fromHex(
+            "004912a090000560060020c0003d0000c9f9f0f2e3c1d9c7c5e34040"
+            "d8d7c1c4c5e5f0f0f0f1") + QByteArray(35, '\0');
+        QCOMPARE(refused.size(), 73);
+        QCOMPARE(accepted.size(), 73);
+        const auto eor = QByteArray::fromHex("ffef");
+        m_peer->write(refused + eor + accepted.left(20));
+        QTest::qWait(50);
+        QCOMPARE(confirmed.size(), 0);
+        m_peer->write(accepted.mid(20) + eor);
+        QTRY_COMPARE(confirmed.size(), 1);
+        QCOMPARE(confirmed.first().at(0).toString(), QStringLiteral("QPADEV0001"));
+        QCOMPARE(confirmed.first().at(1).toString(), QStringLiteral("TARGET"));
+        QVERIFY(data.isEmpty());
+    }
+
     void autoSignOnSendsUserAsWellKnownVariable() {
         m_client->setCredentials(QStringLiteral("testuser"), QStringLiteral("mockpass"));
         m_peer->write(cmd(DO, NEW_ENVIRON));

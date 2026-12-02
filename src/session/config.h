@@ -48,6 +48,19 @@ enum class StartupScriptTrigger {
     FirstScreen,   // Once the host has sent an input screen and unlocked the keyboard.
 };
 
+// An unset preference uses the existing default for this kind of tab.
+struct SessionViewOptions {
+    std::optional<bool> hotspots;
+    std::optional<bool> cursorRules;
+    std::optional<bool> fieldProtection;
+    std::optional<bool> inputFields;
+    std::optional<bool> cellGrid;
+    std::optional<bool> agentPanelVisible;
+    std::optional<bool> readOnly;
+};
+
+using SessionViewOption = std::optional<bool> SessionViewOptions::*;
+
 // Session configuration for TN5250 connections
 class SessionConfig : public QObject {
     Q_OBJECT
@@ -79,7 +92,7 @@ class SessionConfig : public QObject {
 
     // Device type is the terminal model (e.g. IBM-3179-2) sent via TERMINAL_TYPE
     QString deviceType() const { return m_deviceType; }
-    void setDeviceType(const QString &type) { m_deviceType = type; }
+    void setDeviceType(const QString &type);
 
     // Device name is the workstation identifier (e.g. MYTERM01) sent via DEVNAME.
     // Empty = server auto-assigns (recommended).
@@ -92,6 +105,10 @@ class SessionConfig : public QObject {
 
     int screenCols() const { return m_screenCols; }
     void setScreenCols(int cols) { m_screenCols = cols; }
+
+    const SessionViewOptions &viewOptions() const { return m_viewOptions; }
+    void setViewOptions(const SessionViewOptions &options) { m_viewOptions = options; }
+    void setViewOption(SessionViewOption option, bool enabled) { m_viewOptions.*option = enabled; }
 
     // Code page
     core::CodePage::ID codePage() const { return m_codePage; }
@@ -244,6 +261,7 @@ class SessionConfig : public QObject {
     int m_screenCols;
     core::CodePage::ID m_codePage;
     QString m_terminalThemeId;
+    SessionViewOptions m_viewOptions;
     int m_terminalZoomPercent = kDefaultTerminalZoom;
     QString m_startupScriptSource;
     QString m_startupScriptName;

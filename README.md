@@ -306,12 +306,29 @@ Integrations → MCP Server**.
 
 5250ng includes a built-in [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server that exposes terminal tools over JSON-RPC 2.0, enabling AI agents to interact with AS/400 sessions programmatically. Tools include screen reading, keystroke sending, session management, screenshot capture, and 5250script execution.
 
+After upgrading, copy the **Access token** from **Settings → Integrations →
+MCP Server** into your client's bearer authentication settings. 5250ng generates
+a fresh token each time the app launches. For the bundled Python client, set
+`MCP_5250NG_TOKEN` in the client's environment or pass `token=` when constructing
+`Client5250`. The client sends the token in the `Authorization` header.
+
 When using HTTP directly, send `initialize` first and include the returned
 `Mcp-Session-Id` header on subsequent MCP requests. Idle sessions expire
 after an hour. If the server returns HTTP 404 for that ID, start a new
 protocol session. Send `DELETE /mcp` with
 the header when the protocol session is no longer needed. Terminal tabs use
 their own `session_id` values and remain open when the protocol session ends.
+
+`create_session` normally returns as soon as the terminal tab opens. Set
+`await_ready_seconds` to an integer from 1 to 60 to wait for TN5250
+negotiation, or use `Client5250.create_session_and_wait()` in Python.
+The tool returns the terminal `session_id`, a `status`, the current
+connection `state` when available, and any connection error in
+`result._meta["5250ng/connection"]`. A `ready` outcome means negotiation
+finished. The host can still be preparing its first screen. A `timeout`
+leaves the tab connecting in the background. Use `list_sessions` to follow
+its state and `close_session` to close the tab. Choosing **Disconnect**
+in the app ends the wait with a `disconnected` outcome.
 
 To sign an MCP session on without handing the IBM i password to the agent, call `login` with only `username`: 5250ng asks you for the password in a masked dialog and types it into the sign-on screen itself, so the password never appears in the MCP client's tool calls or results.
 

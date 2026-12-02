@@ -1,6 +1,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 import runpy
 import sys
 import unittest
@@ -85,3 +86,34 @@ class McpProtocolSessionTest(unittest.TestCase):
             cleanup = connection.request.call_args
             self.assertEqual(cleanup.args, ("DELETE", "/mcp"))
             self.assertEqual(cleanup.kwargs["headers"]["Mcp-Session-Id"], "cleanup-session")
+
+    def test_environment_token_is_used_on_every_request(self):
+        with patch.dict(os.environ, {"MCP_5250NG_TOKEN": "synthetic-env-token"}):
+            client = Client5250()
+        with patch("tools.mcp_client.http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.side_effect = [
+                response(200, {"result": {}}, "mcp-test-session"),
+                response(202),
+                response(200, {"result": {}}),
+                response(202),
+            ]
+            client.initialize()
+            client.ping()
+            client.close()
+            for request in connection.request.call_args_list:
+                self.assertEqual(request.kwargs["headers"]["Authorization"], "Bearer synthetic-env-token")
+
+    def test_explicit_token_overrides_environment_and_is_not_reported_on_401(self):
+        with patch.dict(os.environ, {"MCP_5250NG_TOKEN": "synthetic-env-token"}):
+            client = Client5250(token="synthetic-explicit-token")
+        with patch("tools.mcp_client.http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.return_value = response(401, {"error": "synthetic-explicit-token"})
+            with self.assertRaises(McpError) as error:
+                client.initialize()
+            self.assertEqual(error.exception.code, 401)
+            self.assertIn("MCP_5250NG_TOKEN", str(error.exception))
+            self.assertNotIn("synthetic-explicit-token", str(error.exception))
+            headers = connection.request.call_args.kwargs["headers"]
+            self.assertEqual(headers["Authorization"], "Bearer synthetic-explicit-token")

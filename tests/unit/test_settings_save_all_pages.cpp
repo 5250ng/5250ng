@@ -28,6 +28,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QLabel>
@@ -108,6 +109,24 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(core::ScriptConfig::instance().confirmDelete(), !confirmDelete);
         QCOMPARE(ui::themes::savedAppTheme(), theme);
         QCOMPARE(applied.size(), 0);
+    }
+
+    void mcpBearerTokenIsReadOnlyAndCopyable() {
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "Integrations", "MCP Server"));
+        auto *token = currentPage(dialog)->findChild<QLineEdit *>("mcpBearerToken");
+        auto *copy = currentPage(dialog)->findChild<QPushButton *>("mcpCopyBearerToken");
+        QVERIFY(token && copy);
+        QVERIFY(token->isReadOnly() && token->text().isEmpty() && !copy->isEnabled());
+
+        auto *clipboard = QApplication::clipboard();
+        const QString previous = clipboard->text();
+        const auto restoreClipboard = qScopeGuard([&] { clipboard->setText(previous); });
+        dialog.setMcpBearerToken("synthetic-mcp-test-token");
+        QVERIFY(copy->isEnabled());
+        QCOMPARE(token->text(), QStringLiteral("synthetic-mcp-test-token"));
+        copy->click();
+        QCOMPARE(clipboard->text(), token->text());
     }
 
     void automaticAppThemeIsDefaultAndPersistsAsAChoice() {

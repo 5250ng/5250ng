@@ -41,6 +41,27 @@ endif()
 # Build options
 option(BUILD_TESTS "Build unit and integration tests" ON)
 
+option(REGENERATE_CODEPAGE_TABLES "Generate SBCS tables from ICU during the build" OFF)
+if(REGENERATE_CODEPAGE_TABLES)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    find_program(UCONV_EXECUTABLE uconv)
+    find_program(ICONV_EXECUTABLE iconv)
+    if(NOT UCONV_EXECUTABLE OR NOT ICONV_EXECUTABLE)
+        message(FATAL_ERROR "Regenerating code pages requires ICU uconv and iconv")
+    endif()
+    set(CODEPAGE_TABLE_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/generated/codepage_tables.inc")
+    add_custom_command(
+        OUTPUT "${CODEPAGE_TABLE_INCLUDE}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_codepage_tables.py"
+                --output "${CODEPAGE_TABLE_INCLUDE}"
+                --uconv "${UCONV_EXECUTABLE}" --iconv "${ICONV_EXECUTABLE}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_codepage_tables.py"
+        VERBATIM
+    )
+    add_compile_definitions(GENERATED_CODEPAGE_TABLES="${CODEPAGE_TABLE_INCLUDE}")
+endif()
+
 # Keep release bundles runnable on currently supported Intel and Apple Silicon
 # Macs.  Callers can override this when targeting a different deployment
 # baseline.
@@ -60,14 +81,14 @@ find_package(Qt6 REQUIRED COMPONENTS
     Network
 )
 
-find_package(QtUiStyle 0.1.1 CONFIG QUIET)
+find_package(QtUiStyle 0.1.2 CONFIG QUIET)
 if(NOT TARGET QtUiStyle::Dialogs)
     include(FetchContent)
     set(QT_UI_STYLE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(QT_UI_STYLE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(QtUiStyle
         GIT_REPOSITORY https://github.com/5250ng/qt-ui-style.git
-        GIT_TAG b8c9eebac2e59e6086660ecfb81d23756662131c # 0.1.1 restore icon fix
+        GIT_TAG 8b1bdf2b9c698d0e08886271fbf0c0d37bd6c9ca # QtUiStyle 0.1.2
     )
     FetchContent_MakeAvailable(QtUiStyle)
 endif()
@@ -117,6 +138,7 @@ set(CORE_SOURCES
     src/core/ebcdic.cpp
     src/core/ebcdic.h
     src/core/codepage.cpp
+    ${CODEPAGE_TABLE_INCLUDE}
     src/core/codepage.h
     src/core/aid_key_map.h
     src/core/keyboard_encoder.cpp
@@ -359,7 +381,6 @@ set(UI_SOURCES
     src/ui/actions/onCurrentTabChanged.cpp
     src/ui/actions/onDisconnect.cpp
     src/ui/actions/onLogMessage.cpp
-    src/ui/actions/onNewSession.cpp
     src/ui/actions/onOpenSettings.cpp
     src/ui/actions/onQuickOpenChanged.cpp
     src/ui/actions/onQuickTheme.cpp
@@ -387,6 +408,7 @@ set(UI_SOURCES
     src/ui/setup/setupUI.cpp
     src/ui/widgets/popup_choice_filter.h
     src/ui/setup/setupMenuBar.cpp
+    src/ui/setup/setupKeypadBar.cpp
     src/ui/setup/setupStatusBar.cpp
 )
 

@@ -18,6 +18,7 @@
 #include "ibmrseed.h"
 #include "logger/logger.h"
 
+#include <QRegularExpression>
 #include <algorithm>
 
 namespace tn5250::client {
@@ -172,6 +173,8 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
         append("KBDTYPE", keyboard.toLatin1());
         append("CODEPAGE", QByteArray::number(static_cast<int>(m_codePage)));
         append("CHARSET", QByteArray::number(core::CodePage::characterSet(m_codePage)));
+        // Request the actual device and system names (RFC 4777 §10).
+        append("IBMSENDCONFREC", QByteArrayLiteral("YES"));
     } else {
         append("DEVNAME", requestedDevice.toUtf8());
     }
@@ -180,8 +183,35 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
     negotiation.append(static_cast<uint8_t>(TelnetCommand::SE));
     m_socket->write(negotiation);
     m_deviceNameSent = true;
+    emit deviceNameRequested(requestedDevice);
     LOG_DEBUG(QString("[TN5250->Client]: Sent NEW_ENVIRON (device name only=%1, password substitute=%2)")
         .arg(deviceNameOnly).arg(encrypted));
+}
+
+bool TN5250Client::processStartupResponse(const QByteArray &record) {
+    // RFC 4777 §10.1/10.2. The startup response is a 73-byte pass-through
+    // record with a diagnostic fixed header rather than display commands.
+    static const auto header = QByteArray::fromHex("004912a0900005600600");
+    static const auto diagnostics = QByteArray::fromHex("003d0000");
+    if (record.size() != 73 || !record.startsWith(header) || record.sliced(12, 4) != diagnostics)
+        return false;
+
+    static const auto success = QByteArray::fromHex("c9f9f0"); // EBCDIC I90
+    if (record.sliced(16, 3) != success ||
+        (record[19] != char(0xf1) && record[19] != char(0xf2) && record[19] != char(0xf6)))
+        return true;
+
+    const core::CodePage codePage(m_codePage);
+    static const QRegularExpression objectName(QStringLiteral("^[A-Z$#@][A-Z0-9_$#@]*$"));
+    auto readName = [&](qsizetype offset, qsizetype length) {
+        QByteArray bytes = record.mid(offset, length);
+        if (const auto end = bytes.indexOf('\0'); end >= 0)
+            bytes.truncate(end);
+        const QString name = codePage.toUnicode(bytes).trimmed();
+        return objectName.match(name).hasMatch() ? name : QString();
+    };
+    emit deviceConfirmed(readName(28, 10), readName(20, 8));
+    return true;
 }
 
 void TN5250Client::processHandshakeData(const QByteArray &data) {

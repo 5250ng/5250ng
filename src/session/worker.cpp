@@ -75,7 +75,12 @@ void Worker::createClientAndConnect() {
     connect(m_client, &tn5250::client::TN5250Client::disconnected, this, &Worker::disconnected);
     connect(m_client, &tn5250::client::TN5250Client::errorOccurred, this, &Worker::onClientError);
     connect(m_client, &tn5250::client::TN5250Client::stateChanged, this, &Worker::onClientStateChanged);
+    connect(m_client, &tn5250::client::TN5250Client::tlsDetailsReceived, this, &Worker::tlsDetailsReceived);
+    connect(m_client, &tn5250::client::TN5250Client::deviceNameRequested, this, &Worker::deviceNameRequested);
+    connect(m_client, &tn5250::client::TN5250Client::deviceConfirmed, this, &Worker::deviceConfirmed);
     connect(m_client, &tn5250::client::TN5250Client::dataReceived, this, &Worker::onClientData, Qt::QueuedConnection);
+    connect(m_client, &tn5250::client::TN5250Client::applicationBytesQueued,
+            this, &Worker::applicationBytesQueued);
 
     logger::Logger::instance()->debug(
         QString("Session worker connecting to %1:%2 (TLS=%3)")
@@ -143,6 +148,11 @@ void Worker::scheduleReconnect() {
     }
     m_reconnectTimer->start(delaySeconds * 1000);
     emit reconnectScheduled(m_reconnectAttempt, m_config.autoReconnectMaxAttempts(), delaySeconds);
+}
+
+void Worker::stopByUser() {
+    stop();
+    emit stoppedByUser();
 }
 
 void Worker::stop() {
