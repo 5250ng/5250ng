@@ -915,6 +915,54 @@ class TestPcapReplay : public QObject {
         QVERIFY(!PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error));
     }
 
+    void testListsSeparateStreamsAndCapturedTerminalSettings() {
+        ConversationBuilder first;
+        first.handshake();
+        const QByteArray primary = gdsRecord(QByteArray(512, 'x'));
+        first.serverSends(withEor(primary));
+
+        // A later connection on the same TCP endpoints has its own sequence
+        // numbers, terminal settings, and display records.
+        ConversationBuilder second;
+        second.serverSeq = 100000;
+        second.clientSeq = 200000;
+        second.ts = first.ts;
+        second.handshake();
+        second.clientSends(QByteArray::fromHex("FFFA1800") + "IBM-3477-FC" + QByteArray::fromHex("FFF0"));
+        second.clientSends(QByteArray::fromHex("FFFA270003") + "CODEPAGE" + char(1)
+                           + "1147" + QByteArray::fromHex("FFF0"));
+        const QByteArray secondary = gdsRecord(QByteArray("SECONDARY"));
+        second.serverSends(withEor(secondary));
+
+        TcpParams noise;
+        noise.srcIp = 0x0A000003;
+        noise.dstIp = 0x0A000004;
+        noise.srcPort = 23;
+        noise.dstPort = 51001;
+        noise.seq = 1;
+        noise.payload = QByteArray::fromHex("FFFB01") + "Non-5250 Telnet data";
+
+        auto packets = first.packets + second.packets;
+        packets.append({second.ts, buildFrame(noise)});
+        const QByteArray capture = buildClassicPcap(packets);
+        QString error;
+        QVector<ReplaySession> sessions;
+        QVERIFY2(PcapReplayLoader::loadAllData(capture, &sessions, &error), qPrintable(error));
+        QCOMPARE(sessions.size(), 2);
+        QCOMPARE(sessions[0].records.size(), 1);
+        QCOMPARE(sessions[0].records.first().data, primary);
+        QVERIFY(sessions[0].deviceType.isEmpty());
+        QCOMPARE(sessions[0].codePage, 0);
+        QCOMPARE(sessions[1].records.size(), 1);
+        QCOMPARE(sessions[1].records.first().data, secondary);
+        QCOMPARE(sessions[1].deviceType, QStringLiteral("IBM-3477-FC"));
+        QCOMPARE(sessions[1].codePage, 1147);
+
+        ReplaySession automatic;
+        QVERIFY2(PcapReplayLoader::loadData(capture, &automatic, &error), qPrintable(error));
+        QCOMPARE(automatic.records.first().data, primary);
+    }
+
     void testFinalRecordWithoutEorKept() {
         ConversationBuilder conv;
         conv.handshake();

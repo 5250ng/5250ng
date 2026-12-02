@@ -23,6 +23,7 @@
 #include <QHostAddress>
 #include <algorithm>
 #include <limits>
+#include <optional>
 
 namespace core::pcap {
 
@@ -712,22 +713,71 @@ bool serverIsEndpointA(const Flow &flow) {
     return flow.ab.payloadBytes >= flow.ba.payloadBytes;
 }
 
-} // namespace
+int environmentCodePage(const QByteArray &payload) {
+    // NEW-ENVIRON IS and INFO use VAR/USERVAR name VALUE value, with marker
+    // bytes escaped. Capture the code page only, without retaining credentials.
+    if (payload.isEmpty() || (payload[0] != 0 && payload[0] != 2))
+        return 0;
 
-// ---------------------------------------------------------------------------
-// PcapReplayLoader
-// ---------------------------------------------------------------------------
+    QByteArray name;
+    QByteArray value;
+    bool readingValue = false;
+    auto readCodePage = [&] {
+        bool ok = false;
+        const int id = value.toInt(&ok);
+        return name == "CODEPAGE" && ok && id > 0 ? id : 0;
+    };
 
-bool PcapReplayLoader::loadFile(const QString &path, ReplaySession *out, QString *error) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (error) *error = QStringLiteral("Cannot open file: %1").arg(path);
-        return false;
+    for (qsizetype i = 1; i < payload.size(); ++i) {
+        char byte = payload[i];
+        if (byte == 0 || byte == 3) { // VAR / USERVAR
+            if (const int id = readCodePage())
+                return id;
+            name.clear();
+            value.clear();
+            readingValue = false;
+        } else if (byte == 1) { // VALUE
+            readingValue = true;
+        } else {
+            if (byte == 2) { // ESC
+                if (++i == payload.size())
+                    break;
+                byte = payload[i];
+            }
+            (readingValue ? value : name).append(byte);
+        }
     }
-    return loadData(file.readAll(), out, error);
+    return readCodePage();
 }
 
-bool PcapReplayLoader::loadData(const QByteArray &data, ReplaySession *out, QString *error) {
+void readTerminalNegotiation(const FlowDirection &terminal, ReplaySession &session) {
+    using Kind = telnet::StreamReader::Kind;
+    using telnet::TelnetOption;
+    telnet::StreamReader reader;
+    // Keep metadata probing local to the initial negotiation. Mid-session
+    // captures may start with application data and have no metadata.
+    constexpr qsizetype negotiationLimit = 64 * 1024;
+    for (const StreamChunk &chunk : reassembleDirection(terminal, negotiationLimit)) {
+        reader.append(chunk.data);
+        while (const auto token = reader.next(false)) {
+            if (token->kind == Kind::Data || token->kind == Kind::UnescapedIac)
+                return;
+            if (token->kind != Kind::Subnegotiation || token->payload.isEmpty())
+                continue;
+            const auto option = static_cast<TelnetOption>(token->option);
+            if (option == TelnetOption::TERMINAL_TYPE && token->payload[0] == 0) { // IS
+                const QByteArray model = token->payload.mid(1, 64);
+                if (std::all_of(model.cbegin(), model.cend(), [](char c) { return c >= ' ' && c <= '~'; }))
+                    session.deviceType = QString::fromLatin1(model);
+            } else if (option == TelnetOption::NEW_ENVIRON) {
+                if (const int id = environmentCodePage(token->payload))
+                    session.codePage = id;
+            }
+        }
+    }
+}
+
+bool loadCapture(const QByteArray &data, QVector<ReplaySession> &sessions, bool all, QString *error) {
     QVector<RawPacket> packets;
     if (isClassicPcap(data)) {
         if (!parseClassicPcap(data, &packets, error)) return false;
@@ -757,6 +807,14 @@ bool PcapReplayLoader::loadData(const QByteArray &data, ReplaySession *out, QStr
         key.append(reinterpret_cast<const char *>(&b.port), 2);
 
         int idx = flowIndex.value(key, -1);
+        // A later open can reuse the same address/port tuple. Keep those TCP
+        // sessions separate, while accepting retransmitted SYNs in one flow.
+        if (idx >= 0 && tcp.syn && !tcp.ack) {
+            const FlowDirection &sender = srcIsA ? flows[idx].ab : flows[idx].ba;
+            if (sender.isnKnown ? sender.isn != tcp.seq
+                                : !flows[idx].ab.segments.isEmpty() || !flows[idx].ba.segments.isEmpty())
+                idx = -1;
+        }
         if (idx < 0) {
             idx = flows.size();
             flowIndex.insert(key, idx);
@@ -789,37 +847,83 @@ bool PcapReplayLoader::loadData(const QByteArray &data, ReplaySession *out, QStr
         return false;
     }
 
-    // Select the telnet/TN5250 flow: a flow where at least one direction's
-    // stream opens with telnet negotiation or GDS records. Among candidates
-    // take the one with the most payload. A capture without any such flow is
-    // rejected — replaying arbitrary TCP bytes through the 5250 decoder
-    // would only render garbage.
-    Flow *selected = nullptr;
-    qint64 selectedBytes = -1;
-    for (Flow &flow : flows) {
-        if (!looksLikeTn5250(flow.ab) && !looksLikeTn5250(flow.ba)) continue;
-        qint64 bytes = flow.ab.payloadBytes + flow.ba.payloadBytes;
-        if (bytes > selectedBytes) {
-            selected = &flow;
-            selectedBytes = bytes;
-        }
+    QVector<const Flow *> candidates;
+    for (const Flow &flow : flows) {
+        if (looksLikeTn5250(flow.ab) || looksLikeTn5250(flow.ba))
+            candidates.append(&flow);
     }
-    if (!selected) {
+    if (candidates.isEmpty()) {
         if (error) *error = QStringLiteral("No telnet/TN5250 flow found in capture");
         return false;
     }
+    // Preserve the previous default: most TCP payload, with capture order
+    // breaking ties. The chooser also exposes smaller replayable streams.
+    std::stable_sort(candidates.begin(), candidates.end(), [](const Flow *a, const Flow *b) {
+        return a->ab.payloadBytes + a->ba.payloadBytes > b->ab.payloadBytes + b->ba.payloadBytes;
+    });
 
-    const bool serverIsA = serverIsEndpointA(*selected);
-    const FlowDirection &hostToClient = serverIsA ? selected->ab : selected->ba;
-    out->serverEndpoint = (serverIsA ? selected->a : selected->b).toString();
-    out->clientEndpoint = (serverIsA ? selected->b : selected->a).toString();
-    out->gaps.clear();
-    out->records = extractRecords(reassembleDirection(hostToClient), !hostToClient.isnKnown, out->gaps);
-
-    if (out->records.isEmpty()) {
+    for (const Flow *candidate : candidates) {
+        const bool serverIsA = serverIsEndpointA(*candidate);
+        const FlowDirection &hostToClient = serverIsA ? candidate->ab : candidate->ba;
+        ReplaySession session;
+        session.records = extractRecords(reassembleDirection(hostToClient), !hostToClient.isnKnown, session.gaps);
+        const auto hasGdsFrame = [](const ReplayRecord &record) {
+            using namespace tn5250::protocol;
+            return record.data.size() >= GDS_HEADER_SIZE &&
+                   static_cast<uchar>(record.data[2]) == GDS_RECORD_TYPE_HI &&
+                   static_cast<uchar>(record.data[3]) == GDS_RECORD_TYPE_LO;
+        };
+        if (!session.records.isEmpty() && (!all ||
+            std::any_of(session.records.cbegin(), session.records.cend(), hasGdsFrame))) {
+            session.serverEndpoint = (serverIsA ? candidate->a : candidate->b).toString();
+            session.clientEndpoint = (serverIsA ? candidate->b : candidate->a).toString();
+            readTerminalNegotiation(serverIsA ? candidate->ba : candidate->ab, session);
+            sessions.append(std::move(session));
+        }
+        if (!all)
+            break;
+    }
+    if (sessions.isEmpty()) {
         if (error) *error = QStringLiteral("No TN5250 session data found in capture");
         return false;
     }
+    return true;
+}
+
+std::optional<QByteArray> readCaptureFile(const QString &path, QString *error) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("Cannot open file: %1").arg(path);
+        return std::nullopt;
+    }
+    return file.readAll();
+}
+
+} // namespace
+
+bool PcapReplayLoader::loadFile(const QString &path, ReplaySession *out, QString *error) {
+    const auto data = readCaptureFile(path, error);
+    return data && loadData(*data, out, error);
+}
+
+bool PcapReplayLoader::loadData(const QByteArray &data, ReplaySession *out, QString *error) {
+    QVector<ReplaySession> sessions;
+    if (!loadCapture(data, sessions, false, error))
+        return false;
+    *out = std::move(sessions.first());
+    return true;
+}
+
+bool PcapReplayLoader::loadAllFile(const QString &path, QVector<ReplaySession> *out, QString *error) {
+    const auto data = readCaptureFile(path, error);
+    return data && loadAllData(*data, out, error);
+}
+
+bool PcapReplayLoader::loadAllData(const QByteArray &data, QVector<ReplaySession> *out, QString *error) {
+    QVector<ReplaySession> sessions;
+    if (!loadCapture(data, sessions, true, error))
+        return false;
+    *out = std::move(sessions);
     return true;
 }
 
