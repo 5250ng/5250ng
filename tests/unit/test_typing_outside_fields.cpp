@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include <QScopeGuard>
 #include <QtTest/QtTest>
 
 using ui::widgets::KeyboardState;
@@ -123,6 +124,100 @@ class TestTypingOutsideFields : public QObject {
         QCOMPARE(widget.operatorErrorCode(), 24);
         QCOMPARE(buf->character(3, 10), uint8_t(0x40));
     }
+    void fieldMarkAndHexUseNormalFieldRules() {
+        using core::MappedAction;
+        Q5250ScreenWidget widget;
+        auto *buf = widget.screenBuffer();
+        buf->setField(3, 10, 4, false);
+        buf->setFieldFFW(3, 10, 0x50, 0x00);
+        widget.moveCursor(3, 10);
+        widget.dispatchMappedAction(MappedAction::FieldMark);
+        QCOMPARE(buf->character(3, 10), uint8_t(0x1E));
+        QCOMPARE(buf->displayedCharacter(3, 10), uint8_t(0x40));
+        QCOMPARE(buf->cursorPosition(), QPoint(11, 3));
+
+        widget.dispatchMappedAction(MappedAction::HexInput);
+        widget.dispatchCharacter('c');
+        QCOMPARE(buf->cursorPosition(), QPoint(11, 3));
+        widget.dispatchCharacter('1');
+        QCOMPARE(buf->character(3, 11), uint8_t(0xC1));
+        widget.dispatchMappedAction(MappedAction::HexInput);
+        widget.dispatchCharacter('1');
+        widget.dispatchCharacter('1');
+        QCOMPARE(widget.operatorErrorCode(), 23);
+        QCOMPARE(buf->character(3, 12), uint8_t(0x40));
+    }
+
+    void cursorSelectNewLineAndRecordRequests() {
+        using core::MappedAction;
+        Q5250ScreenWidget widget;
+        auto *buf = widget.screenBuffer();
+        buf->setField(3, 10, 4, false);
+        buf->setFieldFFW(3, 10, 0x40, 0x00, QByteArray::fromHex("8102"));
+        buf->writeChar(3, 10, widget.codePage().fromUnicode(QLatin1Char('?')));
+        buf->setField(3, 20, 4, false);
+        buf->setField(6, 12, 4, false);
+        widget.moveCursor(3, 11);
+        widget.dispatchMappedAction(MappedAction::CursorSelect);
+        QCOMPARE(buf->cursorPosition(), QPoint(11, 3));
+        QCOMPARE(widget.codePage().toUnicode(buf->character(3, 10)), QChar('>'));
+        QVERIFY(buf->getField(3, 10).modified);
+        widget.dispatchMappedAction(MappedAction::CursorSelect);
+        QCOMPARE(widget.codePage().toUnicode(buf->character(3, 10)), QChar('?'));
+
+        widget.dispatchMappedAction(MappedAction::NewLine);
+        QCOMPARE(buf->cursorPosition(), QPoint(12, 6));
+        widget.dispatchMappedAction(MappedAction::CursorSelect);
+        QCOMPARE(widget.operatorErrorCode(), 37);
+        widget.dispatchMappedAction(MappedAction::Reset);
+
+        QSignalSpy testRequest(&widget, &Q5250ScreenWidget::testRequestRequested);
+        widget.dispatchMappedAction(MappedAction::TestRequest);
+        QCOMPARE(testRequest.count(), 1);
+        QSignalSpy sent(&widget, &Q5250ScreenWidget::inputReady);
+        widget.dispatchMappedAction(MappedAction::RecordBackspace);
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(static_cast<uint8_t>(sent.at(0).at(0).toByteArray().at(2)), uint8_t(0xF8));
+    }
+
+    void physicalControlTapWaitsForRelease() {
+        using core::KeyboardMapping;
+        auto &mapping = KeyboardMapping::instance();
+        const auto old = mapping.allBindings();
+        const auto restore = qScopeGuard([&] { mapping.replaceAllBindings(old); });
+        mapping.resetToDefaults(KeyboardMapping::Profile::Ibm122Key);
+        Q5250ScreenWidget widget;
+        widget.dispatchCharacter('A');
+        QCOMPARE(widget.operatorErrorCode(), 5);
+#if defined(Q_OS_MACOS)
+        const int key = Qt::Key_Meta;
+        const auto modifier = Qt::MetaModifier;
+        const quint32 scan = 0;
+        const quint32 native = 0x3B;
+#elif defined(Q_OS_WIN)
+        const int key = Qt::Key_Control;
+        const auto modifier = Qt::ControlModifier;
+        const quint32 scan = 0x1D;
+        const quint32 native = 0xA2;
+#else
+        const int key = Qt::Key_Control;
+        const auto modifier = Qt::ControlModifier;
+        const quint32 scan = 0;
+        const quint32 native = 0xFFE3;
+#endif
+        QKeyEvent press(QEvent::KeyPress, key, modifier, scan, native, 0);
+        QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, scan, native, 0);
+        QCoreApplication::sendEvent(&widget, &press);
+        QCOMPARE(widget.operatorErrorCode(), 5);
+        QKeyEvent chord(QEvent::ShortcutOverride, Qt::Key_C, modifier);
+        QCoreApplication::sendEvent(&widget, &chord);
+        QCoreApplication::sendEvent(&widget, &release);
+        QCOMPARE(widget.operatorErrorCode(), 5);
+        QCoreApplication::sendEvent(&widget, &press);
+        QCoreApplication::sendEvent(&widget, &release);
+        QCOMPARE(widget.operatorErrorCode(), 0);
+    }
+
 };
 
 QTEST_MAIN(TestTypingOutsideFields)

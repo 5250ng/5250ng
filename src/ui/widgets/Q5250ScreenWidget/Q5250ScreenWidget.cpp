@@ -131,6 +131,7 @@ void Q5250ScreenWidget::setKeyboardState(KeyboardState state) {
         // Exiting insert mode when keyboard locks (per spec)
         if (state == KeyboardState::Locked || state == KeyboardState::ErrorLocked) {
             m_insertMode = false;
+            m_hexDigitsRemaining = 0;
             // Hide cursor during host processing (per 5250 spec)
             if (m_screenBuffer)
                 m_screenBuffer->setCursorVisible(false);
@@ -524,7 +525,8 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
         // The session's own page: an MCP screenshot paints a background
         // tab too (#481)
         ch = cell.character == 0x1C ? QChar('*')
-            : cell.character == 0x00 ? QChar(' ') : displayedCodePage().toUnicode(cell.character);
+            : cell.character == 0x00 || cell.character == 0x1E ? QChar(' ')
+            : displayedCodePage().toUnicode(cell.character);
     }
 
     painter.setPen(fgColor);

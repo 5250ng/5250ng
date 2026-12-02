@@ -698,6 +698,7 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
                 if (field->hasFormatWord) {
                     out.append(static_cast<char>(field->ffw1));
                     out.append(static_cast<char>(field->ffw2));
+                    out.append(field->controlWords);
                 }
                 out.append(static_cast<char>(marker ? marker : 0x20));
                 out.append(static_cast<char>((field->length >> 8) & 0xFF));
@@ -1011,7 +1012,7 @@ QByteArray TN5250CommandHandler::buildQueryResponse() {
     resp[44] = 0x01;                          // Maximum number of input fields:
     resp[45] = 0x00;                          //   256
     // 46..48 reserved
-    resp[49] = 0x01;                          // Controller/display capability
+    resp[49] = 0x05;                          // Cursor Select and Read Modified Immediate Alternate
     resp[50] = 0x11;
     // 51..52 reserved; 53..54 enhanced user interface levels: none;
     // 55..60 reserved

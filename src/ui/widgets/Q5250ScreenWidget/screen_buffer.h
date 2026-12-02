@@ -91,6 +91,7 @@ class ScreenBuffer : public QObject {
         // FFW (Field Format Word) — parsed from SF order
         uint8_t ffw1 = 0;           // Raw FFW byte 1
         uint8_t ffw2 = 0;           // Raw FFW byte 2
+        QByteArray controlWords;
         uint8_t shiftType = 0;      // FFW1 bits 5-7: field shift/data type
         bool bypass = false;        // FFW1 bit 2: tab skips this field
         bool autoEnter = false;     // FFW2 bit 0: auto-enter when field full
@@ -102,7 +103,7 @@ class ScreenBuffer : public QObject {
     };
 
     void setField(int row, int col, int length, bool protected_field, bool hasFormatWord = true);
-    void setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2);
+    void setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2, const QByteArray &controlWords = {});
     Field getField(int row, int col) const;
     bool isInField(int row, int col) const;
     bool isProtected(int row, int col) const;

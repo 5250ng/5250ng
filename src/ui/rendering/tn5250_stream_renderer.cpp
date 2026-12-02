@@ -146,7 +146,8 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
                 .arg(attrByte, 2, 16, QChar('0')));
             screen->setField(fieldStartRow, fieldStartCol, fieldLen, isProtected, field->hasFormatWord);
             if (field->hasFormatWord)
-                screen->setFieldFFW(fieldStartRow, fieldStartCol, ffw1, ffw2);
+                screen->setFieldFFW(fieldStartRow, fieldStartCol, ffw1, ffw2,
+                                    data.mid(i + 3, field->attributeOffset - 3));
 
             currentAttr = displayAttributes(attrByte);
             currentAttr.protected_field = isProtected;

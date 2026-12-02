@@ -260,9 +260,7 @@ void QVirtualKeyboardWidget::buildLayout() {
 }
 
 void QVirtualKeyboardWidget::pulseForChord(int key, Qt::KeyboardModifiers modifiers) {
-    // Only the modifiers the mapping cares about; strip keypad/num-lock noise.
-    Qt::KeyboardModifiers mods = modifiers &
-        (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    const auto mods = modifiers & core::KeyChord::BindingModifiers;
     core::MappedAction action = core::KeyboardMapping::instance().lookup(key, mods);
     if (action == core::MappedAction::None) return;
 
