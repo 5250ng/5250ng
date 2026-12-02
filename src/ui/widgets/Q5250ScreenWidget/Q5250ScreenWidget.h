@@ -259,6 +259,7 @@ class Q5250ScreenWidget : public QWidget {
     void resizeEvent(QResizeEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
@@ -300,8 +301,11 @@ class Q5250ScreenWidget : public QWidget {
     bool isCellSelected(int row,
                         int col) const; // Check if a cell is in the selection
     bool hasSelection() const;
+    void copyDisplayRectangle(const QRect &cells);
   public:
     void copySelection();
+    void copyScreen();
+    void copyFieldsAsTable();
     void clearSelection();
     void selectAll();
   private:
@@ -396,6 +400,7 @@ class Q5250ScreenWidget : public QWidget {
     // Selection state
     bool m_selecting;
     QPoint m_selectionStart; // Cell coordinates (row, col)
+    bool m_selectSingleCell = false;
     QPoint m_selectionEnd;   // Cell coordinates (row, col)
     bool m_selectionEnabled = true;
     bool m_readOnly = false;

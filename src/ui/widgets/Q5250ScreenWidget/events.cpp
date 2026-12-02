@@ -403,6 +403,7 @@ void Q5250ScreenWidget::mousePressEvent(QMouseEvent *event) {
             if (m_selectionEnabled) {
                 // Prepare for click-or-drag: start selection at pressed cell
                 m_selecting = true;
+                m_selectSingleCell = event->modifiers().testFlag(Qt::AltModifier);
                 m_selectionStart = cellPos;
                 m_selectionEnd = cellPos;
                 update();
@@ -436,8 +437,8 @@ void Q5250ScreenWidget::mouseMoveEvent(QMouseEvent *event) {
 
 void Q5250ScreenWidget::mouseReleaseEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
-        if (m_selectionEnabled && m_screenBuffer) {
-            // If no drag occurred (same cell), treat as simple click
+        if (m_selecting && !m_selectSingleCell && m_selectionEnabled && m_screenBuffer) {
+            // An unmodified single click retains normal cursor and hotspot behavior.
             if (m_selectionStart == m_selectionEnd &&
                 m_selectionStart.x() >= 0 && m_selectionStart.y() >= 0) {
                 // Neither hotspots nor cursor moves act on a past screen
