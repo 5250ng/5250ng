@@ -636,6 +636,16 @@ if(BUILD_TESTS)
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_stream_renderer_nondisplay COMMAND test_stream_renderer_nondisplay)
 
+    add_executable(test_start_field
+        tests/unit/test_start_field.cpp
+        src/ui/rendering/tn5250_command_handler.cpp
+        src/ui/rendering/tn5250_stream_renderer.cpp
+        src/ui/dialogs/pc_command_confirm_dialog.cpp
+    )
+    target_link_libraries(test_start_field PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_start_field COMMAND test_start_field)
+
     # STRPCCMD on unattended (read-only) sessions (issue #251)
     add_executable(test_strpccmd_unattended
         tests/unit/test_strpccmd_unattended.cpp

@@ -34,6 +34,7 @@ struct CellAttributes {
     bool modified : 1;        // Field has been modified
     bool nonDisplay : 1;      // Non-display (hidden, e.g. password fields)
     bool colSep : 1;          // Column separator (vertical line on left edge)
+    uint8_t markerByte = 0;    // Attribute position (0x20–0x3F), or data (0)
 
     CellAttributes()
         : color(10), reverse(false), blink(false), underline(false),
@@ -97,9 +98,10 @@ class ScreenBuffer : public QObject {
         bool monocase = false;      // FFW2 bit 2: uppercase only
         bool mandatoryEnter = false;// FFW2 bit 4: mandatory enter
         uint8_t rightAdjust = 0;    // FFW2 bits 5-7: right-adjust type
+        bool hasFormatWord = true; // Output-only fields omit the FFW
     };
 
-    void setField(int row, int col, int length, bool protected_field);
+    void setField(int row, int col, int length, bool protected_field, bool hasFormatWord = true);
     void setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2);
     Field getField(int row, int col) const;
     bool isInField(int row, int col) const;
