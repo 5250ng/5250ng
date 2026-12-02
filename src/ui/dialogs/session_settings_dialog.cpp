@@ -446,9 +446,8 @@ QWidget *SessionSettingsDialog::buildHRuleSection() {
     QHBoxLayout *h = new QHBoxLayout(group);
 
     h->addWidget(new QLabel("Color:"));
-    m_hruleColorSwatch = createColorSwatch("hruleColor", QColor(0, 255, 0));
-    h->addWidget(m_hruleColorSwatch);
-    connect(m_hruleColorSwatch, &QPushButton::clicked, this, &SessionSettingsDialog::onColorSwatchClicked);
+    h->addWidget(createOptionalColorControl(m_hruleColorSwatch, "hruleColor",
+                                            tr("Override horizontal rule color")));
     h->addStretch();
 
     return group;
@@ -459,24 +458,20 @@ QWidget *SessionSettingsDialog::buildFooterColorsSection() {
     QGridLayout *grid = new QGridLayout(group);
 
     grid->addWidget(new QLabel("Keyboard State:"), 0, 0);
-    m_footerKbdStateSwatch = createColorSwatch("footerKbd", QColor());
-    grid->addWidget(m_footerKbdStateSwatch, 0, 1);
-    connect(m_footerKbdStateSwatch, &QPushButton::clicked, this, &SessionSettingsDialog::onColorSwatchClicked);
+    grid->addWidget(createOptionalColorControl(m_footerKbdStateSwatch, "footerKbd",
+                                               tr("Override keyboard state color")), 0, 1);
 
     grid->addWidget(new QLabel("System Name:"), 0, 3);
-    m_footerSystemNameSwatch = createColorSwatch("footerSys", QColor());
-    grid->addWidget(m_footerSystemNameSwatch, 0, 4);
-    connect(m_footerSystemNameSwatch, &QPushButton::clicked, this, &SessionSettingsDialog::onColorSwatchClicked);
+    grid->addWidget(createOptionalColorControl(m_footerSystemNameSwatch, "footerSys",
+                                               tr("Override system name color")), 0, 4);
 
     grid->addWidget(new QLabel("History:"), 1, 0);
-    m_footerHistorySwatch = createColorSwatch("footerHist", QColor());
-    grid->addWidget(m_footerHistorySwatch, 1, 1);
-    connect(m_footerHistorySwatch, &QPushButton::clicked, this, &SessionSettingsDialog::onColorSwatchClicked);
+    grid->addWidget(createOptionalColorControl(m_footerHistorySwatch, "footerHist",
+                                               tr("Override history color")), 1, 1);
 
     grid->addWidget(new QLabel("Macro:"), 1, 3);
-    m_footerMacroSwatch = createColorSwatch("footerMacro", QColor());
-    grid->addWidget(m_footerMacroSwatch, 1, 4);
-    connect(m_footerMacroSwatch, &QPushButton::clicked, this, &SessionSettingsDialog::onColorSwatchClicked);
+    grid->addWidget(createOptionalColorControl(m_footerMacroSwatch, "footerMacro",
+                                               tr("Override macro color")), 1, 4);
 
     grid->setColumnMinimumWidth(2, 20);
 
@@ -489,7 +484,7 @@ QWidget *SessionSettingsDialog::buildCursorPositionSection() {
 
     m_cursorPosCustom = new QCheckBox("Custom color");
     m_cursorPosCustom->setToolTip(
-        "When unchecked, the cursor position uses the theme's \"white\" color.");
+        tr("When unchecked, the cursor position uses an inherited color or the theme's white color."));
     h->addWidget(m_cursorPosCustom);
 
     h->addSpacing(10);
@@ -640,6 +635,38 @@ QColor SessionSettingsDialog::swatchColor(QPushButton *btn) const {
     return btn->property("swatchColor").value<QColor>();
 }
 
+QWidget *SessionSettingsDialog::createOptionalColorControl(QPushButton *&swatch, const QString &name,
+                                                            const QString &accessibleName) {
+    auto *control = new QWidget();
+    auto *layout = new QHBoxLayout(control);
+    layout->setContentsMargins(0, 0, 0, 0);
+    swatch = createColorSwatch(name, QColor());
+    swatch->setEnabled(false);
+    swatch->setAccessibleName(accessibleName);
+    auto *enabled = new QCheckBox(tr("Override"));
+    enabled->setAccessibleName(accessibleName);
+    enabled->setObjectName(name + QStringLiteral("Override"));
+    enabled->setToolTip(tr("When unchecked, the color is inherited or calculated from the theme."));
+    layout->addWidget(swatch);
+    layout->addWidget(enabled);
+    m_colorOverrides.insert(swatch, enabled);
+    connect(swatch, &QPushButton::clicked, this, &SessionSettingsDialog::onColorSwatchClicked);
+    connect(enabled, &QCheckBox::toggled, swatch, &QPushButton::setEnabled);
+    connect(enabled, &QCheckBox::toggled, this, &SessionSettingsDialog::onThemePropertyChanged);
+    return control;
+}
+
+void SessionSettingsDialog::loadOptionalColor(QPushButton *swatch, const QColor &overrideColor) {
+    m_colorOverrides.value(swatch)->setChecked(overrideColor.isValid());
+    if (overrideColor.isValid()) {
+        setSwatchColor(swatch, overrideColor);
+    }
+}
+
+QColor SessionSettingsDialog::optionalColor(QPushButton *swatch) const {
+    return m_colorOverrides.value(swatch)->isChecked() ? swatchColor(swatch) : QColor();
+}
+
 void SessionSettingsDialog::onColorSwatchClicked() {
     QPushButton *btn = qobject_cast<QPushButton *>(sender());
     if (!btn) return;
@@ -694,7 +721,7 @@ void SessionSettingsDialog::onThemeDropdownChanged(int index) {
     if (theme.id.isEmpty()) return;
     m_currentThemeId = id;
     m_loading = true;
-    loadThemeToUI(theme);
+    loadThemeToUI(theme, rawTheme);
     m_loading = false;
     updatePreview();
 
@@ -731,7 +758,8 @@ void SessionSettingsDialog::setTheme(const ui::themes::TerminalTheme &theme) {
         m_themeCombo->setCurrentIndex(idx);
     }
     m_loading = true;
-    loadThemeToUI(theme);
+    const auto rawTheme = ui::themes::TerminalThemeManager::instance().theme(theme.id);
+    loadThemeToUI(theme, rawTheme.id.isEmpty() ? theme : rawTheme);
     m_loading = false;
     updatePreview();
 }
@@ -746,7 +774,9 @@ void SessionSettingsDialog::showTheme(const QString &id) {
     populateThemeDropdown();
 }
 
-void SessionSettingsDialog::loadThemeToUI(const ui::themes::TerminalTheme &theme) {
+void SessionSettingsDialog::loadThemeToUI(const ui::themes::TerminalTheme &theme,
+                                          const ui::themes::TerminalTheme &rawTheme) {
+    m_parentThemeId = rawTheme.parentThemeId;
     m_themeEdited = false;
     // Grid mode & cell grid color
     int gmIdx = m_gridModeCombo->findData(
@@ -799,25 +829,18 @@ void SessionSettingsDialog::loadThemeToUI(const ui::themes::TerminalTheme &theme
         ui::themes::TerminalTheme::colSepStyleToString(theme.columnSeparatorStyle));
     if (csIdx >= 0) m_colSepStyleCombo->setCurrentIndex(csIdx);
 
-    // HRule
-    setSwatchColor(m_hruleColorSwatch, theme.hruleColor.isValid() ? theme.hruleColor : theme.colorGreen);
+    loadOptionalColor(m_hruleColorSwatch, rawTheme.hruleColor);
+    loadOptionalColor(m_footerKbdStateSwatch, rawTheme.footerKbdStateColor);
+    loadOptionalColor(m_footerSystemNameSwatch, rawTheme.footerSystemNameColor);
+    loadOptionalColor(m_footerHistorySwatch, rawTheme.footerHistoryColor);
+    loadOptionalColor(m_footerMacroSwatch, rawTheme.footerMacroColor);
 
-    // Footer colors
-    setSwatchColor(m_footerKbdStateSwatch,
-                   theme.footerKbdStateColor.isValid() ? theme.footerKbdStateColor : theme.colorWhite);
-    setSwatchColor(m_footerSystemNameSwatch,
-                   theme.footerSystemNameColor.isValid() ? theme.footerSystemNameColor : theme.colorWhite);
-    setSwatchColor(m_footerHistorySwatch,
-                   theme.footerHistoryColor.isValid() ? theme.footerHistoryColor : theme.colorWhite);
-    setSwatchColor(m_footerMacroSwatch,
-                   theme.footerMacroColor.isValid() ? theme.footerMacroColor : theme.colorWhite);
-
-    // Cursor position
-    bool hasCustomCoord = theme.footerCoordinatesColor.isValid();
+    const bool hasCustomCoord = rawTheme.footerCoordinatesColor.isValid();
     m_cursorPosCustom->setChecked(hasCustomCoord);
     m_cursorPosColorSwatch->setEnabled(hasCustomCoord);
-    setSwatchColor(m_cursorPosColorSwatch,
-                   hasCustomCoord ? theme.footerCoordinatesColor : theme.colorWhite);
+    if (hasCustomCoord) {
+        setSwatchColor(m_cursorPosColorSwatch, rawTheme.footerCoordinatesColor);
+    }
 
     // Cursor
     m_cursorBlock->setChecked(theme.cursorShape == ui::themes::TerminalTheme::Block);
@@ -845,6 +868,7 @@ void SessionSettingsDialog::loadThemeToUI(const ui::themes::TerminalTheme &theme
 ui::themes::TerminalTheme SessionSettingsDialog::collectThemeFromUI() const {
     ui::themes::TerminalTheme t;
     t.id = m_currentThemeId;
+    t.parentThemeId = m_parentThemeId;
     t.displayName = m_themeCombo->currentText();
     // Remove " (built-in)" suffix if present
     if (t.displayName.endsWith(" (built-in)")) {
@@ -899,13 +923,13 @@ ui::themes::TerminalTheme SessionSettingsDialog::collectThemeFromUI() const {
         m_colSepStyleCombo->currentData().toString());
 
     // HRule
-    t.hruleColor = swatchColor(m_hruleColorSwatch);
+    t.hruleColor = optionalColor(m_hruleColorSwatch);
 
     // Footer colors
-    t.footerKbdStateColor = swatchColor(m_footerKbdStateSwatch);
-    t.footerSystemNameColor = swatchColor(m_footerSystemNameSwatch);
-    t.footerHistoryColor = swatchColor(m_footerHistorySwatch);
-    t.footerMacroColor = swatchColor(m_footerMacroSwatch);
+    t.footerKbdStateColor = optionalColor(m_footerKbdStateSwatch);
+    t.footerSystemNameColor = optionalColor(m_footerSystemNameSwatch);
+    t.footerHistoryColor = optionalColor(m_footerHistorySwatch);
+    t.footerMacroColor = optionalColor(m_footerMacroSwatch);
 
     // Cursor position
     if (m_cursorPosCustom->isChecked()) {
@@ -972,8 +996,38 @@ void SessionSettingsDialog::onThemePropertyChanged() {
     updateContrastLabels();
 }
 
+ui::themes::TerminalTheme SessionSettingsDialog::resolveThemeFromUI() const {
+    auto &manager = ui::themes::TerminalThemeManager::instance();
+    auto theme = collectThemeFromUI();
+    // Applying an edited built-in creates a child of the stored built-in.
+    if (manager.theme(theme.id).builtin) {
+        theme.parentThemeId = theme.id;
+    }
+    return theme.resolved([&manager](const QString &id) { return manager.theme(id); });
+}
+
 void SessionSettingsDialog::updatePreview() {
-    m_preview->setTheme(collectThemeFromUI());
+    using ui::themes::TerminalTheme;
+    const TerminalTheme theme = resolveThemeFromUI();
+    const auto updateAutomatic = [this](QPushButton *swatch, const QColor &color) {
+        if (!m_colorOverrides.value(swatch)->isChecked()) {
+            setSwatchColor(swatch, color);
+        }
+    };
+    updateAutomatic(m_hruleColorSwatch, theme.hruleColor.isValid() ? theme.hruleColor : theme.colorGreen);
+    updateAutomatic(m_footerKbdStateSwatch,
+                    TerminalTheme::resolveFooterColor(theme.footerKbdStateColor, theme.colorYellow));
+    updateAutomatic(m_footerSystemNameSwatch,
+                    TerminalTheme::resolveFooterColor(theme.footerSystemNameColor, theme.colorCyan));
+    updateAutomatic(m_footerHistorySwatch,
+                    TerminalTheme::resolveFooterColor(theme.footerHistoryColor, QColor("#ffa500")));
+    updateAutomatic(m_footerMacroSwatch,
+                    TerminalTheme::resolveFooterColor(theme.footerMacroColor, theme.colorRed));
+    if (!m_cursorPosCustom->isChecked()) {
+        setSwatchColor(m_cursorPosColorSwatch,
+                       TerminalTheme::resolveFooterColor(theme.footerCoordinatesColor, theme.colorWhite));
+    }
+    m_preview->setTheme(theme);
 }
 
 bool SessionSettingsDialog::saveThemeOrShowError(const ui::themes::TerminalTheme &theme) {
@@ -992,10 +1046,11 @@ void SessionSettingsDialog::onNewTheme() {
     if (!ok || name.trimmed().isEmpty()) return;
 
     auto &mgr = ui::themes::TerminalThemeManager::instance();
-    ui::themes::TerminalTheme t = collectThemeFromUI();
+    ui::themes::TerminalTheme t = resolveThemeFromUI();
     // Generate a new unique id via duplicateTheme, then apply all UI properties
     ui::themes::TerminalTheme dup = mgr.duplicateTheme(m_currentThemeId, name.trimmed());
     t.id = dup.id;
+    t.parentThemeId.clear();
     t.displayName = name.trimmed();
     t.builtin = false;
 
@@ -1050,7 +1105,7 @@ void SessionSettingsDialog::onResetTheme() {
 
     ui::themes::TerminalTheme theme = mgr.resolvedTheme(m_currentThemeId);
     m_loading = true;
-    loadThemeToUI(theme);
+    loadThemeToUI(theme, mgr.theme(m_currentThemeId));
     m_loading = false;
     updatePreview();
 }
@@ -1094,10 +1149,10 @@ void SessionSettingsDialog::onExportTheme() {
     if (path.isEmpty()) return;
 
     auto &mgr = ui::themes::TerminalThemeManager::instance();
-    // Export what the editor shows, without registering it over the
-    // stored theme (which would turn an edited built-in into a user theme)
-    ui::themes::TerminalTheme t = collectThemeFromUI();
-    t.id = m_currentThemeId;
+    // Export the effective colors as a standalone theme. Genuine defaults
+    // are still unset so they can follow the exported theme's base colors.
+    ui::themes::TerminalTheme t = resolveThemeFromUI();
+    t.parentThemeId.clear();
 
     if (mgr.exportTheme(t, path)) {
         qt_ui_style::StyledMessageBox::information(this, "Export", "Theme exported successfully.");
