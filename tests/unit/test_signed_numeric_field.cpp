@@ -100,16 +100,35 @@ class TestSignedNumericField : public QObject {
         QCOMPARE(sentField(11, 19).toHex(), QByteArray("4040f1f2d3"));
     }
 
-    // #459: the sign position takes no keystroke, and a full field
-    // advances like any full field. The 8th digit is refused
-    void typingStopsBeforeSignPosition() {
+    void fullSignedFieldWaitsForExit_data() {
+        QTest::addColumn<int>("flags");
+        QTest::addColumn<int>("action");
+        QTest::addColumn<QByteArray>("expectedSign");
+        QTest::addColumn<QByteArray>("expectedLastDigit");
+        QTest::newRow("field-minus") << 0x00 << int(core::MappedAction::FieldMinus)
+                                      << QByteArray("60") << QByteArray("d7");
+        QTest::newRow("field-exit-required") << 0x40 << int(core::MappedAction::FieldExit)
+                                              << QByteArray("40") << QByteArray("f7");
+        QTest::newRow("field-plus-required") << 0x40 << int(core::MappedAction::FieldPlus)
+                                              << QByteArray("40") << QByteArray("f7");
+    }
+
+    void fullSignedFieldWaitsForExit() {
+        QFETCH(int, flags);
+        QFETCH(int, action);
+        QFETCH(QByteArray, expectedSign);
+        QFETCH(QByteArray, expectedLastDigit);
+        auto *screen = m_widget->screenBuffer();
+        screen->setFieldFFW(10, 19, 0x47, flags);
         type(10, 19, "1234567");
-        // Seven digits fill the field: the cursor moved to the next field
-        QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(19, 11));
-        m_widget->screenBuffer()->setCursorPosition(10, 26); // the sign position
+        QCOMPARE(screen->cursorPosition(), QPoint(26, 10));
         m_widget->dispatchCharacter('8');
-        QCOMPARE(fieldBytes(10, 19).toHex(), QByteArray("f1f2f3f4f5f6f740"));
-        QCOMPARE(sentField(10, 19).toHex(), QByteArray("f1f2f3f4f5f6f7"));
+        QCOMPARE(screen->cursorPosition(), QPoint(26, 10));
+        QCOMPARE(fieldBytes(10, 19).left(7).toHex(), QByteArray("f1f2f3f4f5f6f7"));
+        m_widget->dispatchMappedAction(static_cast<core::MappedAction>(action));
+        QCOMPARE(screen->cursorPosition(), QPoint(19, 11));
+        QCOMPARE(fieldBytes(10, 19).toHex(), QByteArray("f1f2f3f4f5f6f7") + expectedSign);
+        QCOMPARE(sentField(10, 19).toHex(), QByteArray("f1f2f3f4f5f6") + expectedLastDigit);
     }
 
     void signsAreNotTypedIntoDigits() {
@@ -167,7 +186,7 @@ class TestSignedNumericField : public QObject {
         screen->setField(12, 19, 2, false);
         screen->setFieldFFW(12, 19, 0x47, 0x00);
         type(12, 19, "5");
-        m_widget->screenBuffer()->setCursorPosition(12, 20); // the sign position
+        QCOMPARE(screen->cursorPosition(), QPoint(20, 12));
         m_widget->dispatchMappedAction(core::MappedAction::FieldMinus);
         QCOMPARE(fieldBytes(12, 19).toHex(), QByteArray("f560"));
         QCOMPARE(sentField(12, 19).toHex(), QByteArray("d5"));
@@ -196,7 +215,7 @@ class TestSignedNumericField : public QObject {
         QCOMPARE(screen->cursorPosition(), QPoint(21, 14)); // refused: not full
         screen->setCursorPosition(14, 21);
         m_widget->dispatchCharacter('3');
-        screen->setCursorPosition(14, 22); // Field Exit clears from the cursor
+        QCOMPARE(screen->cursorPosition(), QPoint(22, 14));
         m_widget->dispatchMappedAction(core::MappedAction::FieldExit);
         QCOMPARE(screen->cursorPosition(), QPoint(19, 15)); // accepted: next field
     }

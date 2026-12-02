@@ -735,8 +735,12 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
                 int curAddr = row * m_screenBuffer->cols() + col;
 
                 if (curAddr + 1 >= fieldEnd) {
-                    // Reached last position of field
-                    if (field.autoEnter) {
+                    if (ScreenBuffer::isSignedNumeric(field)) {
+                        // Leave the cursor on the reserved sign cell so an exit
+                        // key can commit the full number and choose its sign.
+                        m_screenBuffer->setCursorPosition(fieldEnd / m_screenBuffer->cols(),
+                                                          fieldEnd % m_screenBuffer->cols());
+                    } else if (field.autoEnter) {
                         rightAdjustField(row, col);
                         sendAutoEnter();
                     } else if (field.fieldExitReq) {
