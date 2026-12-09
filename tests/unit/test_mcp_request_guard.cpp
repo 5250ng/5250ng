@@ -28,7 +28,10 @@ class TestMcpRequestGuard : public QObject {
     Q_OBJECT
 
   private slots:
-    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void initTestCase() {
+        QStandardPaths::setTestModeEnabled(true);
+        qunsetenv("MCP_5250NG_TOKEN");
+    }
 
     void hostHeader_data() {
         QTest::addColumn<QString>("host");
@@ -200,6 +203,50 @@ class TestMcpRequestGuard : public QObject {
         mcp::McpServer nextLaunch;
         QVERIFY(nextLaunch.bearerToken().size() == 64);
         QVERIFY(nextLaunch.bearerToken() != token);
+    }
+
+    void launcherTokenAuthenticatesRequests() {
+        const QByteArray token = QByteArray(15, 'a') + '-' + QByteArray(16, 'Z');
+        QVERIFY(qputenv("MCP_5250NG_TOKEN", token));
+        const auto clearToken = qScopeGuard([] { qunsetenv("MCP_5250NG_TOKEN"); });
+
+        mcp::McpServer server;
+        QCOMPARE(server.bearerToken(), token);
+        QVERIFY(server.start(0));
+        const QByteArray request = "GET /mcp HTTP/1.1\r\nHost: localhost\r\n";
+        QVERIFY(mcp_test::send(server, request + "\r\n").startsWith("HTTP/1.1 401"));
+        auto response = mcp_test::send(server, request + "Authorization: Bearer " + token + "\r\n\r\n");
+        QVERIFY(response.startsWith("HTTP/1.1 200"));
+        QVERIFY(!response.contains(token));
+    }
+
+    void invalidLauncherTokenFallsBack_data() {
+        QTest::addColumn<QByteArray>("token");
+        const QByteArray base = "synthetic-invalid-token-for-tests";
+        QTest::newRow("too short") << base.left(31);
+        QTest::newRow("newline") << (base + '\n');
+        QTest::newRow("non-ASCII") << (base + '\xE9');
+        QTest::newRow("leading space") << (' ' + base);
+        QTest::newRow("trailing space") << (base + ' ');
+        QTest::newRow("embedded space") << (base + " x");
+    }
+
+    void invalidLauncherTokenFallsBack() {
+        QFETCH(QByteArray, token);
+        QVERIFY(qputenv("MCP_5250NG_TOKEN", token));
+        const auto clearToken = qScopeGuard([] { qunsetenv("MCP_5250NG_TOKEN"); });
+
+        QSignalSpy logs(logger::Logger::instance(), &logger::Logger::logMessage);
+        mcp::McpServer server;
+        QVERIFY(server.bearerToken().size() == 64);
+        QVERIFY(server.bearerToken() != token);
+        QCOMPARE(logs.size(), 1);
+        const QString diagnostic = logs.first().at(1).toString();
+        QVERIFY(diagnostic.contains("Ignoring MCP_5250NG_TOKEN"));
+        QVERIFY(!diagnostic.contains("synthetic-invalid-token-for-test"));
+
+        QVERIFY(server.start(0));
+        QVERIFY(!mcp_test::initialize(server).isEmpty());
     }
 
   private:

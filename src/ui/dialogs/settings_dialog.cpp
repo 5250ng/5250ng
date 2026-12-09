@@ -798,7 +798,8 @@ QWidget *SettingsDialog::buildMcpServerPage() {
     auto *tokenLabel = new QLabel("Access token:", authGroup);
     tokenLabel->setBuddy(m_mcpBearerTokenEdit);
     authLayout->addRow(tokenLabel, tokenRow);
-    auto *authHint = new QLabel("Use this bearer token in your MCP client. It changes each time 5250ng launches.", authGroup);
+    auto *authHint = new QLabel("Use this bearer token in your MCP client. "
+                               "Generated tokens change each time 5250ng launches.", authGroup);
     authHint->setWordWrap(true);
     authLayout->addRow(authHint);
     connect(m_mcpCopyBearerToken, &QPushButton::clicked, this, [this] {
