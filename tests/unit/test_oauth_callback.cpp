@@ -143,9 +143,8 @@ class TestOAuthCallback : public QObject {
         QVERIFY(port > 0);
         QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 2000);
         QVERIFY(failed.first().first().toString().contains("timed out"));
-        QTcpSocket probe;
-        probe.connectToHost(QHostAddress::LocalHost, port);
-        QVERIFY(!probe.waitForConnected(100));
+        QTcpServer replacement;
+        QVERIFY2(replacement.listen(QHostAddress::LocalHost, port), qPrintable(replacement.errorString()));
         other.abort();
         QCOMPARE(failed.size(), 1);
     }
