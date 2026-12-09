@@ -34,6 +34,7 @@
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest/QtTest>
 
@@ -53,7 +54,14 @@ class TestReconnectKeepsTab : public QObject {
     Q_OBJECT
 
   private slots:
-    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void initTestCase() {
+        QStandardPaths::setTestModeEnabled(true);
+        QVERIFY(m_settingsDirectory.isValid());
+        QCoreApplication::setOrganizationName("5250ng Tests");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDirectory.filePath("user"));
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_settingsDirectory.filePath("system"));
+    }
 
     void logsRenderedScreensAndProtocolWithoutNonDisplayData() {
         QSettings settings;
@@ -438,6 +446,9 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(stopped.value("state").toString(), QStringLiteral("disconnected"));
         QCOMPARE(stopped.value("error").toString(), QStringLiteral("Disconnected by user."));
     }
+
+  private:
+    QTemporaryDir m_settingsDirectory;
 };
 
 QTEST_MAIN(TestReconnectKeepsTab)
