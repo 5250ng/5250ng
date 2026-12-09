@@ -19,7 +19,8 @@ jobs:
         include:
           - os: linux
             arch: x64
-            runner: ubuntu-latest
+            # Keep both release architectures on the same system library ABI.
+            runner: ubuntu-24.04
           - os: linux
             arch: arm64
             runner: ubuntu-24.04-arm
@@ -51,6 +52,7 @@ jobs:
             qt6-base-dev \
             qt6-base-dev-tools \
             libgl1-mesa-dev \
+            libicu-dev \
             libssl-dev \
             libxkbcommon-dev \
             libxkbcommon-x11-0 \
@@ -199,6 +201,20 @@ jobs:
           mkdir -p release
           cp build/bin/5250ng release/
           cd release && tar czf ../5250ng-linux-${{ matrix.arch }}.tar.gz *
+
+      - name: Smoke test Linux archive on Ubuntu 24.04
+        if: matrix.os == 'linux'
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}/5250ng-linux-${{ matrix.arch }}.tar.gz:/5250ng.tar.gz:ro" \
+            ubuntu:24.04 bash -euc '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends \
+                libicu74 libssl3t64 libqt6network6t64 libqt6printsupport6t64 qt6-qpa-plugins
+              cd /tmp
+              tar xzf /5250ng.tar.gz
+              QT_QPA_PLATFORM=offscreen ./5250ng --version
+            '
 
       - name: Install dmgbuild (macOS)
         if: matrix.os == 'macos'
