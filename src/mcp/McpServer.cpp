@@ -27,6 +27,7 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUuid>
+#include <algorithm>
 #include <openssl/crypto.h>
 #include <openssl/rand.h>
 
@@ -99,12 +100,34 @@ static QByteArray generateBearerToken() {
     return bytes.toHex();
 }
 
+static QByteArray loadBearerToken() {
+    const QByteArray token = qgetenv("MCP_5250NG_TOKEN");
+    if (token.isNull())
+        return generateBearerToken();
+
+    constexpr int minTokenLength = 32;
+    if (token.size() < minTokenLength) {
+        logger::Logger::instance()->warning_with_prefix(
+            "[MCP]", "Ignoring MCP_5250NG_TOKEN because it is shorter than 32 characters. "
+                     "Using a generated token.");
+    } else if (!std::all_of(token.cbegin(), token.cend(), [](char ch) { return ch >= '!' && ch <= '~'; })) {
+        // Match the bearer credential format accepted by the bundled Python client.
+        logger::Logger::instance()->warning_with_prefix(
+            "[MCP]", "Ignoring MCP_5250NG_TOKEN because it must be printable ASCII without spaces. "
+                     "Using a generated token.");
+    } else {
+        return token;
+    }
+
+    return generateBearerToken();
+}
+
 McpServer::McpServer(QObject *parent)
     : QObject(parent),
       m_server(new QTcpServer(this)),
       m_registry(new McpSessionRegistry(this)),
       m_toolHandler(new McpToolHandler(m_registry, this)),
-      m_bearerToken(generateBearerToken()) {
+      m_bearerToken(loadBearerToken()) {
     connect(m_server, &QTcpServer::newConnection, this, &McpServer::onNewConnection);
     connect(m_toolHandler, &McpToolHandler::createSessionRequested,
             this, &McpServer::createSessionRequested);
