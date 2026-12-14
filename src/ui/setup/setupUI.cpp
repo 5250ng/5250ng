@@ -18,6 +18,7 @@
 #include "ui/themes/manager.h"
 #include "ui/themes/app_theme_setting.h"
 #include "ui/widgets/popup_choice_filter.h"
+#include "ui/widgets/session_tab_widget.h"
 #include <QComboBox>
 #include <QFrame>
 #include <QLabel>
@@ -73,7 +74,8 @@ void MainWindow::setupUI() {
     // Use BaseFramelessWindow content area
     QVBoxLayout *content = contentLayout();
 
-    m_tabWidget = new QTabWidget(this);
+    // The tab header spans the window and the tabs share its width
+    m_tabWidget = new ui::widgets::SessionTabWidget(this);
     m_tabWidget->setMovable(true);
     // We'll provide our own close button in custom tab headers
     m_tabWidget->setTabsClosable(false);
