@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QTimer>
 #include <algorithm>
 #include <array>
@@ -198,6 +199,15 @@ struct ProbeReply {
     bool candidate = false;
 };
 
+bool hasRequestValidation(const ProbeReply &reply) {
+    if (reply.status != 400 && reply.status != 422)
+        return false;
+    static const QRegularExpression field(QStringLiteral(R"(\b(?:model|messages|max_tokens|input)\b)"));
+    static const QRegularExpression validation(QStringLiteral(R"(\b(?:missing|required|invalid|expected)\b)"));
+    const QString detail = QString::fromUtf8(reply.signature).toLower();
+    return field.match(detail).hasMatch() && validation.match(detail).hasMatch();
+}
+
 class ApiProbe final : public QObject {
   public:
     ApiProbe(const QUrl &server, const QString &key, QObject *parent,
@@ -261,7 +271,7 @@ class ApiProbe final : public QObject {
                         return &other != &reply && other.candidate && other.status == reply.status &&
                                other.signature == reply.signature;
                     });
-                if (ambiguous)
+                if (ambiguous && !hasRequestValidation(reply))
                     continue;
             }
             found = candidates[i];

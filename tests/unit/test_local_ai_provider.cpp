@@ -144,7 +144,7 @@ class TestLocalAiProvider : public QObject {
             if (request.path == "/api/tags") {
                 reply.statusCode = 200;
                 reply.body = R"({"models":[]})";
-            } else if (request.path == "/v1/chat/completions") {
+            } else if (request.path == "/v1/chat/completions" || request.path == "/v1/responses") {
                 reply.statusCode = 422;
                 reply.body = R"({"error":{"message":"model is required"}})";
             }
