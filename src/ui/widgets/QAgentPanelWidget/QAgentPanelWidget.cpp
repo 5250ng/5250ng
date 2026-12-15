@@ -921,8 +921,9 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
                 .arg(args.value("rows").toInt()).arg(args.value("cols").toInt());
         } else {
             const auto timeout = args.value("timeout");
-            title = tr("Waiting for text: \"%1\" (timeout %2 ms)")
-                .arg(args.value("text").toString()).arg(timeout.isUndefined() ? 30000 : timeout.toInt());
+            const int milliseconds = timeout.isUndefined() ? 30000 : timeout.toInt();
+            title = tr("Waiting for text: \"%1\" (timeout: %2ms)")
+                .arg(args.value("text").toString(), QString::number(milliseconds));
         }
     }
     if (!title.isEmpty()) {
