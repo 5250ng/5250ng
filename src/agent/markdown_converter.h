@@ -17,16 +17,23 @@
 #pragma once
 
 #include <QString>
+#include <QTextFormat>
 #include <functional>
 
 namespace agent {
 
+struct MarkdownColors {
+    QString codeBackground;
+    QString codeText;
+    QString link;
+    QString border;
+};
+
 /// Convert markdown text to an HTML fragment suitable for insertion into a
-/// QTextBrowser.  Uses Qt's built-in markdown parser and post-processes the
-/// output to apply theme-appropriate styling to code blocks.
+/// QTextBrowser. Apply theme colors to Qt's rich text before exporting HTML.
 QString markdownToHtml(const QString &markdown,
-                       const QString &codeBgColor,
-                       const QString &codeTextColor,
-                       const std::function<QString(const QString &)> &copyLink = {});
+                       const MarkdownColors &colors,
+                       const std::function<QString(const QString &)> &copyLink = {},
+                       const QTextImageFormat &copyIcon = {});
 
 } // namespace agent

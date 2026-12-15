@@ -21,13 +21,15 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
-#include <QTextFrame>
+#include <QTextTable>
+#include <utility>
 
 namespace agent {
 
-static const QRegularExpression codeFence(QStringLiteral(
-    "^([\\t ]*(?:>[\\t ]*)*(?:(?:[-+*]|[0-9]+[.)])[\\t ]+)?)"
-    "(`{3,}|~{3,})([^\\r]*)\\r?$"));
+static const QString blockPrefix = QStringLiteral(
+    "[\\t ]*(?:>[\\t ]*)*(?:(?:[-+*]|[0-9]+[.)])[\\t ]+(?:>[\\t ]*)*)?");
+static const QRegularExpression codeFence(
+    QStringLiteral("^(%1)(`{3,}|~{3,})([^\\r]*)\\r?$").arg(blockPrefix));
 
 static bool indentedHeaderIsProse(const QString &markdown, qsizetype position,
                                   QTextDocument::MarkdownFeatures features) {
@@ -103,7 +105,7 @@ static QString separateTablesFromParagraphs(const QString &markdown,
 }
 
 // Qt gives adjacent fences with the same language identical block metadata.
- // Number their opening fences in an analysis copy so their Copy links remain separate.
+// Number their opening fences in an analysis copy so their Copy links remain separate.
 static QString markdownWithNumberedFences(const QString &markdown, const QTextDocument &original,
                                           QTextDocument::MarkdownFeatures features) {
     QSet<QString> indentedCodeLines;
@@ -116,9 +118,14 @@ static QString markdownWithNumberedFences(const QString &markdown, const QTextDo
 
     QStringList lines = markdown.split('\n');
     QString openingFence;
+    qsizetype openingQuoteDepth = 0;
+    static const QRegularExpression quotePrefix(QStringLiteral("^%1").arg(blockPrefix));
     int fenceId = 0;
     for (qsizetype index = 0; index < lines.size(); ++index) {
         QString &line = lines[index];
+        const auto quoteDepth = quotePrefix.match(line).capturedView().count('>');
+        if (!openingFence.isEmpty() && quoteDepth < openingQuoteDepth)
+            openingFence.clear();
         const auto match = codeFence.match(line);
         if (!match.hasMatch())
             continue;
@@ -150,8 +157,9 @@ static QString markdownWithNumberedFences(const QString &markdown, const QTextDo
                     continue;
             }
             openingFence = marker;
+            openingQuoteDepth = quoteDepth;
             line = numberedLine;
-        } else if (marker.front() == openingFence.front() &&
+        } else if (quoteDepth == openingQuoteDepth && marker.front() == openingFence.front() &&
                    marker.size() >= openingFence.size() && info.isEmpty()) {
             openingFence.clear();
         }
@@ -159,18 +167,35 @@ static QString markdownWithNumberedFences(const QString &markdown, const QTextDo
     return lines.join('\n');
 }
 
-static void addCodeCopyLinks(QTextDocument &doc, const QTextDocument &fenceMetadata,
-                             const QString &linkColor,
-                             const std::function<QString(const QString &)> &copyLink) {
+static bool isCodeBlock(const QTextBlock &block) {
+    const auto format = block.blockFormat();
+    if (!format.nonBreakableLines() && !format.hasProperty(QTextFormat::BlockCodeLanguage))
+        return false;
+    if (!block.textList() || format.topMargin() == 0 || block.text().isEmpty())
+        return true;
+
+    // Qt can retain fence metadata on the prose list item after a fence.
+    // In this case only code lines use the fence's monospace run format.
+    const auto textFormat = block.begin().fragment().charFormat();
+    return !textFormat.fontFixedPitch() &&
+        textFormat.fontFamilies().toStringList().contains(QStringLiteral("monospace"));
+}
+
+static void formatCodeBlocks(QTextDocument &doc, const QTextDocument &fenceMetadata,
+                             const MarkdownColors &colors,
+                             const std::function<QString(const QString &)> &copyLink,
+                             const QTextImageFormat &copyIcon) {
     struct CodeBlock {
+        QTextBlock firstLine;
         QTextBlock lastLine;
         QStringList lines;
         QString language;
+        QString copyUrl;
     };
     QList<CodeBlock> codeBlocks;
     for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
         const auto format = block.blockFormat();
-        if (!format.nonBreakableLines() && !format.hasProperty(QTextFormat::BlockCodeLanguage))
+        if (!isCodeBlock(block))
             continue;
         const auto tagged = fenceMetadata.findBlockByNumber(block.blockNumber());
         const auto taggedFormat = tagged.blockFormat();
@@ -183,55 +208,169 @@ static void addCodeCopyLinks(QTextDocument &doc, const QTextDocument &fenceMetad
             codeBlocks.last().language != language ||
             codeBlocks.last().lastLine.blockFormat().stringProperty(QTextFormat::BlockCodeFence)
                 != format.stringProperty(QTextFormat::BlockCodeFence)) {
-            codeBlocks.append({block, {}, language});
+            codeBlocks.append({block, block, {}, language, {}});
         }
         codeBlocks.last().lastLine = block;
         codeBlocks.last().lines.append(block.text());
     }
 
-    for (const auto &block : codeBlocks) {
-        QTextCursor cursor(block.lastLine);
-        cursor.movePosition(QTextCursor::EndOfBlock);
-        cursor.insertBlock(QTextBlockFormat{});
-        QTextCharFormat link;
-        link.setAnchor(true);
-        link.setAnchorHref(copyLink(block.lines.join('\n')));
-        link.setForeground(QColor(linkColor));
+    if (copyLink) {
+        for (auto &block : codeBlocks)
+            block.copyUrl = copyLink(block.lines.join('\n'));
+    }
+
+    // Work backwards to keep the earlier code ranges intact as frames are inserted.
+    for (auto it = codeBlocks.crbegin(); it != codeBlocks.crend(); ++it) {
+        const auto &block = *it;
+        QTextCharFormat literal;
+        literal.setFontFamilies({QStringLiteral("monospace")});
+        literal.setFontFixedPitch(true);
+        literal.setForeground(QColor(colors.codeText));
+
+        auto original = block.firstLine.blockFormat();
+        const bool listItem = block.firstLine.textList() && original.topMargin() == 0;
+        QTextCursor cursor(block.firstLine);
+        cursor.setPosition(block.lastLine.position() + block.lastLine.length() - 1,
+                           QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+        if (listItem) {
+            original.setNonBreakableLines(false);
+            original.clearProperty(QTextFormat::BlockCodeLanguage);
+            original.clearProperty(QTextFormat::BlockCodeFence);
+            cursor.setBlockFormat(original);
+            // Keep the list marker when the fence is the item's only content.
+            cursor.insertText(QString(QChar(0x200b)), QTextCharFormat{});
+        } else {
+            cursor.setBlockFormat(QTextBlockFormat{});
+        }
+
+        const bool hasCopy = !block.copyUrl.isEmpty() && !copyIcon.name().isEmpty();
+        QTextTableFormat box;
+        box.setWidth(QTextLength(QTextLength::PercentageLength, 100));
+        box.setBorder(0);
+        box.setCellSpacing(0);
+        box.setCellPadding(8);
+        box.setBackground(QColor(colors.codeBackground));
+        // Qt applies the list's indent when it imports a table inside the list.
+        box.setLeftMargin(original.intProperty(QTextFormat::BlockQuoteLevel) * 12);
+        if (hasCopy) {
+            box.setColumnWidthConstraints({QTextLength(QTextLength::VariableLength, 0),
+                                           QTextLength(QTextLength::FixedLength, copyIcon.width() + 16)});
+        }
+        auto *table = cursor.insertTable(1, hasCopy ? 2 : 1, box);
+
+        cursor = table->cellAt(0, 0).firstCursorPosition();
+        cursor.setBlockCharFormat(literal);
+        cursor.insertText(block.lines.constFirst(), literal);
+        for (qsizetype i = 1; i < block.lines.size(); ++i) {
+            cursor.insertBlock(QTextBlockFormat{}, literal);
+            cursor.insertText(block.lines.at(i), literal);
+        }
+        if (hasCopy) {
+            cursor = table->cellAt(0, 1).firstCursorPosition();
+            QTextBlockFormat position;
+            position.setAlignment(Qt::AlignRight);
+            cursor.setBlockFormat(position);
+            QTextImageFormat icon = copyIcon;
+            icon.setAnchor(true);
+            icon.setAnchorHref(block.copyUrl);
+            cursor.insertImage(icon);
+        }
+    }
+}
+
+static void styleMarkdown(QTextDocument &doc, const MarkdownColors &colors) {
+    struct StyledRange {
+        int position;
+        int length;
+        bool fixedPitch;
+        bool anchor;
+    };
+    QTextCharFormat code;
+    code.setForeground(QColor(colors.codeText));
+    QTextCharFormat inlineCode = code;
+    inlineCode.setBackground(QColor(colors.codeBackground));
+    QTextCharFormat link;
+    if (!colors.link.isEmpty()) {
+        link.setForeground(QColor(colors.link));
         link.setFontUnderline(true);
-        cursor.insertText(QStringLiteral("Copy"), link);
+    }
+
+    QTextCursor cursor(&doc);
+    QSet<QTextTable *> tables;
+    for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
+        cursor.setPosition(block.position());
+        if (auto *table = cursor.currentTable())
+            tables.insert(table);
+        auto format = block.blockFormat();
+        if (isCodeBlock(block))
+            continue;
+        if (format.hasProperty(QTextFormat::BlockCodeFence)) {
+            format.clearProperty(QTextFormat::BlockCodeLanguage);
+            format.clearProperty(QTextFormat::BlockCodeFence);
+            format.setNonBreakableLines(false);
+            cursor.setBlockFormat(format);
+        }
+        const int quoteLevel = format.intProperty(QTextFormat::BlockQuoteLevel);
+        if (quoteLevel > 0) {
+            format.setLeftMargin(12 * quoteLevel);
+            format.setRightMargin(0);
+            cursor.setBlockFormat(format);
+        }
+
+        // Qt represents inline code as fixed-pitch text runs.
+        QList<StyledRange> fragments;
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            const auto format = fragment.charFormat();
+            if (format.fontFixedPitch() || format.isAnchor())
+                fragments.append({fragment.position(), fragment.length(),
+                                  format.fontFixedPitch(), format.isAnchor()});
+        }
+        for (const auto &fragment : fragments) {
+            cursor.setPosition(fragment.position);
+            cursor.setPosition(fragment.position + fragment.length, QTextCursor::KeepAnchor);
+            if (fragment.anchor)
+                cursor.mergeCharFormat(link);
+            if (fragment.fixedPitch)
+                cursor.mergeCharFormat(inlineCode);
+        }
+    }
+
+    for (auto *table : std::as_const(tables)) {
+        auto format = table->format();
+        format.setCellSpacing(0);
+        format.setCellPadding(5);
+        format.setTopMargin(6);
+        format.setBottomMargin(6);
+        format.setHeaderRowCount(1);
+        if (!colors.border.isEmpty()) {
+            format.setBorderBrush(QColor(colors.border));
+            format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+            format.setBorderCollapse(true);
+        }
+        table->setFormat(format);
+        for (int column = 0; column < table->columns(); ++column) {
+            auto cell = table->cellAt(0, column);
+            auto header = cell.format();
+            header.setBackground(QColor(colors.codeBackground));
+            cell.setFormat(header);
+        }
     }
 }
 
 QString markdownToHtml(const QString &markdown,
-                       const QString &codeBgColor,
-                       const QString &codeTextColor,
-                       const std::function<QString(const QString &)> &copyLink) {
+                       const MarkdownColors &colors,
+                       const std::function<QString(const QString &)> &copyLink,
+                       const QTextImageFormat &copyIcon) {
     QTextDocument doc;
     const auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) |
         QTextDocument::MarkdownNoHTML;
     const QString normalized = separateTablesFromParagraphs(markdown, features);
     doc.setMarkdown(normalized, features);
 
-    // QTextDocument exports inline code as styled text runs, not <code>.
-    QList<QPair<int, int>> inlineCodeRanges;
-    for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            if (fragment.charFormat().fontFixedPitch())
-                inlineCodeRanges.append({fragment.position(), fragment.length()});
-        }
-    }
-    QTextCharFormat inlineCodeFormat;
-    inlineCodeFormat.setBackground(QColor(codeBgColor));
-    inlineCodeFormat.setForeground(QColor(codeTextColor));
-    QTextCursor cursor(&doc);
-    for (const auto &[position, length] : inlineCodeRanges) {
-        cursor.setPosition(position);
-        cursor.setPosition(position + length, QTextCursor::KeepAnchor);
-        cursor.mergeCharFormat(inlineCodeFormat);
-    }
-
-    if (copyLink) {
+    styleMarkdown(doc, colors);
+    if (!doc.isEmpty()) {
         QTextDocument numbered;
         const QString tagged = markdownWithNumberedFences(normalized, doc, features);
         if (tagged != normalized)
@@ -239,10 +378,9 @@ QString markdownToHtml(const QString &markdown,
         // Keep the original display document. Some prefixes that resemble
         // fences can instead belong to a quoted or indented code line.
         const bool aligned = tagged != normalized && numbered.blockCount() == doc.blockCount();
-        addCodeCopyLinks(doc, aligned ? numbered : doc, codeTextColor, copyLink);
+        formatCodeBlocks(doc, aligned ? numbered : doc, colors, copyLink, copyIcon);
     }
-
-    QString html = doc.toHtml();
+    const QString html = doc.toHtml();
 
     // Strip the outer wrapper that QTextDocument::toHtml() produces.
     // We only want the inner body content.
@@ -260,21 +398,10 @@ QString markdownToHtml(const QString &markdown,
     if (m.hasMatch())
         end = m.capturedStart();
 
-    if (start >= 0 && end > start)
-        html = html.mid(start, end - start).trimmed();
-
-    // Style <pre> blocks (fenced code blocks) with background color.
-    // Qt's toHtml() emits <pre> for code blocks.
-    QString preStyle = QStringLiteral(
-        "style=\"background-color:%1; color:%2; padding:8px; "
-        "font-family:'Courier New',monospace;\"")
-        .arg(codeBgColor, codeTextColor);
-    html.replace(QStringLiteral("<pre "), QStringLiteral("<pre ") + preStyle + ' ');
-    // Handle bare <pre> without attributes
-    html.replace(QStringLiteral("<pre>"),
-                 QStringLiteral("<pre %1>").arg(preStyle));
-
-    return html;
+    if (start < 0 || end <= start)
+        return html;
+    return QStringLiteral("<style>p, li { white-space: pre-wrap; }</style>") +
+        html.mid(start, end - start).trimmed();
 }
 
 } // namespace agent
