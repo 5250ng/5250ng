@@ -679,6 +679,70 @@ class TestAgentClear : public QObject {
         QCOMPARE(gap(), before);
     }
 
+    void toolBoxBarTracksStateAndKeepsTranscriptTextColors() {
+        auto &theme = ui::themes::ThemeManager::instance();
+        theme.loadBuiltinThemes();
+        const auto previousTheme = theme.currentThemeName();
+        const auto restoreTheme = qScopeGuard([&] { theme.setCurrentTheme(previousTheme); });
+        QVERIFY(theme.setCurrentTheme("dark"));
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *doc = transcript->document();
+        const auto barColor = [doc](const QString &text) {
+            const auto cursor = doc->find(text);
+            const auto *table = cursor.currentTable();
+            return table ? table->cellAt(cursor).format().toTableCellFormat().leftBorderBrush().color()
+                         : QColor();
+        };
+        const auto textColor = [doc](const QString &text) {
+            return doc->find(text).charFormat().foreground().color();
+        };
+
+        const QString title = "Executing 5250script";
+        emit provider.toolCallReceived({"running", agent::kToolRunScript,
+                                        R"({"script":"WAIT 100"})", {}});
+        QCOMPARE(barColor(title), QColor(theme.color("agent.tool.pending")));
+        QCOMPARE(textColor(title), transcript->palette().color(QPalette::Text));
+        QCOMPARE(barColor("WAIT"), barColor(title));
+        QCOMPARE(textColor("WAIT"), QColor("#4CAF50"));
+        auto plain = doc->find("WAIT");
+        plain.setPosition(plain.selectionEnd() + 1);
+        QCOMPARE(plain.charFormat().foreground().color(), transcript->palette().color(QPalette::Text));
+
+        auto *run = findButton(panel, "Run Script");
+        QVERIFY(run);
+        run->click();
+        QCOMPARE(barColor(title), QColor(theme.color("agent.tool.running")));
+        QCOMPARE(barColor("WAIT"), barColor(title));
+        QTRY_COMPARE(provider.results.size(), 1);
+        QVERIFY(provider.results.first().success);
+        for (const QString &themeName : {QString("dark"), QString("light"), QString("highcontrast")}) {
+            QVERIFY(theme.setCurrentTheme(themeName));
+            QCOMPARE(barColor(title), QColor(theme.color("agent.tool.success")));
+            QCOMPARE(barColor("Completed."), barColor(title));
+            QCOMPARE(textColor("Completed."), transcript->palette().color(QPalette::Text));
+        }
+
+        emit provider.toolCallReceived({"cancel", agent::kToolSendKeys, R"({"keys":"TAB"})", {}});
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(cancel);
+        cancel->click();
+        QCOMPARE(barColor("Sending keys: TAB"), QColor(theme.color("agent.tool.failed")));
+        QCOMPARE(barColor("User cancelled script execution."), barColor("Sending keys: TAB"));
+        QCOMPARE(textColor("User cancelled script execution."), QColor(theme.color("agent.error.text")));
+    }
+
     void runningScriptCanBeCancelledAndReportsFailureOnce() {
         ui::widgets::Q5250ScreenWidget screen;
         ui::widgets::QAgentPanelWidget panel;
