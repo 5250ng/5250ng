@@ -183,6 +183,11 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
                 QString log = m_logMessages.join("\n");
                 if (!log.isEmpty()) log += "\n";
                 log += QStringLiteral("Error at line %1: %2").arg(line).arg(msg);
+                if (m_display && m_display->keyboardState() == ui::widgets::KeyboardState::ErrorLocked &&
+                    m_display->operatorErrorCode() != 0) {
+                    log += QStringLiteral("\nOperator error %1.")
+                        .arg(m_display->operatorErrorCode(), 4, 10, QLatin1Char('0'));
+                }
                 cleanup();
                 emit finished(false, log);
             }));

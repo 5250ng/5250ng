@@ -208,6 +208,7 @@ void TestAgentToolEscaping::inputBecomingErrorLockedFailsTheScript() {
         {{"script", "WAIT 80\n" + action + "\n"}});
     QVERIFY(!result.success);
     QVERIFY(result.output.contains("keyboard is in an error state"));
+    QVERIFY(result.output.contains("Press ESC (Error Reset)"));
     QVERIFY(fieldText().isEmpty());
     QCOMPARE(sent.count(), 0);
 }
@@ -229,7 +230,8 @@ void TestAgentToolEscaping::recoversFromOperatorError() {
 
     const auto rejected = runTool(agent::kToolSendKeys, {{"keys", "ENTER"}});
     QVERIFY(!rejected.success);
-    QVERIFY(rejected.output.contains("keyboard is in an error state"));
+    QVERIFY(rejected.output.contains("Press ESC (Error Reset)"));
+    QVERIFY(rejected.output.contains("Operator error 0005"));
     const auto cursor = m_screen->screenBuffer()->cursorPosition();
     const auto move = runTool(agent::kToolSendKeys, {{"keys", "RIGHT"}});
     QVERIFY(!move.success);

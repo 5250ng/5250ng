@@ -378,7 +378,7 @@ void QAgentPanelWidget::submitMessage() {
     setInputEnabled(false);
     showThinkingIndicator();
     const QString systemContext = agent::AgentConfig::instance().systemPrompt()
-        + agent::kUntrustedScreenInstructions;
+        + agent::kUntrustedScreenInstructions + agent::kKeyboardRecoveryInstructions;
     const QString userMessage = agent::userMessageWithScreen(text, terminalScreenSnapshot());
     if (ready) {
         m_provider->sendMessage(userMessage, systemContext);

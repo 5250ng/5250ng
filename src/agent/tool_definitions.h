@@ -193,7 +193,9 @@ inline const QString kToolSendKeysDescription = QStringLiteral(
     "Send one or more keystrokes to the terminal session. "
     "Accepts a space-separated list of key names. "
     "Supported keys: ENTER, F1-F24, TAB, BACKSPACE, PAGEUP, PAGEDOWN, "
-    "HOME, END, INSERT, DELETE, ESCAPE, UP, DOWN, LEFT, RIGHT, FIELDEXIT. "
+    "HOME, END, INSERT, DELETE, ESC (ESCAPE), ATTN, HELP, UP, DOWN, LEFT, RIGHT, FIELDEXIT. "
+    "ESC is Error Reset and clears an operator error. Only ESC, ATTN and HELP are accepted "
+    "while the keyboard is ERRORLOCKED. "
     "PAGEDOWN shows the next page (5250 Roll Up), PAGEUP the previous page (Roll Down). "
     "Text can be typed by wrapping in quotes, e.g. send_keys with keys='\"hello\" ENTER'. "
     "This is lighter weight than run_5250script for simple key presses.");
