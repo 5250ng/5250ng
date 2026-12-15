@@ -105,7 +105,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     m_stopButton = new QPushButton("Stop", this);
     m_stopButton->setFixedHeight(22);
     m_stopButton->setStyleSheet("font-size: 11px; padding: 2px 8px;");
-    m_stopButton->setToolTip("Stop the current response and any running tool.");
+    m_stopButton->setToolTip(tr("Stop the current response and any running tool (Esc)"));
     m_stopButton->setEnabled(false);
     connect(m_stopButton, &QPushButton::clicked, this, [this] {
         cancelActiveWork();
@@ -116,6 +116,11 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
         appendToolStatus("Stopped");
         setInputEnabled(true);
     });
+    m_stopShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    m_stopShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    m_stopShortcut->setEnabled(false);
+    m_stopShortcut->setAutoRepeat(false);
+    connect(m_stopShortcut, &QShortcut::activated, m_stopButton, &QPushButton::click);
     headerLayout->addWidget(m_stopButton);
 
     m_clearButton = new QPushButton("Clear", this);
@@ -312,8 +317,7 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
             m_scriptGenerator->cancel();
         m_toolCallBar->hide();
         removeThinkingIndicator();
-        m_inputField->setEnabled(true);
-        m_stopButton->setEnabled(false);
+        updateInputControls(true);
     }
     m_provider = provider;
     if (m_provider) {
@@ -371,8 +375,7 @@ void QAgentPanelWidget::refreshProviderSettings() {
         m_pendingAuthMessage.reset();
         removeThinkingIndicator();
         appendError("Authentication settings changed. Send the message again.");
-        m_inputField->setEnabled(true);
-        m_stopButton->setEnabled(false);
+        updateInputControls(true);
     }
     m_providerSettingsPending = true;
     if (m_inputField->isEnabled() && !m_pendingToolCall)
@@ -1929,8 +1932,22 @@ void QAgentPanelWidget::setInputEnabled(bool enabled) {
         return;
     }
 
-    m_inputField->setEnabled(enabled);
+    updateInputControls(enabled);
+}
+
+void QAgentPanelWidget::updateInputControls(bool enabled) {
+    if (enabled) {
+        m_inputField->setEnabled(true);
+        if (m_stopButton->hasFocus())
+            m_inputField->setFocus();
+    } else {
+        m_stopButton->setEnabled(true);
+        if (m_inputField->hasFocus())
+            m_stopButton->setFocus();
+        m_inputField->setEnabled(false);
+    }
     m_stopButton->setEnabled(!enabled);
+    m_stopShortcut->setEnabled(!enabled);
 }
 
 void QAgentPanelWidget::adjustFontSize(int delta) {

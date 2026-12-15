@@ -140,6 +140,41 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript.contains("Stopped"));
     }
 
+    void escapeStopsOnlyWhileFocusIsInThePanel() {
+        QWidget window;
+        QVBoxLayout layout(&window);
+        QLineEdit terminal;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        layout.addWidget(&terminal);
+        layout.addWidget(&panel);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        input->setFocus();
+        QTRY_VERIFY(input->hasFocus());
+        input->setPlainText("A sample request");
+        QTest::keyClick(input, Qt::Key_Return);
+        auto *stop = findButton(panel, "Stop");
+        QVERIFY(stop && stop->hasFocus());
+
+        terminal.setFocus();
+        QTest::keyClick(&terminal, Qt::Key_Escape);
+        QCOMPARE(provider.cancels, 0);
+        QVERIFY(!input->isEnabled());
+
+        stop->setFocus();
+        QTest::keyClick(stop, Qt::Key_Escape);
+        QCOMPARE(provider.cancels, 1);
+        QVERIFY(input->isEnabled() && input->hasFocus());
+        QVERIFY(panel.findChild<QTextBrowser *>()->toPlainText().contains("Stopped"));
+        QTest::keyClick(input, Qt::Key_Escape);
+        QCOMPARE(provider.cancels, 1);
+    }
+
     void streamedTextIsReplacedByOneCompleteReply() {
         ui::widgets::QAgentPanelWidget panel;
         FakeProvider provider;
