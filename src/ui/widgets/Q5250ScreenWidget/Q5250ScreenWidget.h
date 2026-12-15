@@ -207,6 +207,7 @@ class Q5250ScreenWidget : public QWidget {
     void hideOperatorErrorLine();
     void showOperatorErrorLine();
     int operatorErrorCode() const { return m_operatorErrorCode; }
+    QString operatorErrorDescription() const;
 
     // Returns whether the tab handles Print locally. The handler opens the
     // dialog only when activate is true.

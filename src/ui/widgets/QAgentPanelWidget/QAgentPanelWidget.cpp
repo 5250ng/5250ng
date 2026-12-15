@@ -379,7 +379,7 @@ void QAgentPanelWidget::submitMessage() {
     showThinkingIndicator();
     const QString systemContext = agent::AgentConfig::instance().systemPrompt()
         + agent::kUntrustedScreenInstructions;
-    const QString userMessage = agent::userMessageWithScreen(text, m_screenContext);
+    const QString userMessage = agent::userMessageWithScreen(text, terminalScreenSnapshot());
     if (ready) {
         m_provider->sendMessage(userMessage, systemContext);
     } else {
@@ -518,7 +518,6 @@ void QAgentPanelWidget::prepareForReconnect() {
     const auto scroll = preserveTranscriptScroll(m_chatHistory);
     m_terminalConnected = false;
     m_displayWidget = nullptr;
-    m_screenContext.clear();
 
     std::optional<QString> pendingToolId;
     if (m_pendingToolCall)
@@ -563,8 +562,62 @@ void QAgentPanelWidget::prepareForReconnect() {
     }
 }
 
-void QAgentPanelWidget::setScreenContext(const QString &screenText) {
-    m_screenContext = screenText;
+QString QAgentPanelWidget::terminalScreenSnapshot() const {
+    if (!m_displayWidget)
+        return {};
+    const auto *screen = m_displayWidget->screenBuffer();
+    if (!screen)
+        return {};
+
+    const auto cursor = screen->cursorPosition();
+    QString state;
+    switch (m_displayWidget->keyboardState()) {
+    case KeyboardState::Unlocked:      state = QStringLiteral("UNLOCKED"); break;
+    case KeyboardState::Locked:        state = QStringLiteral("LOCKED"); break;
+    case KeyboardState::ErrorLocked:   state = QStringLiteral("ERRORLOCKED"); break;
+    case KeyboardState::SystemRequest: state = QStringLiteral("SYSTEMREQUEST"); break;
+    }
+
+    QString snapshot = QStringLiteral(
+        "Screen size: %1 rows, %2 columns (snapshot positions are 1-based)\n"
+        "Cursor: row %3, column %4\n"
+        "Keyboard: %5\n")
+        .arg(screen->rows()).arg(screen->cols()).arg(cursor.y() + 1).arg(cursor.x() + 1).arg(state);
+    if (m_displayWidget->keyboardState() == KeyboardState::ErrorLocked) {
+        const int error = m_displayWidget->operatorErrorCode();
+        if (error != 0) {
+            snapshot += QStringLiteral("Operator error %1: %2.\n")
+                .arg(error, 4, 10, QLatin1Char('0')).arg(m_displayWidget->operatorErrorDescription());
+        }
+        snapshot += QStringLiteral("Press Error Reset (ESC) to clear the operator error.\n");
+    }
+
+    snapshot += QStringLiteral("Input fields:\n");
+    bool hasFields = false;
+    for (const auto &field : screen->fields()) {
+        if (field.protected_field)
+            continue;
+        snapshot += QStringLiteral("- row %1, column %2, length %3\n")
+            .arg(field.startRow + 1).arg(field.startCol + 1).arg(field.length);
+        hasFields = true;
+    }
+    if (!hasFields)
+        snapshot += QStringLiteral("(none)\n");
+
+    snapshot += QStringLiteral("Screen text (row | characters):\n");
+    const auto &codePage = m_displayWidget->codePage();
+    for (int row = 0; row < screen->rows(); ++row) {
+        QString line;
+        line.reserve(screen->cols());
+        for (int col = 0; col < screen->cols(); ++col) {
+            const QChar ch = codePage.toUnicode(screen->displayedCharacter(row, col));
+            line += ch.isPrint() ? ch : QLatin1Char(' ');
+        }
+        while (line.endsWith(QLatin1Char(' ')))
+            line.chop(1);
+        snapshot += QStringLiteral("%1 | %2\n").arg(row + 1, 2, 10, QLatin1Char('0')).arg(line);
+    }
+    return snapshot;
 }
 
 // ---------------------------------------------------------------------------
@@ -1148,7 +1201,7 @@ void QAgentPanelWidget::onGenerateScriptToolCall(const agent::ToolCall &call) {
                 onScriptGenerationError(toolCallId, error);
             });
 
-    m_scriptGenerator->generate(task, m_screenContext);
+    m_scriptGenerator->generate(task, terminalScreenSnapshot());
 }
 
 void QAgentPanelWidget::disconnectScriptGeneration() {
@@ -1390,7 +1443,8 @@ void QAgentPanelWidget::onReadScreenToolCall(const agent::ToolCall &call) {
     agent::ToolResult result;
     result.toolCallId = call.id;
     result.success = true;
-    result.output = m_screenContext.isEmpty() ? "(no screen content available)" : m_screenContext;
+    const auto snapshot = terminalScreenSnapshot();
+    result.output = snapshot.isEmpty() ? QStringLiteral("(no screen content available)") : snapshot;
 
     if (m_provider) {
         showThinkingIndicator();
