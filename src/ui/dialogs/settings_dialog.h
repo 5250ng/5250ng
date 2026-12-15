@@ -167,6 +167,7 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QComboBox *m_localApiFlavorCombo;
     QTimer *m_localProbeTimer;
     QObject *m_localProbe = nullptr;
+    QUrl m_localKeyOrigin;
     agent::LocalApiFlavor m_localDetectedFlavor = agent::LocalApiFlavor::Auto;
     QPushButton *m_agentTestBtn;
     agent::Provider *m_agentTestProvider = nullptr;

@@ -331,6 +331,14 @@ QWidget *SettingsDialog::buildProviderPage() {
         connect(input, &QLineEdit::textChanged, this, &SettingsDialog::cancelModelDiscovery);
     connect(m_localServerUrlEdit, &QLineEdit::textChanged, this, [this] {
         finishAgentTest();
+        const auto origin = agent::localServerUrl(m_localServerUrlEdit->text());
+        if (!origin.isEmpty()) {
+            if (!m_localKeyOrigin.isEmpty() && !agent::sameLocalOrigin(origin, m_localKeyOrigin)) {
+                const QSignalBlocker credentialSignal(m_agentApiKeyEdit);
+                m_agentApiKeyEdit->clear();
+            }
+            m_localKeyOrigin = origin;
+        }
         m_localDetectedFlavor = agent::LocalApiFlavor::Auto;
         scheduleLocalApiDetection();
     });
@@ -345,6 +353,7 @@ QWidget *SettingsDialog::buildProviderPage() {
             return;
         const auto config = localConfigFromFields();
         const auto server = agent::localServerUrl(config.serverUrl);
+        m_localKeyOrigin = server;
         const auto saved = agent::localServerUrl(agent::AgentConfig::instance().localProvider().serverUrl);
         if (config.flavor == agent::LocalApiFlavor::Auto && agent::sameLocalOrigin(server, saved) &&
             agent::isProbeableLocalUrl(server)) {
@@ -935,6 +944,7 @@ void SettingsDialog::onAgentProviderChanged(int index) {
         m_localServerUrlEdit->setText(draft->serverUrl);
         m_localApiFlavorCombo->setCurrentIndex(m_localApiFlavorCombo->findData(int(draft->localFlavor)));
         m_localDetectedFlavor = draft->localDetected;
+        m_localKeyOrigin = agent::localServerUrl(draft->serverUrl);
     }
     if (!draft->model.isEmpty() && m_agentModelCombo->findText(draft->model) < 0)
         m_agentModelCombo->addItem(draft->model);
@@ -970,8 +980,10 @@ void SettingsDialog::onAgentAuthTypeChanged(int index) {
 }
 
 agent::LocalProviderConfig SettingsDialog::localConfigFromFields() const {
-    return {m_localServerUrlEdit->text().trimmed(), m_agentModelCombo->currentText().trimmed(),
-            m_agentApiKeyEdit->text().trimmed(),
+    const QString url = m_localServerUrlEdit->text().trimmed();
+    const QString key = agent::sameLocalOrigin(agent::localServerUrl(url), m_localKeyOrigin)
+        ? m_agentApiKeyEdit->text().trimmed() : QString();
+    return {url, m_agentModelCombo->currentText().trimmed(), key,
             static_cast<agent::LocalApiFlavor>(m_localApiFlavorCombo->currentData().toInt()),
             m_localDetectedFlavor};
 }

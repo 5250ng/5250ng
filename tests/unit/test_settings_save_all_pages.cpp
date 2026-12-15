@@ -378,8 +378,11 @@ class TestSettingsSaveAllPages : public QObject {
         auto *page = currentPage(dialog);
         auto *serverEdit = page->findChild<QLineEdit *>("localAgentServerUrl");
         auto *flavor = page->findChild<QComboBox *>("localAgentApiFlavor");
-        QVERIFY(serverEdit && flavor);
+        auto *key = page->findChild<QLineEdit *>("agentApiKey");
+        QVERIFY(serverEdit && flavor && key);
+        QCOMPARE(key->text(), QString("synthetic-old-origin-key"));
         serverEdit->setText(url);
+        QVERIFY(key->text().isEmpty());
         QTRY_VERIFY(flavor->currentText().contains("Ollama native"));
         QCOMPARE(requests.size(), 4);
         for (const auto &request : std::as_const(requests))
@@ -390,6 +393,7 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(config.localProvider().flavor, agent::LocalApiFlavor::Auto);
         QCOMPARE(config.localProvider().detectedFlavor, agent::LocalApiFlavor::Ollama);
         QCOMPARE(config.localProvider().serverUrl, url);
+        QVERIFY(config.localProvider().apiKey.isEmpty());
     }
 
     void localProviderSavesFreeFormModelAndKeepsSeparateDrafts() {
