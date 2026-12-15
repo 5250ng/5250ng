@@ -381,7 +381,8 @@ For a root URL or `/v1`, it probes the standard routes and prefers Chat
 Completions, Ollama, Messages, then Responses. Choose a flavour explicitly
 when the probe cannot identify the endpoint. Agent tools require a model
 that supports tool calls, and they can be disabled under **Settings → AI →
-Tools**.
+Tools**. Chat Completions and Messages support streamed replies. Responses
+and Ollama display each reply when it completes.
 
 </details>
 

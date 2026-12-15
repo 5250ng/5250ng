@@ -894,6 +894,7 @@ void SettingsDialog::rememberProviderDraft() {
     if (m_currentProviderId == agent::kLocalProviderId) {
         const auto local = localConfigFromFields();
         draft.serverUrl = local.serverUrl;
+        draft.apiKey = local.apiKey;
         draft.localFlavor = local.flavor;
         draft.localDetected = local.detectedFlavor;
         return;
@@ -1100,7 +1101,7 @@ void SettingsDialog::onDiscoverModelsClicked() {
     if (anthropic || localMessages)
         request.setRawHeader("anthropic-version", "2023-06-01");
     const auto authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
-    const QString apiKey = m_agentApiKeyEdit->text().trimmed();
+    const QString apiKey = local ? localConfig.apiKey : m_agentApiKeyEdit->text().trimmed();
     if (!local && authType == agent::AuthType::OAuth) {
         QDateTime expiresAt;
         if (!savedTokenMatchesOAuthFields(providerId, expiresAt) ||
@@ -1181,7 +1182,8 @@ void SettingsDialog::onAgentTestClicked() {
         return;
 
     const auto authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
-    const QString apiKey = m_agentApiKeyEdit->text().trimmed();
+    const auto localConfig = localConfigFromFields();
+    const QString apiKey = local ? localConfig.apiKey : m_agentApiKeyEdit->text().trimmed();
     if (!local && authType == agent::AuthType::ApiKey && apiKey.isEmpty()) {
         qt_ui_style::StyledMessageBox::warning(this, "Test Connection", "Please enter an API key first.");
         return;
@@ -1189,7 +1191,7 @@ void SettingsDialog::onAgentTestClicked() {
 
     agent::Provider *provider;
     if (local) {
-        provider = agent::createConfiguredLocalProvider(localConfigFromFields(), this);
+        provider = agent::createConfiguredLocalProvider(localConfig, this);
     } else if (providerId == "openai") {
         provider = new agent::OpenAiProvider(this);
     } else {
