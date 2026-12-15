@@ -128,6 +128,9 @@ class QAgentPanelWidget : public QWidget {
     QTextBrowser *m_chatHistory;
     QList<std::function<QString()>> m_transcriptEntries;
     QPlainTextEdit *m_inputField;
+    QStringList m_inputHistory;
+    qsizetype m_inputHistoryIndex = 0;
+    QString m_inputDraft;
 
     // Tool call action bar (visible only during pending tool calls)
     QWidget *m_toolCallBar;

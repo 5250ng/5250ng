@@ -142,6 +142,40 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript.contains("Stopped"));
     }
 
+    void inputHistoryRestoresDraftsAndPreservesMultilineEditing() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        const auto send = [&](const QString &message) {
+            input->setPlainText(message);
+            QTest::keyClick(input, Qt::Key_Return);
+            QVERIFY(!input->isEnabled());
+            emit provider.responseReceived("OK");
+        };
+        send("first");
+        send("second\nline");
+        send("second\nline");
+        findButton(panel, "Clear")->click();
+
+        input->setPlainText("unfinished draft");
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QString("second\nline"));
+        QVERIFY(input->textCursor().atEnd());
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QString("second\nline"));
+        QCOMPARE(input->textCursor().blockNumber(), 0);
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QString("first"));
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QString("first"));
+        QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(input->toPlainText(), QString("second\nline"));
+        QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(input->toPlainText(), QString("unfinished draft"));
+    }
+
     void escapeStopsOnlyWhileFocusIsInThePanel() {
         QWidget window;
         QVBoxLayout layout(&window);
