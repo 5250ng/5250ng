@@ -622,9 +622,11 @@ class TestSettingsSaveAllPages : public QObject {
         auto *provider = page->findChild<QComboBox *>("agentProvider");
         auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
         auto *model = page->findChild<QComboBox *>("agentModel");
-        QVERIFY(provider && url && model);
+        auto *flavor = page->findChild<QComboBox *>("localAgentApiFlavor");
+        QVERIFY(provider && url && model && flavor);
         provider->setCurrentIndex(provider->findData(agent::kLocalProviderId));
         url->setText(QString("http://127.0.0.1:%1/v1/chat/completions").arg(server.serverPort()));
+        flavor->setCurrentIndex(flavor->findData(int(agent::LocalApiFlavor::Auto)));
         model->setEditText("synthetic-model");
         const auto buttons = page->findChildren<QPushButton *>();
         auto test = std::find_if(buttons.cbegin(), buttons.cend(), [](const QPushButton *button) {

@@ -330,6 +330,7 @@ QWidget *SettingsDialog::buildProviderPage() {
     for (auto *input : {m_localServerUrlEdit, m_agentApiKeyEdit, m_oauthClientIdEdit, m_oauthTokenEndpointEdit})
         connect(input, &QLineEdit::textChanged, this, &SettingsDialog::cancelModelDiscovery);
     connect(m_localServerUrlEdit, &QLineEdit::textChanged, this, [this] {
+        finishAgentTest();
         m_localDetectedFlavor = agent::LocalApiFlavor::Auto;
         scheduleLocalApiDetection();
     });
@@ -337,6 +338,19 @@ QWidget *SettingsDialog::buildProviderPage() {
         cancelModelDiscovery();
         finishAgentTest();
         scheduleLocalApiDetection();
+    });
+    connect(m_agentApiKeyEdit, &QLineEdit::textChanged, this, [this] {
+        finishAgentTest();
+        if (m_currentProviderId != agent::kLocalProviderId)
+            return;
+        const auto config = localConfigFromFields();
+        const auto server = agent::localServerUrl(config.serverUrl);
+        const auto saved = agent::localServerUrl(agent::AgentConfig::instance().localProvider().serverUrl);
+        if (config.flavor == agent::LocalApiFlavor::Auto && agent::sameLocalOrigin(server, saved) &&
+            agent::localFlavorFromPath(server) == agent::LocalApiFlavor::Auto) {
+            m_localDetectedFlavor = agent::LocalApiFlavor::Auto;
+            scheduleLocalApiDetection();
+        }
     });
     connect(m_agentModelCombo, &QComboBox::editTextChanged, m_localProviderError, &QLabel::hide);
     connect(m_oauthSignInBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignInClicked);
@@ -926,7 +940,10 @@ void SettingsDialog::onAgentProviderChanged(int index) {
         m_agentModelCombo->addItem(draft->model);
     m_agentModelCombo->setCurrentText(draft->model);
 
-    m_agentApiKeyEdit->setText(draft->apiKey);
+    {
+        const QSignalBlocker credentialSignal(m_agentApiKeyEdit);
+        m_agentApiKeyEdit->setText(draft->apiKey);
+    }
     const int authIndex = m_agentAuthTypeCombo->findData(int(draft->authType));
     {
         const QSignalBlocker authSignal(m_agentAuthTypeCombo);
@@ -1209,7 +1226,7 @@ void SettingsDialog::onAgentTestClicked() {
         finishAgentTest();
         qt_ui_style::StyledMessageBox::warning(this, "Test Connection", flavorName.isEmpty()
             ? tr("Connection failed:\n%1").arg(error)
-            : tr("%1 connection failed:\n%2").arg(flavorName, error));
+            : tr("Connection failed using %1:\n%2").arg(flavorName, error));
     };
     connect(provider, &agent::Provider::responseError, this, showError);
     connect(provider, &agent::Provider::toolCallReceived, this, [showError](const agent::ToolCall &) {
