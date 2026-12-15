@@ -191,9 +191,24 @@ jobs:
           -DBUILD_TESTS=OFF
           -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
 
-      # ── Build (all platforms) ──
-      - name: Build
-        run: cmake --build build --config Release --target 5250ng
+      # ── Build ──
+      - name: Build (Linux and macOS)
+        if: matrix.os != 'windows'
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            jobs=$(sysctl -n hw.logicalcpu)
+          else
+            jobs=$(nproc)
+          fi
+          cmake --build build --config Release --target 5250ng --parallel "$jobs"
+
+      - name: Build (Windows)
+        if: matrix.os == 'windows'
+        env:
+          # Schedule source files across all MSBuild projects with one shared limit.
+          UseMultiToolTask: 'true'
+          EnforceProcessCountAcrossBuilds: 'true'
+        run: cmake --build build --config Release --target 5250ng --parallel ([Environment]::ProcessorCount)
 
       # ── Package ──
       - name: Package (Linux)
