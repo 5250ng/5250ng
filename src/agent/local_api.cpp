@@ -148,6 +148,8 @@ QJsonObject localRequestBody(LocalApiFlavor flavor, const QString &model, const 
         if (!system.isEmpty())
             body["instructions"] = system;
         body["store"] = false;
+        if (tools)
+            body["include"] = QJsonArray{QStringLiteral("reasoning.encrypted_content")};
         if (limit > 0)
             body["max_output_tokens"] = limit;
         if (tools) {
@@ -187,7 +189,7 @@ namespace {
 struct ProbeReply {
     int status = 0;
     QByteArray data;
-    QJsonObject json;
+    QJsonDocument json;
     bool candidate = false;
 };
 
@@ -221,10 +223,10 @@ class ApiProbe final : public QObject {
                 state.status = code;
                 if (bounded) {
                     const auto doc = QJsonDocument::fromJson(state.data);
-                    state.json = doc.object();
+                    state.json = doc;
                     state.candidate = ollama
-                        ? code >= 200 && code < 300 && state.json.value("models").isArray()
-                        : code == 401 || code == 403 || ((code == 400 || code == 422) && doc.isObject());
+                        ? code >= 200 && code < 300 && doc.object().value("models").isArray()
+                        : code == 401 || code == 403 || ((code == 400 || code == 422) && !doc.isNull());
                 }
                 reply->deleteLater();
                 if (++m_finished == candidates.size())

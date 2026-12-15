@@ -173,7 +173,7 @@ class TestLocalAiProvider : public QObject {
             << QByteArray(R"({"content":[{"type":"tool_use","id":"tool_1","name":"read_screen","input":{}}],"stop_reason":"tool_use"})");
         QTest::newRow("OpenAI Responses") << QString("responses") << QString("/prefix/v1/responses")
             << QByteArray(R"({"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"WAIT 5"}]}]})")
-            << QByteArray(R"({"status":"completed","output":[{"type":"function_call","call_id":"call_1","name":"read_screen","arguments":"{}"}]})");
+            << QByteArray(R"({"status":"completed","output":[{"type":"reasoning","id":"rs_1","encrypted_content":"synthetic-encrypted"},{"type":"function_call","call_id":"call_1","name":"read_screen","arguments":"{}"}]})");
         QTest::newRow("Ollama native") << QString("ollama") << QString("/api/chat")
             << QByteArray(R"({"message":{"role":"assistant","content":"WAIT 5"},"done":true,"done_reason":"stop"})")
             << QByteArray(R"({"message":{"role":"assistant","tool_calls":[{"function":{"name":"read_screen","arguments":{}}}]},"done":true,"done_reason":"stop"})");
@@ -236,6 +236,7 @@ class TestLocalAiProvider : public QObject {
             QCOMPARE(part.value("tool_use_id").toString(), call.id);
             QCOMPARE(part.value("content").toString(), QString("sample screen"));
         } else if (flavor == LocalApiFlavor::Responses) {
+            QCOMPARE(messages.at(1).toObject().value("encrypted_content").toString(), QString("synthetic-encrypted"));
             QCOMPARE(tool.value("call_id").toString(), call.id);
             QCOMPARE(tool.value("output").toString(), QString("sample screen"));
         } else {
