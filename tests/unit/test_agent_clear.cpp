@@ -446,7 +446,15 @@ class TestAgentClear : public QObject {
         QCOMPARE(scrollBar->value(), scrollBar->maximum());
     }
 
+    void scriptBoxTracksApprovalAndCompletion_data() {
+        QTest::addColumn<QString>("lineBreak");
+        QTest::newRow("LF") << QString("\n");
+        QTest::newRow("CRLF") << QString("\r\n");
+        QTest::newRow("CR") << QString("\r");
+    }
+
     void scriptBoxTracksApprovalAndCompletion() {
+        QFETCH(QString, lineBreak);
         auto &config = agent::AgentConfig::instance();
         const bool previous = config.autoAcceptToolCalls();
         const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
@@ -460,7 +468,7 @@ class TestAgentClear : public QObject {
         panel.setTerminalConnected(true);
         auto *transcript = panel.findChild<QTextBrowser *>();
         QVERIFY(transcript);
-        const QString script = "WAIT 80\n# Keep exact clipboard text";
+        const QString script = QStringLiteral("WAIT 80%1# Keep exact clipboard text").arg(lineBreak);
         const QJsonObject args{{"script", script}};
         agent::ToolCall call;
         call.name = agent::kToolRunScript;
@@ -495,9 +503,24 @@ class TestAgentClear : public QObject {
         QVERIFY(provider.results.first().success);
         QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
         QVERIFY(!transcript->toHtml().contains("agent-icon:/copy.svg"));
+        QVERIFY(!transcript->toPlainText().contains("Keep exact clipboard text"));
+        QVERIFY(transcript->toPlainText().contains("Completed."));
+        const auto count = transcript->document()->find("... 2 more lines");
+        QVERIFY(!count.isNull());
+        QVERIFY(count.charFormat().anchorHref().isEmpty());
+        QVERIFY(!count.charFormat().fontUnderline());
+
+        auto &theme = ui::themes::ThemeManager::instance();
+        theme.loadBuiltinThemes();
+        const auto previousTheme = theme.currentThemeName();
+        const auto restoreTheme = qScopeGuard([&] { theme.setCurrentTheme(previousTheme); });
+        QVERIFY(theme.setCurrentTheme(previousTheme == "dark" ? "light" : "dark"));
+        QVERIFY(transcript->toPlainText().contains("... 2 more lines"));
+        QVERIFY(!transcript->toPlainText().contains("Keep exact clipboard text"));
         emit transcript->anchorClicked(QUrl("toggle:0"));
         QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
         QVERIFY(transcript->toPlainText().contains("Keep exact clipboard text"));
+        QVERIFY(!transcript->toPlainText().contains("... 2 more lines"));
     }
 
     void scriptBoxCollapsesWhenApprovalEndsOnDisconnect() {
