@@ -21,7 +21,9 @@
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QAbstractTextDocumentLayout>
 #include <QClipboard>
+#include <QTextTable>
 #include <QJsonDocument>
 #include <QShortcut>
 #include <QLineEdit>
@@ -566,6 +568,56 @@ class TestAgentClear : public QObject {
         QCOMPARE(doc->find("No movement specified.").currentTable(), invalid.currentTable());
         QVERIFY(invalid.currentTable() != doc->find("Sending keys: TAB TAB").currentTable());
         QCOMPARE(provider.results.size(), 2);
+    }
+
+    void adjacentToolBoxesKeepTheirGapWhenRedrawn() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        panel.resize(420, 400);
+        panel.show();
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *doc = transcript->document();
+        const auto gap = [&] {
+            auto *first = doc->find("Executing 5250script").currentTable();
+            auto *second = doc->find("Sending keys: TAB").currentTable();
+            if (!first || !second)
+                return -1;
+            const auto upper = doc->documentLayout()->frameBoundingRect(first);
+            const auto lower = doc->documentLayout()->frameBoundingRect(second);
+            return qRound(lower.top() - upper.bottom());
+        };
+
+        emit provider.toolCallReceived({"first", agent::kToolRunScript,
+                                        R"({"script":"WAIT 1"})", {}});
+        auto *run = findButton(panel, "Run Script");
+        QVERIFY(run);
+        run->click();
+        QTRY_COMPARE(provider.results.size(), 1);
+        emit provider.toolCallReceived({"second", agent::kToolSendKeys,
+                                        R"({"keys":"TAB"})", {}});
+        QVERIFY(gap() >= 6);
+        const int before = gap();
+
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(cancel);
+        cancel->click();
+        QCOMPARE(provider.results.size(), 2);
+        QCOMPARE(gap(), before);
+
+        emit transcript->anchorClicked(QUrl("toggle:1"));
+        QCOMPARE(gap(), before);
+        emit transcript->anchorClicked(QUrl("toggle:1"));
+        QCOMPARE(gap(), before);
     }
 
     void runningScriptCanBeCancelledAndReportsFailureOnce() {

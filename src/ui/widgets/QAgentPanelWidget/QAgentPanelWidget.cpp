@@ -858,8 +858,11 @@ void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
                 // Expand selection to cover the table frame itself:
                 // move one position before the table start and one after the end
                 cursor.setPosition(start.position() - 1);
+                const auto precedingFormat = cursor.blockFormat();
                 cursor.setPosition(end.position() + 1, QTextCursor::KeepAnchor);
                 cursor.removeSelectedText();
+                // Removing the table also merges the preceding separator block.
+                cursor.setBlockFormat(precedingFormat);
                 cursor.insertHtml(buildCollapsibleHtml(blockId));
                 return;
             }
