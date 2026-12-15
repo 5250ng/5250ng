@@ -77,6 +77,7 @@ void MainWindow::setupUI() {
     // The tab header spans the window and the tabs share its width
     m_tabWidget = new ui::widgets::SessionTabWidget(this);
     m_tabWidget->setMovable(true);
+    m_tabWidget->tabBar()->setUsesScrollButtons(true);
     // We'll provide our own close button in custom tab headers
     m_tabWidget->setTabsClosable(false);
     content->addWidget(m_tabWidget, 1); // Stretch factor 1 to fill space
