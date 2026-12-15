@@ -656,8 +656,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     if (!session->mcpControlled) {
         if (reopened && reopened->agentPanel) {
             session->agentPanel = reopened->agentPanel;
-            session->agentPanelDetached = reopened->agentPanelDetached;
-            if (!session->agentPanelDetached)
+            session->detachedAgentWindow = reopened->detachedAgentWindow;
+            if (!session->detachedAgentWindow)
                 session->splitter->addWidget(session->agentPanel);
             setAgentPanelVisible(session, reopened->agentPanelVisible);
         } else {

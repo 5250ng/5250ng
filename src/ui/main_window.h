@@ -199,7 +199,7 @@ class MainWindow : public MainWindowBase {
         QWidget *terminalContainer = nullptr;
         QSplitter *splitter = nullptr;
         ui::widgets::QAgentPanelWidget *agentPanel = nullptr;
-        bool agentPanelDetached = false;
+        QPointer<qt_ui_style::BaseFramelessWindow> detachedAgentWindow;
         ui::widgets::QReplayControls *replayControls = nullptr;
         ui::widgets::Q5250TerminalView *terminalView;
         ui::widgets::Q5250ScreenWidget *displayWidget;
@@ -310,7 +310,7 @@ class MainWindow : public MainWindowBase {
         core::SessionLogger::Verbosity logVerbosity = core::SessionLogger::ScreensAndKeys;
         QPointer<ui::widgets::QAgentPanelWidget> agentPanel;
         bool agentPanelVisible = false;
-        bool agentPanelDetached = false;
+        QPointer<qt_ui_style::BaseFramelessWindow> detachedAgentWindow;
         bool readOnly = false;
         bool hotspots = false;
         bool cursorRules = false;
