@@ -78,6 +78,7 @@ set(CMAKE_AUTOUIC ON)
 find_package(Qt6 REQUIRED COMPONENTS
     Core
     Widgets
+    Svg
     Network
     PrintSupport
 )
@@ -489,6 +490,7 @@ target_link_libraries(5250ng
     PRIVATE
         Qt6::Core
         Qt6::Widgets
+        Qt6::Svg
         Qt6::Network
         Qt6::PrintSupport
         OpenSSL::Crypto
@@ -545,6 +547,7 @@ if(BUILD_TESTS)
             Qt6::Core
             Qt6::Network
             Qt6::Widgets
+            Qt6::Svg
             Qt6::PrintSupport
             OpenSSL::Crypto
             tn5250::tn5250
@@ -897,6 +900,7 @@ if(BUILD_TESTS)
     # Agent panel Clear while a script runs (issue #261)
     add_executable(test_agent_clear
         tests/unit/test_agent_clear.cpp
+        resources/resources.qrc
         ${UI_SOURCES}
         ${AGENT_SOURCES_NO_QRC}
     )
