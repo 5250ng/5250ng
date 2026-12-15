@@ -31,6 +31,8 @@
 #include <functional>
 #include <optional>
 
+class QShortcut;
+
 namespace agent {
 class AgentScriptRunner;
 class ScriptGeneratorSubagent;
@@ -69,6 +71,7 @@ class QAgentPanelWidget : public QWidget {
 
   private:
     void setInputEnabled(bool enabled);
+    void updateInputControls(bool enabled);
     void cancelActiveWork();
     void applyProviderSettings();
     void submitMessage();
@@ -120,6 +123,7 @@ class QAgentPanelWidget : public QWidget {
     QPushButton *m_showSessionButton;
     bool m_detached = false;
     QPushButton *m_stopButton;
+    QShortcut *m_stopShortcut;
     QPushButton *m_clearButton;
     QTextBrowser *m_chatHistory;
     QList<std::function<QString()>> m_transcriptEntries;
