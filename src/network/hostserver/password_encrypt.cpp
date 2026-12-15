@@ -16,23 +16,14 @@
 
 #include "password_encrypt.h"
 #include "core/codepage.h"
+#include "core/legacy_des.h"
 #include "host_data_stream.h"
 #include "network/tn5250_qt/client/ibmrseed.h"
 #include "logger/logger.h"
 #include <QRandomGenerator>
 #include <openssl/evp.h>
-#include <openssl/provider.h>
 
 namespace hostserver {
-
-static bool ensureLegacyProvider() {
-    static bool loaded = [] {
-        OSSL_PROVIDER *legacy = OSSL_PROVIDER_load(nullptr, "legacy");
-        OSSL_PROVIDER *deflt = OSSL_PROVIDER_load(nullptr, "default");
-        return legacy != nullptr && deflt != nullptr;
-    }();
-    return loaded;
-}
 
 QByteArray PasswordEncrypt::generateSeed() {
     QByteArray seed(8, '\0');
@@ -117,7 +108,7 @@ QByteArray PasswordEncrypt::encryptDES(const QString &userId,
     block.append(pwseqs);
 
     QByteArray iv(8, '\0');
-    QByteArray ciphertext = desCbcEncrypt(pwToken, iv, block);
+    QByteArray ciphertext = core::desCbcEncrypt(pwToken, iv, block);
     if (ciphertext.size() < 40) {
         LOG_ERROR("[PasswordEncrypt]: DES-CBC encrypt failed");
         return {};
@@ -189,47 +180,6 @@ QByteArray PasswordEncrypt::padUserIdEBCDIC(const QString &userId, int len) {
     if (ebcdic.size() > len) ebcdic.truncate(len);
     while (ebcdic.size() < len) ebcdic.append(static_cast<char>(0x40));
     return ebcdic;
-}
-
-QByteArray PasswordEncrypt::desCbcEncrypt(const QByteArray &key,
-                                          const QByteArray &iv,
-                                          const QByteArray &plaintext) {
-    if (key.size() != 8 || iv.size() != 8) return {};
-    if (plaintext.size() % 8 != 0) return {};
-    ensureLegacyProvider();
-
-    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-    if (!ctx) return {};
-
-    QByteArray out(plaintext.size() + 16, '\0');
-    int outLen = 0, finalLen = 0;
-
-    if (EVP_EncryptInit_ex(ctx, EVP_des_cbc(), nullptr,
-                           reinterpret_cast<const unsigned char *>(key.constData()),
-                           reinterpret_cast<const unsigned char *>(iv.constData())) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return {};
-    }
-    EVP_CIPHER_CTX_set_padding(ctx, 0);
-
-    if (EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char *>(out.data()),
-                          &outLen,
-                          reinterpret_cast<const unsigned char *>(plaintext.constData()),
-                          plaintext.size()) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return {};
-    }
-
-    if (EVP_EncryptFinal_ex(ctx,
-                            reinterpret_cast<unsigned char *>(out.data()) + outLen,
-                            &finalLen) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return {};
-    }
-
-    EVP_CIPHER_CTX_free(ctx);
-    out.truncate(outLen + finalLen);
-    return out;
 }
 
 QByteArray PasswordEncrypt::addBigEndian8(const QByteArray &a, const QByteArray &b) {
