@@ -25,6 +25,8 @@
 #include "agent/auth/token_storage.h"
 #include "agent/providers/anthropic_provider.h"
 #include "agent/providers/openai_provider.h"
+#include <utility>
+#include <QTimer>
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -199,7 +201,7 @@ QWidget *SettingsDialog::buildProviderPage() {
     m_agentProviderCombo->setObjectName("agentProvider");
     m_agentProviderCombo->addItem("OpenAI", "openai");
     m_agentProviderCombo->addItem("Claude (Anthropic)", "anthropic");
-    m_agentProviderCombo->addItem("Local (OpenAI-compatible)", agent::kLocalProviderId);
+    m_agentProviderCombo->addItem(tr("Local AI"), agent::kLocalProviderId);
     providerForm->addRow("Provider:", m_agentProviderCombo);
     m_localServerUrlEdit = new QLineEdit(page);
     m_localServerUrlEdit->setObjectName("localAgentServerUrl");
@@ -207,6 +209,27 @@ QWidget *SettingsDialog::buildProviderPage() {
     m_localServerUrlLabel = new QLabel("Server URL:", page);
     m_localServerUrlLabel->setBuddy(m_localServerUrlEdit);
     providerForm->addRow(m_localServerUrlLabel, m_localServerUrlEdit);
+    m_localApiFlavorCombo = new QComboBox(page);
+    m_localApiFlavorCombo->setObjectName("localAgentApiFlavor");
+    for (auto flavor : {agent::LocalApiFlavor::Auto, agent::LocalApiFlavor::ChatCompletions,
+                        agent::LocalApiFlavor::Responses, agent::LocalApiFlavor::Messages,
+                        agent::LocalApiFlavor::Ollama}) {
+        m_localApiFlavorCombo->addItem(agent::localApiName(flavor), int(flavor));
+    }
+    m_localApiFlavorLabel = new QLabel(tr("API flavour"), page);
+    m_localApiFlavorLabel->setBuddy(m_localApiFlavorCombo);
+    providerForm->addRow(m_localApiFlavorLabel, m_localApiFlavorCombo);
+    m_localProviderError = new QLabel(page);
+    m_localProviderError->setObjectName("localAgentProviderError");
+    m_localProviderError->setWordWrap(true);
+    m_localProviderError->hide();
+    providerForm->addRow(m_localProviderError);
+
+    m_localProbeTimer = new QTimer(page);
+    m_localProbeTimer->setSingleShot(true);
+    m_localProbeTimer->setInterval(300);
+    connect(m_localProbeTimer, &QTimer::timeout, this, &SettingsDialog::startLocalApiDetection);
+
     m_agentModelCombo = new QComboBox(page);
     m_agentModelCombo->setObjectName("agentModel");
     m_agentModelCombo->setInsertPolicy(QComboBox::NoInsert);
@@ -289,12 +312,6 @@ QWidget *SettingsDialog::buildProviderPage() {
 
     layout->addWidget(oauthPage);
 
-    m_localProviderError = new QLabel(page);
-    m_localProviderError->setObjectName("localAgentProviderError");
-    m_localProviderError->setWordWrap(true);
-    m_localProviderError->hide();
-    layout->addWidget(m_localProviderError);
-
     m_agentTestBtn = new QPushButton("Test Connection", page);
     layout->addWidget(m_agentTestBtn, 0, Qt::AlignLeft);
     layout->addStretch();
@@ -312,7 +329,38 @@ QWidget *SettingsDialog::buildProviderPage() {
     connect(m_discoverModelsBtn, &QPushButton::clicked, this, &SettingsDialog::onDiscoverModelsClicked);
     for (auto *input : {m_localServerUrlEdit, m_agentApiKeyEdit, m_oauthClientIdEdit, m_oauthTokenEndpointEdit})
         connect(input, &QLineEdit::textChanged, this, &SettingsDialog::cancelModelDiscovery);
-    connect(m_localServerUrlEdit, &QLineEdit::textChanged, m_localProviderError, &QLabel::hide);
+    connect(m_localServerUrlEdit, &QLineEdit::textChanged, this, [this] {
+        finishAgentTest();
+        const auto origin = agent::localServerUrl(m_localServerUrlEdit->text());
+        if (!origin.isEmpty()) {
+            if (!m_localKeyOrigin.isEmpty() && !agent::sameLocalOrigin(origin, m_localKeyOrigin)) {
+                const QSignalBlocker credentialSignal(m_agentApiKeyEdit);
+                m_agentApiKeyEdit->clear();
+            }
+            m_localKeyOrigin = origin;
+        }
+        m_localDetectedFlavor = agent::LocalApiFlavor::Auto;
+        scheduleLocalApiDetection();
+    });
+    connect(m_localApiFlavorCombo, &QComboBox::currentIndexChanged, this, [this] {
+        cancelModelDiscovery();
+        finishAgentTest();
+        scheduleLocalApiDetection();
+    });
+    connect(m_agentApiKeyEdit, &QLineEdit::textChanged, this, [this] {
+        finishAgentTest();
+        if (m_currentProviderId != agent::kLocalProviderId)
+            return;
+        const auto config = localConfigFromFields();
+        const auto server = agent::localServerUrl(config.serverUrl);
+        m_localKeyOrigin = server;
+        const auto saved = agent::localServerUrl(agent::AgentConfig::instance().localProvider().serverUrl);
+        if (config.flavor == agent::LocalApiFlavor::Auto && agent::sameLocalOrigin(server, saved) &&
+            agent::isProbeableLocalUrl(server)) {
+            m_localDetectedFlavor = agent::LocalApiFlavor::Auto;
+            scheduleLocalApiDetection();
+        }
+    });
     connect(m_agentModelCombo, &QComboBox::editTextChanged, m_localProviderError, &QLabel::hide);
     connect(m_oauthSignInBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignInClicked);
     connect(m_oauthSignOutBtn, &QPushButton::clicked, this, &SettingsDialog::onOAuthSignOutClicked);
@@ -820,7 +868,8 @@ void SettingsDialog::onMcpSaveClicked() {
 
 bool SettingsDialog::ProviderDraft::operator==(const ProviderDraft &other) const {
     return apiKey == other.apiKey && model == other.model && authType == other.authType &&
-        serverUrl == other.serverUrl && oauth.clientId == other.oauth.clientId &&
+        serverUrl == other.serverUrl && localFlavor == other.localFlavor && localDetected == other.localDetected &&
+        oauth.clientId == other.oauth.clientId &&
         oauth.authorizationEndpoint == other.oauth.authorizationEndpoint &&
         oauth.tokenEndpoint == other.oauth.tokenEndpoint && oauth.scope == other.oauth.scope;
 }
@@ -829,7 +878,8 @@ SettingsDialog::ProviderDraft SettingsDialog::savedProviderDraft(const QString &
     const auto &cfg = agent::AgentConfig::instance();
     if (providerId == agent::kLocalProviderId) {
         const auto local = cfg.localProvider();
-        return {local.apiKey, local.model, agent::AuthType::ApiKey, {}, local.serverUrl};
+        return {local.apiKey, local.model, agent::AuthType::ApiKey, {}, local.serverUrl,
+                local.flavor, local.detectedFlavor};
     }
     if (providerId == "anthropic")
         return {cfg.anthropicApiKey(), cfg.anthropicModel(), cfg.anthropicAuthType(), cfg.anthropicOAuthConfig(), {}};
@@ -843,7 +893,11 @@ void SettingsDialog::rememberProviderDraft() {
     draft.apiKey = m_agentApiKeyEdit->text();
     draft.model = m_agentModelCombo->currentText();
     if (m_currentProviderId == agent::kLocalProviderId) {
-        draft.serverUrl = m_localServerUrlEdit->text();
+        const auto local = localConfigFromFields();
+        draft.serverUrl = local.serverUrl;
+        draft.apiKey = local.apiKey;
+        draft.localFlavor = local.flavor;
+        draft.localDetected = local.detectedFlavor;
         return;
     }
     draft.authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
@@ -855,6 +909,7 @@ void SettingsDialog::rememberProviderDraft() {
 
 void SettingsDialog::onAgentProviderChanged(int index) {
     rememberProviderDraft();
+    cancelLocalApiDetection();
     finishAgentTest();
     finishOAuthSignIn();
     cancelModelDiscovery();
@@ -865,6 +920,8 @@ void SettingsDialog::onAgentProviderChanged(int index) {
     m_localProviderError->hide();
     m_localServerUrlLabel->setVisible(local);
     m_localServerUrlEdit->setVisible(local);
+    m_localApiFlavorLabel->setVisible(local);
+    m_localApiFlavorCombo->setVisible(local);
     m_agentAuthLabel->setVisible(!local);
     m_agentAuthTypeCombo->setVisible(!local);
     m_agentApiKeyLabel->setText(local ? "API key (optional):" : "API key:");
@@ -884,13 +941,21 @@ void SettingsDialog::onAgentProviderChanged(int index) {
         draft = m_providerDrafts.constFind(m_currentProviderId);
     }
     if (local) {
+        const QSignalBlocker urlSignal(m_localServerUrlEdit);
+        const QSignalBlocker flavorSignal(m_localApiFlavorCombo);
         m_localServerUrlEdit->setText(draft->serverUrl);
+        m_localApiFlavorCombo->setCurrentIndex(m_localApiFlavorCombo->findData(int(draft->localFlavor)));
+        m_localDetectedFlavor = draft->localDetected;
+        m_localKeyOrigin = agent::localServerUrl(draft->serverUrl);
     }
     if (!draft->model.isEmpty() && m_agentModelCombo->findText(draft->model) < 0)
         m_agentModelCombo->addItem(draft->model);
     m_agentModelCombo->setCurrentText(draft->model);
 
-    m_agentApiKeyEdit->setText(draft->apiKey);
+    {
+        const QSignalBlocker credentialSignal(m_agentApiKeyEdit);
+        m_agentApiKeyEdit->setText(draft->apiKey);
+    }
     const int authIndex = m_agentAuthTypeCombo->findData(int(draft->authType));
     {
         const QSignalBlocker authSignal(m_agentAuthTypeCombo);
@@ -902,7 +967,9 @@ void SettingsDialog::onAgentProviderChanged(int index) {
     m_oauthTokenEndpointEdit->setText(draft->oauth.tokenEndpoint);
     m_oauthScopeEdit->setText(draft->oauth.scope);
     m_oauthNote->setVisible(!openAi && !local);
-    if (!local)
+    if (local)
+        scheduleLocalApiDetection();
+    else
         updateOAuthStatus();
 }
 
@@ -914,20 +981,87 @@ void SettingsDialog::onAgentAuthTypeChanged(int index) {
     m_oauthPage->setVisible(usesOAuth);
 }
 
+agent::LocalProviderConfig SettingsDialog::localConfigFromFields() const {
+    const QString url = m_localServerUrlEdit->text().trimmed();
+    const QString key = agent::sameLocalOrigin(agent::localServerUrl(url), m_localKeyOrigin)
+        ? m_agentApiKeyEdit->text().trimmed() : QString();
+    return {url, m_agentModelCombo->currentText().trimmed(), key,
+            static_cast<agent::LocalApiFlavor>(m_localApiFlavorCombo->currentData().toInt()),
+            m_localDetectedFlavor};
+}
+
+void SettingsDialog::cancelLocalApiDetection() {
+    m_localProbeTimer->stop();
+    delete std::exchange(m_localProbe, nullptr);
+}
+
+void SettingsDialog::scheduleLocalApiDetection() {
+    cancelLocalApiDetection();
+    m_localProviderError->hide();
+    using agent::LocalApiFlavor;
+    const auto config = localConfigFromFields();
+    const auto server = agent::localServerUrl(config.serverUrl);
+    const auto fromPath = agent::localFlavorFromPath(server);
+    if (fromPath != LocalApiFlavor::Auto)
+        m_localDetectedFlavor = fromPath;
+
+    if (m_currentProviderId == agent::kLocalProviderId && config.flavor == LocalApiFlavor::Auto &&
+        m_localDetectedFlavor == LocalApiFlavor::Auto && agent::isProbeableLocalUrl(server)) {
+        updateLocalApiLabel(true);
+        m_localProbeTimer->start();
+    } else {
+        updateLocalApiLabel();
+    }
+}
+
+void SettingsDialog::startLocalApiDetection() {
+    const auto config = localConfigFromFields();
+    const auto server = agent::localServerUrl(config.serverUrl);
+    const auto saved = agent::localServerUrl(agent::AgentConfig::instance().localProvider().serverUrl);
+    const QString key = agent::sameLocalOrigin(server, saved) ? config.apiKey : QString();
+    m_localProbe = agent::probeLocalApi(server, key, this, [this](agent::LocalApiFlavor flavor) {
+        m_localProbe = nullptr;
+        m_localDetectedFlavor = flavor;
+        updateLocalApiLabel();
+    });
+}
+
+void SettingsDialog::updateLocalApiLabel(bool checking) {
+    QString text;
+    if (checking)
+        text = tr("Auto-detect (checking…)");
+    else if (m_localDetectedFlavor == agent::LocalApiFlavor::Auto)
+        text = tr("Auto-detect (not detected)");
+    else
+        text = tr("Auto-detect (detected: %1)").arg(agent::localApiName(m_localDetectedFlavor));
+    m_localApiFlavorCombo->setItemText(0, text);
+}
+
 bool SettingsDialog::validateLocalProvider() {
-    const bool validUrl = !agent::OpenAiProvider::localChatEndpoint(m_localServerUrlEdit->text()).isEmpty();
-    const bool hasModel = !m_agentModelCombo->currentText().trimmed().isEmpty();
-    if (validUrl && hasModel) {
+    const auto config = localConfigFromFields();
+    const auto server = agent::localServerUrl(config.serverUrl);
+    const auto flavor = config.flavor == agent::LocalApiFlavor::Auto ? config.detectedFlavor : config.flavor;
+    QWidget *field = nullptr;
+    QString error;
+    if (server.isEmpty()) {
+        field = m_localServerUrlEdit;
+        error = tr("Enter an HTTP or HTTPS server URL without credentials, a query, or a fragment.");
+    } else if (flavor == agent::LocalApiFlavor::Auto) {
+        field = m_localApiFlavorCombo;
+        error = m_localProbe || m_localProbeTimer->isActive()
+            ? tr("Wait for API detection or choose an API flavour.")
+            : tr("Choose an API flavour for this server.");
+    } else if (config.model.isEmpty()) {
+        field = m_agentModelCombo->lineEdit();
+        error = tr("Enter the model name served by your local AI server.");
+    }
+    if (!field) {
         m_localProviderError->hide();
         return true;
     }
-
     m_categoryTree->setCurrentItem(m_providerItem);
-    m_localProviderError->setText(validUrl
-        ? "Enter the model name served by your local AI server."
-        : "Enter an HTTP or HTTPS server URL without credentials, a query, or a fragment.");
+    m_localProviderError->setText(error);
     m_localProviderError->show();
-    QWidget *field = validUrl ? m_agentModelCombo->lineEdit() : m_localServerUrlEdit;
     field->setFocus();
     return false;
 }
@@ -943,15 +1077,16 @@ void SettingsDialog::onDiscoverModelsClicked() {
     const bool local = providerId == agent::kLocalProviderId;
     const bool anthropic = providerId == QLatin1String("anthropic");
     QUrl endpoint;
+    const auto localConfig = localConfigFromFields();
+    const auto localFlavor = localConfig.flavor == agent::LocalApiFlavor::Auto
+        ? localConfig.detectedFlavor : localConfig.flavor;
+    const bool localMessages = local && localFlavor == agent::LocalApiFlavor::Messages;
     if (local) {
-        endpoint = agent::OpenAiProvider::localChatEndpoint(m_localServerUrlEdit->text());
+        endpoint = agent::localModelEndpoint(agent::localServerUrl(localConfig.serverUrl), localFlavor);
         if (endpoint.isEmpty()) {
-            showStatus(QStringLiteral("Enter a valid server URL to refresh models."));
+            showStatus(tr("Enter a valid server URL and choose an API flavour to refresh models."));
             return;
         }
-        QString path = endpoint.path(QUrl::FullyEncoded);
-        path.chop(QStringView(u"/chat/completions").size());
-        endpoint.setPath(path + "/models", QUrl::StrictMode);
     } else if (anthropic) {
         endpoint = QUrl(QStringLiteral("https://api.anthropic.com/v1/models"));
         QUrlQuery query;
@@ -964,10 +1099,10 @@ void SettingsDialog::onDiscoverModelsClicked() {
     QNetworkRequest request(endpoint);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     request.setTransferTimeout(15000);
-    if (anthropic)
+    if (anthropic || localMessages)
         request.setRawHeader("anthropic-version", "2023-06-01");
     const auto authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
-    const QString apiKey = m_agentApiKeyEdit->text().trimmed();
+    const QString apiKey = local ? localConfig.apiKey : m_agentApiKeyEdit->text().trimmed();
     if (!local && authType == agent::AuthType::OAuth) {
         QDateTime expiresAt;
         if (!savedTokenMatchesOAuthFields(providerId, expiresAt) ||
@@ -979,7 +1114,7 @@ void SettingsDialog::onDiscoverModelsClicked() {
         auth.loadFromStorage(/*enableRefresh*/ false);
         auth.applyAuth(request);
     } else if (!apiKey.isEmpty()) {
-        if (anthropic)
+        if (anthropic || localMessages)
             request.setRawHeader("x-api-key", apiKey.toUtf8());
         else
             request.setRawHeader("Authorization", ("Bearer " + apiKey).toUtf8());
@@ -997,7 +1132,8 @@ void SettingsDialog::onDiscoverModelsClicked() {
         if (reply->bytesAvailable() > maxResponseBytes)
             reply->abort();
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, showStatus] {
+    const bool ollama = local && localFlavor == agent::LocalApiFlavor::Ollama;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, showStatus, ollama] {
         m_modelReply = nullptr;
         m_discoverModelsBtn->setEnabled(true);
         reply->deleteLater();
@@ -1005,10 +1141,11 @@ void SettingsDialog::onDiscoverModelsClicked() {
             showStatus(QStringLiteral("Could not refresh models. %1").arg(reply->errorString()));
             return;
         }
-        const auto data = QJsonDocument::fromJson(reply->readAll()).object().value("data").toArray();
+        const auto body = QJsonDocument::fromJson(reply->readAll()).object();
+        const auto data = body.value(ollama ? "models" : "data").toArray();
         QStringList models;
         for (const auto &entry : data) {
-            const auto id = entry.toObject().value("id").toString().trimmed();
+            const auto id = entry.toObject().value(ollama ? "model" : "id").toString().trimmed();
             if (!id.isEmpty())
                 models.append(id);
         }
@@ -1046,17 +1183,16 @@ void SettingsDialog::onAgentTestClicked() {
         return;
 
     const auto authType = static_cast<agent::AuthType>(m_agentAuthTypeCombo->currentData().toInt());
-    const QString apiKey = m_agentApiKeyEdit->text().trimmed();
+    const auto localConfig = localConfigFromFields();
+    const QString apiKey = local ? localConfig.apiKey : m_agentApiKeyEdit->text().trimmed();
     if (!local && authType == agent::AuthType::ApiKey && apiKey.isEmpty()) {
         qt_ui_style::StyledMessageBox::warning(this, "Test Connection", "Please enter an API key first.");
         return;
     }
 
-    agent::OpenAiProvider *localProvider = nullptr;
     agent::Provider *provider;
     if (local) {
-        localProvider = new agent::OpenAiProvider(m_localServerUrlEdit->text(), this);
-        provider = localProvider;
+        provider = agent::createConfiguredLocalProvider(localConfig, this);
     } else if (providerId == "openai") {
         provider = new agent::OpenAiProvider(this);
     } else {
@@ -1089,25 +1225,29 @@ void SettingsDialog::onAgentTestClicked() {
     const QPointer<agent::Provider> attempt(provider);
     // Providers can emit partial text and then report a failure during the
     // same reply. Allow that error to settle this test before showing success.
-    connect(provider, &agent::Provider::responseReceived, this, [this, attempt](const QString &) {
+    const QString flavorName = local ? agent::localApiName(provider->localApiFlavor()) : QString();
+    connect(provider, &agent::Provider::responseReceived, this, [this, attempt, flavorName](const QString &) {
         if (!attempt || m_agentTestProvider != attempt)
             return;
         finishAgentTest();
-        qt_ui_style::StyledMessageBox::information(this, "Test Connection", "Connection successful!");
+        qt_ui_style::StyledMessageBox::information(this, "Test Connection", flavorName.isEmpty()
+            ? tr("Connection successful!") : tr("Connection successful!\nAPI flavour: %1").arg(flavorName));
     }, Qt::QueuedConnection);
-    const auto showError = [this, attempt](const QString &error) {
+    const auto showError = [this, attempt, flavorName](const QString &error) {
         if (!attempt || m_agentTestProvider != attempt)
             return;
         finishAgentTest();
-        qt_ui_style::StyledMessageBox::warning(this, "Test Connection", "Connection failed:\n" + error);
+        qt_ui_style::StyledMessageBox::warning(this, "Test Connection", flavorName.isEmpty()
+            ? tr("Connection failed:\n%1").arg(error)
+            : tr("Connection failed using %1:\n%2").arg(flavorName, error));
     };
     connect(provider, &agent::Provider::responseError, this, showError);
     connect(provider, &agent::Provider::toolCallReceived, this, [showError](const agent::ToolCall &) {
         showError("The provider returned a tool call during the connection test.");
     });
 
-    if (localProvider)
-        localProvider->testLocalConnection();
+    if (local)
+        provider->testLocalConnection();
     else
         provider->sendMessage("Say OK.", "Reply with only the word OK.");
 }
@@ -1135,7 +1275,8 @@ void SettingsDialog::saveProviderSettings() {
     for (auto it = m_providerDrafts.cbegin(); it != m_providerDrafts.cend(); ++it) {
         const auto &draft = it.value();
         if (it.key() == agent::kLocalProviderId) {
-            cfg.setLocalProvider({draft.serverUrl.trimmed(), draft.model.trimmed(), draft.apiKey.trimmed()});
+            cfg.setLocalProvider({draft.serverUrl.trimmed(), draft.model.trimmed(), draft.apiKey.trimmed(),
+                                  draft.localFlavor, draft.localDetected});
             continue;
         }
         auto oauth = draft.oauth;

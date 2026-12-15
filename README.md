@@ -374,13 +374,22 @@ The integrated AI assistant supports OpenAI and Anthropic providers with API key
 
 For a self-hosted server such as [Ollama](https://docs.ollama.com/api/openai-compatibility)
 or [LM Studio](https://lmstudio.ai/docs/developer/openai-compat), open
-**Settings → AI → Provider** and select **Local (OpenAI-compatible)**.
-Enter the server URL, such as `http://localhost:11434/v1`, and the exact model
-name served by your installation. Enter an API key only if the server requires
-one. Click **Test Connection**, then **Save**. Agent Panel chat and script
-generation both use that server and model. Choose a tool-capable model for
-agent tools, or disable the tools under **Settings → AI → Tools** for plain
-chat with models that reject tool requests.
+**Settings → AI → Provider** and select **Local AI**. Enter the server URL and
+the model name. An API key is optional. Choose the API flavour, test the
+connection, and save. Chat and 5250script generation use the same endpoint.
+
+- **OpenAI Chat Completions** (`/v1/chat/completions`)
+- **OpenAI Responses** (`/v1/responses`)
+- **Anthropic Messages** (`/v1/messages`)
+- **Ollama native** (`/api/chat`)
+
+Auto-detect recognizes the endpoint paths and treats `/api` as Ollama.
+For a root URL or `/v1`, it probes the standard routes and prefers Chat
+Completions, Ollama, Messages, then Responses. Choose a flavour explicitly
+when the probe cannot identify the endpoint. Agent tools require a model
+that supports tool calls, and they can be disabled under **Settings → AI →
+Tools**. Chat Completions and Messages support streamed replies. Responses
+and Ollama display each reply when it completes.
 
 </details>
 

@@ -18,6 +18,7 @@
 
 #include "tool_call.h"
 #include "chat_sse.h"
+#include "local_api.h"
 #include <QJsonArray>
 #include <QObject>
 #include <QString>
@@ -34,6 +35,7 @@ inline constexpr int kDefaultAnthropicResponseTokens = 4096;
 
 class AuthMethod;
 class AgentConfig;
+struct LocalProviderConfig;
 
 inline const QString kLocalProviderId = QStringLiteral("local");
 
@@ -48,6 +50,8 @@ class Provider : public QObject {
     virtual QString displayName() const = 0;
     virtual QStringList availableModels() const = 0;
     virtual QUrl inferenceEndpoint() const { return {}; }
+    virtual LocalApiFlavor localApiFlavor() const { return LocalApiFlavor::Auto; }
+    virtual void testLocalConnection() { sendMessage("Say OK.", "Reply with only the word OK."); }
     virtual void sendMessage(const QString &userMessage, const QString &systemContext) = 0;
     virtual void sendToolResult(const ToolResult &result) = 0;
     virtual void clearHistory() = 0;
@@ -85,6 +89,7 @@ class Provider : public QObject {
     QJsonArray m_conversationHistory;
 };
 
+Provider *createConfiguredLocalProvider(const LocalProviderConfig &config, QObject *parent);
 Provider *createConfiguredProvider(const AgentConfig &config, QObject *parent);
 
 } // namespace agent

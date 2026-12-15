@@ -50,6 +50,8 @@ class LocalChatServer : public QTcpServer {
                         mcp::HttpResponse reply = response;
                         if (complete) {
                             requests.append(parser.request());
+                            if (respond)
+                                reply = respond(parser.request());
                         } else {
                             reply.statusCode = 400;
                             reply.statusText = "Bad Request";
@@ -69,6 +71,7 @@ class LocalChatServer : public QTcpServer {
     }
 
     mcp::HttpResponse response;
+    std::function<mcp::HttpResponse(const mcp::HttpRequest &)> respond;
     QList<mcp::HttpRequest> requests;
 };
 
@@ -101,11 +104,156 @@ class TestLocalAiProvider : public QObject {
     }
 
     void initTestCase() {
+        qRegisterMetaType<agent::ToolCall>();
         QVERIFY(m_settings.isValid());
         QCoreApplication::setOrganizationName("5250ng Tests");
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.filePath("user"));
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_settings.filePath("system"));
+    }
+
+    void probesOnlySupportedRoutesAndRejectsSharedGenericErrors() {
+        using agent::LocalApiFlavor;
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.respond = [&](const mcp::HttpRequest &request) {
+            auto reply = server.response;
+            reply.statusCode = 400;
+            reply.body = QJsonDocument(QJsonObject{{"error", "invalid input"}, {"path", request.path}})
+                .toJson(QJsonDocument::Compact);
+            return reply;
+        };
+        bool done = false;
+        auto found = LocalApiFlavor::Ollama;
+        const auto capture = [&](LocalApiFlavor flavor) {
+            found = flavor;
+            done = true;
+        };
+        agent::probeLocalApi(QUrl(server.url()), {}, this, capture);
+        QTRY_VERIFY(done);
+        QCOMPARE(found, LocalApiFlavor::Auto);
+        QCOMPARE(server.requests.size(), 4);
+        for (const auto &request : std::as_const(server.requests)) {
+            QVERIFY(!request.headers.contains("authorization") && !request.headers.contains("x-api-key"));
+            QCOMPARE(request.method, request.path == "/api/tags" ? QString("GET") : QString("POST"));
+        }
+        server.respond = [&](const mcp::HttpRequest &request) {
+            auto reply = server.response;
+            reply.statusCode = 404;
+            reply.body = "{}";
+            if (request.path == "/api/tags") {
+                reply.statusCode = 200;
+                reply.body = R"({"models":[]})";
+            } else if (request.path == "/v1/chat/completions" || request.path == "/v1/responses") {
+                reply.statusCode = 422;
+                reply.body = R"({"error":{"message":"model is required"}})";
+            }
+            return reply;
+        };
+        done = false;
+        agent::probeLocalApi(QUrl(server.url() + "/v1"), "synthetic-token", this, capture);
+        QTRY_VERIFY(done);
+        QCOMPARE(found, LocalApiFlavor::ChatCompletions);
+        for (const auto &request : server.requests.sliced(4)) {
+            if (request.path == "/v1/messages") {
+                QCOMPARE(request.headers.value("x-api-key"), QString("synthetic-token"));
+                QCOMPARE(request.headers.value("anthropic-version"), QString("2023-06-01"));
+            } else {
+                QCOMPARE(request.headers.value("authorization"), QString("Bearer synthetic-token"));
+            }
+        }
+    }
+
+    void alternativeLocalFlavours_data() {
+        QTest::addColumn<QString>("flavorId");
+        QTest::addColumn<QString>("endpoint");
+        QTest::addColumn<QByteArray>("textReply");
+        QTest::addColumn<QByteArray>("toolReply");
+        QTest::newRow("Anthropic Messages") << QString("messages") << QString("/prefix/v1/messages")
+            << QByteArray(R"({"content":[{"type":"text","text":"WAIT 5"}],"stop_reason":"end_turn"})")
+            << QByteArray(R"({"content":[{"type":"tool_use","id":"tool_1","name":"read_screen","input":{}}],"stop_reason":"tool_use"})");
+        QTest::newRow("OpenAI Responses") << QString("responses") << QString("/prefix/v1/responses")
+            << QByteArray(R"({"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"WAIT 5"}]}]})")
+            << QByteArray(R"({"status":"completed","output":[{"type":"reasoning","id":"rs_1","encrypted_content":"synthetic-encrypted"},{"type":"function_call","call_id":"call_1","name":"read_screen","arguments":"{}"}]})");
+        QTest::newRow("Ollama native") << QString("ollama") << QString("/api/chat")
+            << QByteArray(R"({"message":{"role":"assistant","content":"WAIT 5"},"done":true,"done_reason":"stop"})")
+            << QByteArray(R"({"message":{"role":"assistant","tool_calls":[{"function":{"name":"read_screen","arguments":{}}}]},"done":true,"done_reason":"stop"})");
+    }
+
+    void alternativeLocalFlavours() {
+        QFETCH(QString, flavorId);
+        QFETCH(QString, endpoint);
+        QFETCH(QByteArray, textReply);
+        QFETCH(QByteArray, toolReply);
+        using agent::LocalApiFlavor;
+        const auto flavor = agent::localApiFlavorFromId(flavorId);
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const auto url = server.url() + (flavor == LocalApiFlavor::Ollama ? QString("/api") : endpoint);
+        std::unique_ptr<agent::Provider> provider(agent::createConfiguredLocalProvider(
+            {url, "local-model", "synthetic-local-token", LocalApiFlavor::Auto, LocalApiFlavor::Auto}, nullptr));
+        QCOMPARE(provider->localApiFlavor(), flavor);
+        QCOMPARE(provider->inferenceEndpoint().path(), endpoint);
+        QSignalSpy errors(provider.get(), &agent::Provider::responseError);
+        QSignalSpy calls(provider.get(), &agent::Provider::toolCallReceived);
+        QSignalSpy received(provider.get(), &agent::Provider::responseReceived);
+
+        server.response.body = textReply;
+        provider->testLocalConnection();
+        QTRY_COMPARE(received.size(), 1);
+        auto request = server.requests.constLast();
+        QCOMPARE(request.path, endpoint);
+        auto body = QJsonDocument::fromJson(request.body).object();
+        QVERIFY(!body.contains("tools"));
+        QCOMPARE(body.value("model").toString(), QString("local-model"));
+
+        provider->clearHistory();
+        server.response.body = toolReply;
+        provider->sendMessage("Read the screen", "terminal instructions");
+        QTRY_COMPARE(calls.size(), 1);
+        request = server.requests.constLast();
+        body = QJsonDocument::fromJson(request.body).object();
+        QVERIFY(body.value("tools").isArray());
+        if (flavor == LocalApiFlavor::Messages) {
+            QCOMPARE(request.headers.value("x-api-key"), QString("synthetic-local-token"));
+            QCOMPARE(body.value("system").toString(), QString("terminal instructions"));
+            QVERIFY(body.contains("max_tokens"));
+        } else {
+            QCOMPARE(request.headers.value("authorization"), QString("Bearer synthetic-local-token"));
+            QVERIFY(body.contains(flavor == LocalApiFlavor::Responses ? "instructions" : "messages"));
+        }
+
+        const auto call = qvariant_cast<agent::ToolCall>(calls.first().first());
+        QCOMPARE(call.name, QString("read_screen"));
+        QVERIFY(!call.id.isEmpty());
+        server.response.body = textReply;
+        provider->sendToolResult({call.id, true, "sample screen"});
+        QTRY_COMPARE(received.size(), 2);
+        body = QJsonDocument::fromJson(server.requests.constLast().body).object();
+        const auto messages = body.value(flavor == LocalApiFlavor::Responses ? "input" : "messages").toArray();
+        const auto tool = messages.last().toObject();
+        if (flavor == LocalApiFlavor::Messages) {
+            const auto part = tool.value("content").toArray().at(0).toObject();
+            QCOMPARE(part.value("tool_use_id").toString(), call.id);
+            QCOMPARE(part.value("content").toString(), QString("sample screen"));
+        } else if (flavor == LocalApiFlavor::Responses) {
+            QCOMPARE(messages.at(1).toObject().value("encrypted_content").toString(), QString("synthetic-encrypted"));
+            QCOMPARE(tool.value("call_id").toString(), call.id);
+            QCOMPARE(tool.value("output").toString(), QString("sample screen"));
+        } else {
+            QCOMPARE(tool.value("tool_name").toString(), call.name);
+            QCOMPARE(tool.value("content").toString(), QString("sample screen"));
+        }
+
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(*provider);
+        QSignalSpy generated(&generator, &agent::ScriptGeneratorSubagent::scriptGenerated);
+        QSignalSpy generationErrors(&generator, &agent::ScriptGeneratorSubagent::generationError);
+        generator.generate("Wait briefly", "sample screen");
+        QTRY_COMPARE(generated.size(), 1);
+        QCOMPARE(generated.first().first().toString(), QString("WAIT 5"));
+        QCOMPARE(server.requests.constLast().path, endpoint);
+        QVERIFY(errors.isEmpty() && generationErrors.isEmpty());
     }
 
     void rejectsRawToolMarkup_data() {

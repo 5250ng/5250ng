@@ -95,6 +95,10 @@ void AgentConfig::load() {
     m_localProvider.serverUrl = settings.value("localServerUrl").toString();
     m_localProvider.model = settings.value("localModel").toString();
     m_localProvider.apiKey = settings.value("localApiKey").toString();
+    m_localProvider.flavor = localApiFlavorFromId(settings.value("localApiFlavor").toString());
+    m_localProvider.detectedFlavor = settings.contains("localApiFlavor")
+        ? localApiFlavorFromId(settings.value("localDetectedApiFlavor").toString())
+        : LocalApiFlavor::ChatCompletions;
     setResponseTokenLimit(settings.value("responseTokenLimit", 0).toInt());
     m_streamResponses = settings.value("streamResponses", false).toBool();
     m_showPanelForNewSessions = settings.value("showPanelForNewSessions", false).toBool();
@@ -142,6 +146,8 @@ void AgentConfig::save() {
     settings.setValue("localServerUrl", m_localProvider.serverUrl);
     settings.setValue("localModel", m_localProvider.model);
     settings.setValue("localApiKey", m_localProvider.apiKey);
+    settings.setValue("localApiFlavor", localApiId(m_localProvider.flavor));
+    settings.setValue("localDetectedApiFlavor", localApiId(m_localProvider.detectedFlavor));
     settings.setValue("responseTokenLimit", m_responseTokenLimit);
     settings.setValue("streamResponses", m_streamResponses);
     settings.setValue("systemPrompt", m_systemPrompt);

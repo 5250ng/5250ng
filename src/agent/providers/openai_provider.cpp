@@ -65,7 +65,10 @@ OpenAiProvider::OpenAiProvider(QObject *parent)
     : Provider(parent), m_endpoint(defaultChatEndpoint()) {}
 
 OpenAiProvider::OpenAiProvider(const QString &localServerUrl, QObject *parent)
-    : Provider(parent), m_local(true), m_endpoint(localChatEndpoint(localServerUrl)) {}
+    : OpenAiProvider(localChatEndpoint(localServerUrl), parent) {}
+
+OpenAiProvider::OpenAiProvider(const QUrl &localEndpoint, QObject *parent)
+    : Provider(parent), m_local(true), m_endpoint(localEndpoint) {}
 
 QUrl OpenAiProvider::defaultChatEndpoint() {
     return QUrl(QStringLiteral("https://api.openai.com/v1/chat/completions"));

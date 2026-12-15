@@ -298,10 +298,12 @@ class TestSettingsSaveAllPages : public QObject {
         auto *model = page->findChild<QComboBox *>("agentModel");
         auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
         auto *key = page->findChild<QLineEdit *>("agentApiKey");
+        auto *flavor = page->findChild<QComboBox *>("localAgentApiFlavor");
         auto *refresh = page->findChild<QPushButton *>("refreshAgentModels");
-        QVERIFY(provider && model && url && key && refresh);
+        QVERIFY(provider && model && url && key && refresh && flavor);
         provider->setCurrentIndex(provider->findData(agent::kLocalProviderId));
         url->setText(QString("http://127.0.0.1:%1/custom%20path/v1/chat/completions").arg(server.serverPort()));
+        flavor->setCurrentIndex(flavor->findData(int(agent::LocalApiFlavor::Auto)));
         key->setText("synthetic-local-model-key");
         model->setEditText("manual-custom-model");
         refresh->click();
@@ -337,6 +339,65 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(config.streamResponses(), requested);
     }
 
+    void localApiDetectionKeepsSavedCredentialsOnTheirOrigin() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        QList<mcp::HttpRequest> requests;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            while (auto *socket = server.nextPendingConnection()) {
+                auto parser = std::make_shared<mcp::McpHttpParser>();
+                connect(socket, &QTcpSocket::readyRead, socket, [&, socket, parser] {
+                    if (!parser->feed(socket->readAll()))
+                        return;
+                    const auto request = parser->request();
+                    requests.append(request);
+                    mcp::HttpResponse reply;
+                    reply.headers["Content-Type"] = "application/json";
+                    reply.headers["Connection"] = "close";
+                    if (request.path == "/api/tags") {
+                        reply.body = R"({"models":[]})";
+                    } else {
+                        reply.statusCode = 404;
+                        reply.body = "{}";
+                    }
+                    socket->write(reply.toBytes());
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+
+        const QString url = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        QSettings settings;
+        settings.setValue("AI/activeProvider", agent::kLocalProviderId);
+        settings.setValue("AI/localServerUrl", "http://localhost:12345/v1/chat/completions");
+        settings.setValue("AI/localModel", "local-model");
+        settings.setValue("AI/localApiKey", "synthetic-old-origin-key");
+        const auto restoreKey = qScopeGuard([&] { settings.remove("AI/localApiKey"); });
+        settings.setValue("AI/localApiFlavor", "auto");
+        settings.remove("AI/localDetectedApiFlavor");
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Provider"));
+        auto *page = currentPage(dialog);
+        auto *serverEdit = page->findChild<QLineEdit *>("localAgentServerUrl");
+        auto *flavor = page->findChild<QComboBox *>("localAgentApiFlavor");
+        auto *key = page->findChild<QLineEdit *>("agentApiKey");
+        QVERIFY(serverEdit && flavor && key);
+        QCOMPARE(key->text(), QString("synthetic-old-origin-key"));
+        serverEdit->setText(url);
+        QVERIFY(key->text().isEmpty());
+        QTRY_VERIFY(flavor->currentText().contains("Ollama native"));
+        QCOMPARE(requests.size(), 4);
+        for (const auto &request : std::as_const(requests))
+            QVERIFY(!request.headers.contains("authorization") && !request.headers.contains("x-api-key"));
+        QVERIFY(save(dialog));
+        auto &config = agent::AgentConfig::instance();
+        config.load();
+        QCOMPARE(config.localProvider().flavor, agent::LocalApiFlavor::Auto);
+        QCOMPARE(config.localProvider().detectedFlavor, agent::LocalApiFlavor::Ollama);
+        QCOMPARE(config.localProvider().serverUrl, url);
+        QVERIFY(config.localProvider().apiKey.isEmpty());
+    }
+
     void localProviderSavesFreeFormModelAndKeepsSeparateDrafts() {
         QSettings settings;
         settings.setValue("AI/activeProvider", "openai");
@@ -348,9 +409,10 @@ class TestSettingsSaveAllPages : public QObject {
         auto *provider = page->findChild<QComboBox *>("agentProvider");
         auto *model = page->findChild<QComboBox *>("agentModel");
         auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
+        auto *flavor = page->findChild<QComboBox *>("localAgentApiFlavor");
         auto *key = page->findChild<QLineEdit *>("agentApiKey");
         auto *error = page->findChild<QLabel *>("localAgentProviderError");
-        QVERIFY(provider && model && url && key && error);
+        QVERIFY(provider && model && url && flavor && key && error);
         const int localIndex = provider->findData(agent::kLocalProviderId);
         QVERIFY(localIndex >= 0);
         provider->setCurrentIndex(localIndex);
@@ -370,6 +432,7 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(configChanged.size(), 0);
 
         url->setText("http://127.0.0.1:8888/");
+        flavor->setCurrentIndex(flavor->findData(int(agent::LocalApiFlavor::Ollama)));
         provider->setCurrentIndex(provider->findData(QString("openai")));
         QVERIFY(url->isHidden());
         QVERIFY(model->isEditable());
@@ -379,6 +442,7 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(model->currentText(), QString("lan-model:latest"));
         QCOMPARE(url->text(), QString("http://127.0.0.1:8888/"));
         QVERIFY(key->text().isEmpty());
+        QCOMPARE(flavor->currentData().toInt(), int(agent::LocalApiFlavor::Ollama));
         QVERIFY(save(dialog));
         QCOMPARE(configChanged.size(), 1);
         QVERIFY(save(dialog));
@@ -389,6 +453,7 @@ class TestSettingsSaveAllPages : public QObject {
         QCOMPARE(cfg.activeProviderId(), agent::kLocalProviderId);
         QCOMPARE(cfg.localProvider().serverUrl, QString("http://127.0.0.1:8888/"));
         QCOMPARE(cfg.localProvider().model, QString("lan-model:latest"));
+        QCOMPARE(cfg.localProvider().flavor, agent::LocalApiFlavor::Ollama);
         QVERIFY(cfg.localProvider().apiKey.isEmpty());
         QCOMPARE(cfg.openaiApiKey(), QString("cloud-key"));
         QCOMPARE(cfg.openaiModel(), QString("manual-cloud-model"));
@@ -618,9 +683,11 @@ class TestSettingsSaveAllPages : public QObject {
         auto *provider = page->findChild<QComboBox *>("agentProvider");
         auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
         auto *model = page->findChild<QComboBox *>("agentModel");
-        QVERIFY(provider && url && model);
+        auto *flavor = page->findChild<QComboBox *>("localAgentApiFlavor");
+        QVERIFY(provider && url && model && flavor);
         provider->setCurrentIndex(provider->findData(agent::kLocalProviderId));
-        url->setText(QString("http://127.0.0.1:%1").arg(server.serverPort()));
+        url->setText(QString("http://127.0.0.1:%1/v1/chat/completions").arg(server.serverPort()));
+        flavor->setCurrentIndex(flavor->findData(int(agent::LocalApiFlavor::Auto)));
         model->setEditText("synthetic-model");
         const auto buttons = page->findChildren<QPushButton *>();
         auto test = std::find_if(buttons.cbegin(), buttons.cend(), [](const QPushButton *button) {

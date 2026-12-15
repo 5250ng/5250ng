@@ -482,6 +482,7 @@ void QAgentPanelWidget::applyProviderSettings() {
     m_providerSettingsPending = false;
     auto *configured = agent::createConfiguredProvider(agent::AgentConfig::instance(), this);
     if (m_provider && m_provider->id() == configured->id() &&
+        m_provider->localApiFlavor() == configured->localApiFlavor() &&
         m_provider->inferenceEndpoint() == configured->inferenceEndpoint()) {
         m_provider->applySettingsFrom(*configured);
         configured->deleteLater();

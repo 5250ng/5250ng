@@ -29,6 +29,7 @@ class OpenAiProvider : public Provider {
   public:
     explicit OpenAiProvider(QObject *parent = nullptr);
     OpenAiProvider(const QString &localServerUrl, QObject *parent);
+    OpenAiProvider(const QUrl &localEndpoint, QObject *parent);
 
     static QUrl defaultChatEndpoint();
     static QUrl localChatEndpoint(const QString &serverUrl);
@@ -38,9 +39,12 @@ class OpenAiProvider : public Provider {
         return m_local ? QStringLiteral("Local AI server") : QStringLiteral("OpenAI");
     }
     QUrl inferenceEndpoint() const override { return m_endpoint; }
+    LocalApiFlavor localApiFlavor() const override {
+        return m_local ? LocalApiFlavor::ChatCompletions : LocalApiFlavor::Auto;
+    }
     QStringList availableModels() const override;
     void sendMessage(const QString &userMessage, const QString &systemContext) override;
-    void testLocalConnection();
+    void testLocalConnection() override;
     void sendToolResult(const ToolResult &result) override;
     void clearHistory() override;
     void cancel() override;

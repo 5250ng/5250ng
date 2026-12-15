@@ -20,6 +20,7 @@
 #include "config.h"
 #include "providers/anthropic_provider.h"
 #include "providers/openai_provider.h"
+#include "providers/local_api_provider.h"
 #include <QNetworkReply>
 #include <memory>
 #include <utility>
@@ -114,14 +115,27 @@ void Provider::applySettingsFrom(Provider &configured) {
     setAuthMethod(auth);
 }
 
+Provider *createConfiguredLocalProvider(const LocalProviderConfig &config, QObject *parent) {
+    const auto server = localServerUrl(config.serverUrl);
+    const auto fromPath = localFlavorFromPath(server);
+    auto flavor = config.flavor;
+    if (flavor == LocalApiFlavor::Auto)
+        flavor = fromPath == LocalApiFlavor::Auto ? config.detectedFlavor : fromPath;
+    const auto endpoint = localInferenceEndpoint(server, flavor);
+
+    Provider *provider;
+    if (flavor == LocalApiFlavor::ChatCompletions)
+        provider = new OpenAiProvider(endpoint, parent);
+    else
+        provider = new LocalApiProvider(flavor, endpoint, parent);
+    provider->setModel(config.model);
+    provider->setApiKey(config.apiKey);
+    return provider;
+}
+
 Provider *createConfiguredProvider(const AgentConfig &config, QObject *parent) {
-    if (config.activeProviderId() == kLocalProviderId) {
-        const auto local = config.localProvider();
-        auto *provider = new OpenAiProvider(local.serverUrl, parent);
-        provider->setModel(local.model);
-        provider->setApiKey(local.apiKey);
-        return provider;
-    }
+    if (config.activeProviderId() == kLocalProviderId)
+        return createConfiguredLocalProvider(config.localProvider(), parent);
 
     const bool anthropic = config.activeProviderId() == "anthropic";
     Provider *provider = anthropic

@@ -238,6 +238,10 @@ set(AGENT_SOURCES
     src/agent/chat_sse.h
     src/agent/provider.h
     src/agent/provider.cpp
+    src/agent/local_api.h
+    src/agent/local_api.cpp
+    src/agent/providers/local_api_provider.h
+    src/agent/providers/local_api_provider.cpp
     src/agent/config.h
     src/agent/config.cpp
     src/agent/tool_call.h
@@ -1155,6 +1159,8 @@ if(BUILD_TESTS)
         src/agent/auth/token_storage.cpp
         src/agent/config.cpp
         src/agent/provider.cpp
+        src/agent/local_api.cpp
+        src/agent/providers/local_api_provider.cpp
         src/agent/chat_sse.cpp
         src/agent/providers/anthropic_provider.cpp
         src/agent/providers/openai_provider.cpp
