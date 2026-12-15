@@ -18,6 +18,7 @@
 
 #include "auth/auth_method.h"
 #include "auth/oauth_config.h"
+#include "local_api.h"
 #include <QMap>
 #include <QString>
 #include <QStringList>
@@ -33,6 +34,8 @@ struct LocalProviderConfig {
     QString serverUrl;
     QString model;
     QString apiKey;
+    LocalApiFlavor flavor = LocalApiFlavor::Auto;
+    LocalApiFlavor detectedFlavor = LocalApiFlavor::ChatCompletions;
 };
 
 class AgentConfig {

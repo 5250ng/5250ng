@@ -20,6 +20,7 @@
 #include "auth/auth_method.h"
 #include "provider.h"
 #include "providers/openai_provider.h"
+#include "providers/local_api_provider.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -33,6 +34,7 @@ ScriptGeneratorSubagent::ScriptGeneratorSubagent(QObject *parent)
 
 void ScriptGeneratorSubagent::configure(const Provider &provider) {
     m_providerId = provider.id();
+    m_localFlavor = provider.localApiFlavor();
     m_model = provider.model();
     m_apiKey = provider.apiKey();
     m_endpoint = provider.inferenceEndpoint();
@@ -59,7 +61,9 @@ void ScriptGeneratorSubagent::generate(const QString &task,
     const QString userMessage = userMessageWithScreen(request, screenContext);
     promptTemplate += kUntrustedScreenInstructions;
 
-    if (m_providerId == "anthropic") {
+    if (m_providerId == kLocalProviderId && m_localFlavor != LocalApiFlavor::ChatCompletions) {
+        sendLocalRequest(promptTemplate, userMessage);
+    } else if (m_providerId == "anthropic") {
         sendAnthropicRequest(promptTemplate, userMessage);
     } else {
         sendOpenAiRequest(promptTemplate, userMessage);
@@ -248,6 +252,35 @@ void ScriptGeneratorSubagent::sendOpenAiRequest(
         }
 
         emit scriptGenerated(stripCodeFences(text));
+    });
+}
+
+void ScriptGeneratorSubagent::sendLocalRequest(const QString &systemPrompt, const QString &userMessage) {
+    const QJsonArray messages{QJsonObject{{"role", "user"}, {"content", userMessage}}};
+    const auto body = localRequestBody(m_localFlavor, m_model, systemPrompt, messages,
+                                       AgentConfig::instance().responseTokenLimit());
+    const auto request = localApiRequest(m_endpoint, m_localFlavor, m_apiKey);
+    auto *reply = m_nam.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    m_activeReply = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        if (m_activeReply != reply)
+            return;
+        m_activeReply = nullptr;
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
+            emit generationError(status > 0
+                ? QStringLiteral("Local AI (%1) returned HTTP %2.").arg(localApiName(m_localFlavor)).arg(status)
+                : QStringLiteral("Could not reach Local AI (%1).").arg(localApiName(m_localFlavor)));
+            return;
+        }
+        const auto response = parseLocalApiReply(m_localFlavor, reply->readAll());
+        if (!response.error.isEmpty())
+            emit generationError(response.error);
+        else if (response.call)
+            emit generationError("The script generator returned a tool call instead of a script.");
+        else
+            acceptGeneratedScript(response.text);
     });
 }
 

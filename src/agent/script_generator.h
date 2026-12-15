@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "local_api.h"
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QObject>
@@ -54,12 +55,14 @@ class ScriptGeneratorSubagent : public QObject {
     void sendOpenAiRequest(const QString &systemPrompt,
                            const QString &userMessage);
 
+    void sendLocalRequest(const QString &systemPrompt, const QString &userMessage);
     static QString loadPromptTemplate();
     static QString stripCodeFences(const QString &text);
 
     QNetworkAccessManager m_nam;
     QNetworkReply *m_activeReply = nullptr;
     QString m_providerId;
+    LocalApiFlavor m_localFlavor = LocalApiFlavor::Auto;
     QString m_model;
     QString m_apiKey;
     QUrl m_endpoint;

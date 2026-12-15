@@ -18,6 +18,7 @@
 
 #include "agent/auth/auth_method.h"
 #include "agent/auth/oauth_config.h"
+#include "agent/local_api.h"
 #include "session_settings_dialog.h"
 #include "ui/themes/manager.h"
 #include "ui/themes/terminal_theme.h"
@@ -43,10 +44,12 @@
 class QListWidget;
 class QNetworkAccessManager;
 class QNetworkReply;
+class QTimer;
 
 namespace agent {
 class OAuthAuth;
 class Provider;
+struct LocalProviderConfig;
 }
 
 class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
@@ -95,6 +98,11 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     void cancelModelDiscovery();
     void finishAgentTest();
     bool validateLocalProvider();
+    agent::LocalProviderConfig localConfigFromFields() const;
+    void scheduleLocalApiDetection();
+    void cancelLocalApiDetection();
+    void startLocalApiDetection();
+    void updateLocalApiLabel(bool checking = false);
     void saveProviderSettings();
     void saveApprovals();
     void onOAuthSignInClicked();
@@ -155,6 +163,11 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
     QLabel *m_localServerUrlLabel;
     QLineEdit *m_localServerUrlEdit;
     QLabel *m_localProviderError;
+    QLabel *m_localApiFlavorLabel;
+    QComboBox *m_localApiFlavorCombo;
+    QTimer *m_localProbeTimer;
+    QObject *m_localProbe = nullptr;
+    agent::LocalApiFlavor m_localDetectedFlavor = agent::LocalApiFlavor::Auto;
     QPushButton *m_agentTestBtn;
     agent::Provider *m_agentTestProvider = nullptr;
     QComboBox *m_agentAuthTypeCombo;
@@ -182,6 +195,8 @@ class SettingsDialog : public qt_ui_style::BaseFramelessDialog {
         agent::AuthType authType = agent::AuthType::ApiKey;
         agent::OAuthConfig oauth;
         QString serverUrl;
+        agent::LocalApiFlavor localFlavor = agent::LocalApiFlavor::Auto;
+        agent::LocalApiFlavor localDetected = agent::LocalApiFlavor::Auto;
 
         bool operator==(const ProviderDraft &other) const;
     };
