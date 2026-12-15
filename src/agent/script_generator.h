@@ -56,6 +56,7 @@ class ScriptGeneratorSubagent : public QObject {
                            const QString &userMessage);
 
     void sendLocalRequest(const QString &systemPrompt, const QString &userMessage);
+    void acceptGeneratedScript(const QString &text);
     static QString loadPromptTemplate();
     static QString stripCodeFences(const QString &text);
 

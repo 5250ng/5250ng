@@ -21,6 +21,7 @@
 #include "provider.h"
 #include "providers/openai_provider.h"
 #include "providers/local_api_provider.h"
+#include <5250script/script_parser.h>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -158,7 +159,7 @@ void ScriptGeneratorSubagent::sendAnthropicRequest(
             return;
         }
 
-        emit scriptGenerated(stripCodeFences(text));
+        acceptGeneratedScript(text);
     });
 }
 
@@ -251,7 +252,7 @@ void ScriptGeneratorSubagent::sendOpenAiRequest(
             return;
         }
 
-        emit scriptGenerated(stripCodeFences(text));
+        acceptGeneratedScript(text);
     });
 }
 
@@ -287,6 +288,25 @@ void ScriptGeneratorSubagent::sendLocalRequest(const QString &systemPrompt, cons
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+void ScriptGeneratorSubagent::acceptGeneratedScript(const QString &text) {
+    const QString script = stripCodeFences(text);
+    if (script.isEmpty()) {
+        emit generationError("The generated script is empty.");
+        return;
+    }
+    core::scripting::ScriptParser parser;
+    const auto parsed = parser.parse(script);
+    if (parsed.hasErrors()) {
+        QStringList errors;
+        for (const auto &error : parsed.errors)
+            errors << QStringLiteral("Line %1: %2").arg(error.line).arg(error.message);
+        emit generationError("The generated script has syntax errors. Correct them and try again.\n" +
+                             errors.join('\n'));
+        return;
+    }
+    emit scriptGenerated(script);
+}
 
 QString ScriptGeneratorSubagent::loadPromptTemplate() {
     QFile f(":/agent/5250script_prompt.md");
