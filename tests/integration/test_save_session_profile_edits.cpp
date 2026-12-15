@@ -28,6 +28,7 @@
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
@@ -39,6 +40,7 @@
 #include <QTimer>
 #include <QWheelEvent>
 #include <QtTest/QtTest>
+#include <algorithm>
 
 // Regression tests for issue #348: Session > Save wrote the tab's copy of the
 // profile over edits made to the saved profile (Connect dialog, another tab)
@@ -208,7 +210,15 @@ void TestSaveSessionProfileEdits::terminalZoomFollowsTabAndPersistsOnlyItsPrefer
 
     screen->moveCursor(screen->screenBuffer()->rows() - 1, screen->screenBuffer()->cols() - 1);
     editProfile();
-    QTest::keyClick(screen, Qt::Key_Equal, Qt::ControlModifier);
+    // Exercise the terminal shortcut without relying on the platform to
+    // translate a synthetic key event.
+    const auto shortcuts = view->findChildren<QShortcut *>(QString(), Qt::FindDirectChildrenOnly);
+    const auto zoomIn = std::find_if(shortcuts.cbegin(), shortcuts.cend(), [](const QShortcut *shortcut) {
+        return shortcut->keys().contains(QKeySequence(Qt::CTRL | Qt::Key_Equal));
+    });
+    QVERIFY(zoomIn != shortcuts.cend());
+    QCOMPARE((*zoomIn)->context(), Qt::WidgetWithChildrenShortcut);
+    QVERIFY(QMetaObject::invokeMethod(*zoomIn, "activated"));
     QTRY_COMPARE(view->zoomPercent(), 110);
     QTRY_VERIFY(scroll->horizontalScrollBar()->maximum() > 0);
     QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
