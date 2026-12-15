@@ -21,8 +21,59 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextFrame>
 
 namespace agent {
+
+static const QRegularExpression codeFence(QStringLiteral(
+    "^([\\t ]*(?:>[\\t ]*)*(?:(?:[-+*]|[0-9]+[.)])[\\t ]+)?)"
+    "(`{3,}|~{3,})([^\\r]*)\\r?$"));
+
+// md4c requires a blank line before a table that interrupts a paragraph.
+static QString separateTablesFromParagraphs(const QString &markdown,
+                                            QTextDocument::MarkdownFeatures features) {
+    static const QRegularExpression tableDelimiter(QStringLiteral(
+        R"(^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\r?$)"));
+    static const QRegularExpression topLevelFence(QStringLiteral(
+        "^ {0,3}(`{3,}|~{3,})([^\r]*)\r?$"));
+    const auto lines = markdown.split(QLatin1Char('\n'));
+    QStringList separated;
+    QString openingFence;
+    bool inTable = false;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const auto &line = lines.at(i);
+        const auto fence = topLevelFence.match(line);
+        if (fence.hasMatch()) {
+            const QString marker = fence.captured(1);
+            const QString info = fence.captured(2).trimmed();
+            if (openingFence.isEmpty()) {
+                if (marker.front() != QLatin1Char('`') || !info.contains(marker.front()))
+                    openingFence = marker;
+            } else if (marker.front() == openingFence.front() &&
+                       marker.size() >= openingFence.size() && info.isEmpty()) {
+                openingFence.clear();
+            }
+            inTable = false;
+        } else if (openingFence.isEmpty()) {
+            if (!line.contains(QLatin1Char('|')))
+                inTable = false;
+            if (!inTable && !line.isEmpty() && !line.front().isSpace() &&
+                line.contains(QLatin1Char('|')) && i + 1 < lines.size() &&
+                tableDelimiter.match(lines.at(i + 1)).hasMatch()) {
+                QTextDocument candidate;
+                candidate.setMarkdown(line + QLatin1Char('\n') + lines.at(i + 1), features);
+                const auto frames = candidate.rootFrame()->childFrames();
+                if (!frames.isEmpty() && frames.constFirst()->frameFormat().isTableFormat()) {
+                    if (i > 0 && !lines.at(i - 1).trimmed().isEmpty())
+                        separated.append(QString());
+                    inTable = true;
+                }
+            }
+        }
+        separated.append(line);
+    }
+    return separated.join(QLatin1Char('\n'));
+}
 
 // Qt gives adjacent fences with the same language identical block metadata.
  // Number their opening fences in an analysis copy so their Copy links remain separate.
@@ -36,15 +87,12 @@ static QString markdownWithNumberedFences(const QString &markdown, const QTextDo
             indentedCodeLines.insert(block.text().trimmed());
     }
 
-    static const QRegularExpression fence(QStringLiteral(
-        "^([\\t ]*(?:>[\\t ]*)*(?:(?:[-+*]|[0-9]+[.)])[\\t ]+)?)"
-        "(`{3,}|~{3,})([^\\r]*)\\r?$"));
     QStringList lines = markdown.split('\n');
     QString openingFence;
     int fenceId = 0;
     for (qsizetype index = 0; index < lines.size(); ++index) {
         QString &line = lines[index];
-        const auto match = fence.match(line);
+        const auto match = codeFence.match(line);
         if (!match.hasMatch())
             continue;
         const QString marker = match.captured(2);
@@ -134,7 +182,8 @@ QString markdownToHtml(const QString &markdown,
     QTextDocument doc;
     const auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) |
         QTextDocument::MarkdownNoHTML;
-    doc.setMarkdown(markdown, features);
+    const QString normalized = separateTablesFromParagraphs(markdown, features);
+    doc.setMarkdown(normalized, features);
 
     // QTextDocument exports inline code as styled text runs, not <code>.
     QList<QPair<int, int>> inlineCodeRanges;
@@ -157,12 +206,12 @@ QString markdownToHtml(const QString &markdown,
 
     if (copyLink) {
         QTextDocument numbered;
-        const QString tagged = markdownWithNumberedFences(markdown, doc, features);
-        if (tagged != markdown)
+        const QString tagged = markdownWithNumberedFences(normalized, doc, features);
+        if (tagged != normalized)
             numbered.setMarkdown(tagged, features);
         // Keep the original display document. Some prefixes that resemble
         // fences can instead belong to a quoted or indented code line.
-        const bool aligned = tagged != markdown && numbered.blockCount() == doc.blockCount();
+        const bool aligned = tagged != normalized && numbered.blockCount() == doc.blockCount();
         addCodeCopyLinks(doc, aligned ? numbered : doc, codeTextColor, copyLink);
     }
 
