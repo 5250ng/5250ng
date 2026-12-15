@@ -298,10 +298,12 @@ class TestSettingsSaveAllPages : public QObject {
         auto *model = page->findChild<QComboBox *>("agentModel");
         auto *url = page->findChild<QLineEdit *>("localAgentServerUrl");
         auto *key = page->findChild<QLineEdit *>("agentApiKey");
+        auto *flavor = page->findChild<QComboBox *>("localAgentApiFlavor");
         auto *refresh = page->findChild<QPushButton *>("refreshAgentModels");
-        QVERIFY(provider && model && url && key && refresh);
+        QVERIFY(provider && model && url && key && refresh && flavor);
         provider->setCurrentIndex(provider->findData(agent::kLocalProviderId));
         url->setText(QString("http://127.0.0.1:%1/custom%20path/v1/chat/completions").arg(server.serverPort()));
+        flavor->setCurrentIndex(flavor->findData(int(agent::LocalApiFlavor::Auto)));
         key->setText("synthetic-local-model-key");
         model->setEditText("manual-custom-model");
         refresh->click();
