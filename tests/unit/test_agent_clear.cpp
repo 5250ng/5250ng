@@ -27,6 +27,7 @@
 #include <QScrollBar>
 #include <QScopeGuard>
 #include <QStandardPaths>
+#include <QTextList>
 #include <QtTest/QtTest>
 
 // Records what the panel asks of the provider; nothing goes on the network
@@ -392,6 +393,42 @@ class TestAgentClear : public QObject {
         QCOMPARE(provider.results.size(), 2);
         QVERIFY(!provider.results.last().success);
         QVERIFY(provider.results.last().output.contains("keyboard is in an error state"));
+    }
+
+    void transcriptListsUseTwentyPixelIndentAndFitWideMarkers() {
+        ui::widgets::QAgentPanelWidget panel;
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto font = transcript->font();
+        font.setPointSize(20);
+        transcript->setFont(font);
+        QString reply = "Tasks\n\n- Item\n  - Nested\n\n";
+        for (int i = 1; i <= 12; ++i)
+            reply += QStringLiteral("%1. Action %1\n").arg(i);
+        panel.appendAssistantMessage(reply);
+
+        auto *doc = transcript->document();
+        QCOMPARE(doc->indentWidth(), qreal(20));
+        const auto bullet = doc->find("Item").block();
+        const auto nested = doc->find("Nested").block();
+        QVERIFY(bullet.textList() && nested.textList());
+        QCOMPARE(bullet.textList()->format().indent(), 1);
+        QCOMPARE(nested.textList()->format().indent(), 2);
+
+        const auto first = doc->find("Action 1").block();
+        const auto tenth = doc->find("Action 10").block();
+        QVERIFY(tenth.textList());
+        const auto margin = tenth.blockFormat().leftMargin();
+        QVERIFY(margin > 0);
+        QCOMPARE(first.blockFormat().leftMargin(), margin);
+
+        auto &theme = ui::themes::ThemeManager::instance();
+        theme.loadBuiltinThemes();
+        const auto previous = theme.currentThemeName();
+        const auto restore = qScopeGuard([&] { theme.setCurrentTheme(previous); });
+        QVERIFY(theme.setCurrentTheme(previous == "dark" ? "light" : "dark"));
+        QCOMPARE(doc->indentWidth(), qreal(20));
+        QCOMPARE(doc->find("Action 10").block().blockFormat().leftMargin(), margin);
     }
 
     void themeChangesRecolorExistingTranscript() {
