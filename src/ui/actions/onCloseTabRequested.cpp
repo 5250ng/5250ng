@@ -16,6 +16,7 @@
 
 #include "../main_window.h"
 #include "mcp/McpServer.h"
+#include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include <QCoreApplication>
 #include <QMetaMethod>
 
@@ -81,6 +82,10 @@ void MainWindow::onCloseTabRequested(int index) {
     s->kbdStateLabel = nullptr;
     s->systemNameLabel = nullptr;
     s->historyLabel = nullptr;
+    if (s->agentPanelDetached && s->agentPanel) {
+        s->agentPanel->hide();
+        s->agentPanel->deleteLater();
+    }
     s->agentPanel = nullptr;
     s->terminalContainer = nullptr;
     s->splitter = nullptr;

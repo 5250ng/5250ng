@@ -78,6 +78,7 @@ set(CMAKE_AUTOUIC ON)
 find_package(Qt6 REQUIRED COMPONENTS
     Core
     Widgets
+    Svg
     Network
     PrintSupport
 )
@@ -417,6 +418,7 @@ set(UI_SOURCES
     # setup
     src/ui/setup/setupUI.cpp
     src/ui/widgets/popup_choice_filter.h
+    src/ui/widgets/session_tab_widget.h
     src/ui/setup/setupMenuBar.cpp
     src/ui/setup/setupKeypadBar.cpp
     src/ui/setup/setupStatusBar.cpp
@@ -489,6 +491,7 @@ target_link_libraries(5250ng
     PRIVATE
         Qt6::Core
         Qt6::Widgets
+        Qt6::Svg
         Qt6::Network
         Qt6::PrintSupport
         OpenSSL::Crypto
@@ -545,6 +548,7 @@ if(BUILD_TESTS)
             Qt6::Core
             Qt6::Network
             Qt6::Widgets
+            Qt6::Svg
             Qt6::PrintSupport
             OpenSSL::Crypto
             tn5250::tn5250
@@ -897,6 +901,7 @@ if(BUILD_TESTS)
     # Agent panel Clear while a script runs (issue #261)
     add_executable(test_agent_clear
         tests/unit/test_agent_clear.cpp
+        resources/resources.qrc
         ${UI_SOURCES}
         ${AGENT_SOURCES_NO_QRC}
     )
@@ -1279,6 +1284,20 @@ if(BUILD_TESTS)
         target_compile_definitions(test_pcap_replay_controls PRIVATE HAVE_QT6_SSL)
     endif()
     add_test(NAME test_pcap_replay_controls COMMAND test_pcap_replay_controls)
+
+    add_executable(test_session_tab_header_width
+        tests/integration/test_session_tab_header_width.cpp
+        resources/resources.qrc
+        ${UI_SOURCES}
+        ${AGENT_SOURCES}
+    )
+    target_link_libraries(test_session_tab_header_width PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    target_include_directories(test_session_tab_header_width PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    if(HAVE_QT6_SSL)
+        target_compile_definitions(test_session_tab_header_width PRIVATE HAVE_QT6_SSL)
+    endif()
+    add_test(NAME test_session_tab_header_width COMMAND test_session_tab_header_width)
 
     # Edited built-in terminal themes (issue #287)
     add_executable(test_edited_builtin_theme

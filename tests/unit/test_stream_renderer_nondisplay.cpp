@@ -32,6 +32,9 @@ class TestStreamRendererNonDisplay : public QObject {
     void init();
     void cleanup();
 
+    void testEmbeddedAttributesAreEditable_data();
+    void testEmbeddedAttributesAreEditable();
+    void testCopyEmbeddedAttributeWithinTruncatedField();
     void testEmptyNonDisplayInputFieldHidesItsCells();
     void testFilledNonDisplayInputFieldStillHidden();
     void testVisibleFieldRedefinitionShowsCells();
@@ -62,6 +65,53 @@ void TestStreamRendererNonDisplay::init() {
 void TestStreamRendererNonDisplay::cleanup() {
     delete m_widget;
     m_widget = nullptr;
+}
+
+void TestStreamRendererNonDisplay::testEmbeddedAttributesAreEditable_data() {
+    QTest::addColumn<int>("fieldAttribute");
+    QTest::addColumn<bool>("hidden");
+    QTest::newRow("visible field") << 0x20 << false;
+    QTest::newRow("non-display field") << 0x27 << true;
+}
+
+void TestStreamRendererNonDisplay::testEmbeddedAttributesAreEditable() {
+    QFETCH(int, fieldAttribute);
+    QFETCH(bool, hidden);
+    QByteArray data = sbaSf(5, 10, 0x40, fieldAttribute, 5);
+    data += QByteArray::fromHex("20c124c200");
+    TN5250StreamRenderer(m_widget).render(data);
+    auto *screen = m_widget->screenBuffer();
+    const auto field = screen->getField(4, 10);
+    QCOMPARE(screen->getInboundFieldData(field), QByteArray::fromHex("20c124c2"));
+    QVERIFY(screen->isProtected(4, 9));
+    QVERIFY(!screen->isProtected(4, 12));
+    QCOMPARE(screen->displayedCharacter(4, 12), uint8_t(0x40));
+
+    screen->setCursorPosition(4, 12);
+    m_widget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+    QTest::keyClick(m_widget, Qt::Key_A);
+    QCOMPARE(screen->attributes(4, 12).markerByte, uint8_t(0));
+    QCOMPARE(screen->attributes(4, 12).nonDisplay, hidden);
+    QVERIFY(screen->getInboundFieldData(field).startsWith(QByteArray::fromHex("20c1")));
+    QCOMPARE(screen->getInboundFieldData(field).at(2),
+             char(screen->character(4, 12)));
+    QVERIFY(screen->character(4, 12) >= 0x40);
+}
+
+void TestStreamRendererNonDisplay::testCopyEmbeddedAttributeWithinTruncatedField() {
+    QByteArray data = sbaSf(24, 77, 0x40, 0x20, 6);
+    data += QByteArray::fromHex("24c100");
+    TN5250StreamRenderer(m_widget).render(data);
+    auto *screen = m_widget->screenBuffer();
+    const auto field = screen->getField(23, 77);
+    screen->copyFieldCharacter(23, 77, 23, 78);
+    QCOMPARE(screen->getInboundFieldData(field), QByteArray::fromHex("2424"));
+    QCOMPARE(screen->attributes(23, 78).markerByte, uint8_t(0x24));
+    QVERIFY(!screen->isProtected(23, 78));
+    screen->copyFieldCharacter(24, 0, 23, 78);
+    QCOMPARE(screen->attributes(23, 78).markerByte, uint8_t(0));
+    QCOMPARE(screen->getInboundFieldData(field), QByteArray::fromHex("2440"));
+    screen->copyFieldCharacter(23, 77, 24, 0);
 }
 
 void TestStreamRendererNonDisplay::testEmptyNonDisplayInputFieldHidesItsCells() {

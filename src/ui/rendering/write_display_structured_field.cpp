@@ -4,6 +4,7 @@
 
 #include "write_display_structured_field.h"
 #include "display_attributes.h"
+#include <QSignalBlocker>
 #include <QtEndian>
 #include <array>
 #include <optional>
@@ -425,10 +426,11 @@ bool writeEntryField(ScreenBuffer &screen, QPoint origin, QByteArrayView field) 
         if ((ch & 0xE0) == 0x20 || ch == 0xFF)
             return false;
     }
+    const QSignalBlocker batch(&screen);
     for (int i = 0; i < entry.length; ++i) {
         const int address = start + i;
-        screen.cell(address / screen.cols(), address % screen.cols()).character =
-            i < data.size() ? byte(data, i) : 0;
+        screen.writeChar(address / screen.cols(), address % screen.cols(),
+                         i < data.size() ? byte(data, i) : 0);
     }
     return true;
 }

@@ -904,8 +904,8 @@ QByteArray TN5250CommandHandler::buildReadScreenResponse(bool includeAttributes)
     for (int r = 0; r < rows; ++r) {
         for (int c = 0; c < cols; ++c) {
             const auto &cell = screen->cell(r, c);
-            if (includeAttributes && cell.attributes.markerByte) {
-                response.append(static_cast<char>(cell.attributes.markerByte));
+            if (cell.attributes.markerByte) {
+                response.append(static_cast<char>(includeAttributes ? cell.attributes.markerByte : 0x40));
             } else {
                 uint8_t ch = cell.character;
                 if (ch == 0x00) ch = 0x40; // Null → space

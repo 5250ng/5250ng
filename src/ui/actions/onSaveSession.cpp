@@ -100,6 +100,7 @@ void MainWindow::onSaveSessionAs() {
     s->profileSnapshot = savedProfileJson(s);
     m_currentSession.setName(config.name());
     m_tabWidget->setTabText(m_activeIndex, config.name());
+    updateDetachedAgentTitle(s);
     if (m_emptyOpenCombo)
         fillSessionsCombo(m_emptyOpenCombo, "(Open saved session)");
     qt_ui_style::StyledMessageBox::information(
