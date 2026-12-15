@@ -21,6 +21,7 @@
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QClipboard>
 #include <QJsonDocument>
 #include <QLineEdit>
 #include <QPushButton>
@@ -337,6 +338,86 @@ class TestAgentClear : public QObject {
         scrollBar->setValue(scrollBar->maximum());
         panel.appendAssistantMessage("Follow this reply");
         QCOMPARE(scrollBar->value(), scrollBar->maximum());
+    }
+
+    void scriptBoxTracksApprovalAndCompletion() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        const QString script = "WAIT 80\n# Keep exact clipboard text";
+        const QJsonObject args{{"script", script}};
+        agent::ToolCall call;
+        call.name = agent::kToolRunScript;
+        call.id = "script-box";
+        call.arguments = QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact));
+        emit provider.toolCallReceived(call);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+        QVERIFY(transcript->toHtml().contains("agent-icon:/copy.svg"));
+
+        QUrl copyUrl;
+        for (auto block = transcript->document()->begin(); block.isValid(); block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const auto format = it.fragment().charFormat();
+                if (format.anchorHref().startsWith("agent-copy:")) {
+                    copyUrl = QUrl(format.anchorHref());
+                    QVERIFY(format.isImageFormat());
+                    const auto src = QUrl(format.toImageFormat().name());
+                    const auto resource = transcript->document()->resource(QTextDocument::ImageResource, src);
+                    QVERIFY(!resource.value<QImage>().isNull());
+                }
+            }
+        }
+        QVERIFY(copyUrl.isValid());
+        emit transcript->anchorClicked(copyUrl);
+        QCOMPARE(QApplication::clipboard()->text(), script);
+
+        auto *run = findButton(panel, "Run Script");
+        QVERIFY(run);
+        run->click();
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+        QTRY_COMPARE(provider.results.size(), 1);
+        QVERIFY(provider.results.first().success);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
+        QVERIFY(!transcript->toHtml().contains("agent-icon:/copy.svg"));
+        emit transcript->anchorClicked(QUrl("toggle:0"));
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+        QVERIFY(transcript->toPlainText().contains("Keep exact clipboard text"));
+    }
+
+    void scriptBoxCollapsesWhenApprovalEndsOnDisconnect() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        agent::ToolCall call;
+        call.name = agent::kToolRunScript;
+        call.id = "pending";
+        call.arguments = R"({"script":"WAIT 80"})";
+        emit provider.toolCallReceived(call);
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+
+        panel.setTerminalConnected(false);
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(!provider.results.first().success);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
     }
 
     void runningScriptCanBeCancelledAndReportsFailureOnce() {

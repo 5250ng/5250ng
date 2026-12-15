@@ -39,6 +39,9 @@
 #include <QEvent>
 #include <QTextTable>
 #include <QFileInfo>
+#include <QFile>
+#include <QPainter>
+#include <QSvgRenderer>
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QPointer>
@@ -303,6 +306,7 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
         disconnect(m_provider, nullptr, this, nullptr);
         m_provider->cancel();
         m_provider->deleteLater();
+        collapseActiveScriptBlock();
         m_pendingToolCall.reset();
         m_pendingAuthMessage.reset();
         if (m_scriptRunner && m_scriptRunner->isRunning())
@@ -407,8 +411,13 @@ void QAgentPanelWidget::setDisplayWidget(Q5250ScreenWidget *display) {
 
 void QAgentPanelWidget::setTerminalConnected(bool connected) {
     m_terminalConnected = connected;
-    if (!connected && m_scriptRunner && m_scriptRunner->isRunning())
-        m_scriptRunner->stop("The terminal session disconnected.");
+    if (connected)
+        return;
+    const QString reason = tr("The terminal session disconnected.");
+    if (m_scriptRunner && m_scriptRunner->isRunning())
+        m_scriptRunner->stop(reason);
+    else if (m_activeScriptBlock)
+        onScriptFinished(false, reason);
 }
 
 void QAgentPanelWidget::prepareForReconnect() {
@@ -424,6 +433,7 @@ void QAgentPanelWidget::prepareForReconnect() {
         pendingToolId = m_generationToolCallId;
 
     const bool waitingForReply = !m_inputField->isEnabled();
+    collapseActiveScriptBlock();
     m_pendingToolCall.reset();
     m_pendingAuthMessage.reset();
     disconnectScriptGeneration();
@@ -557,27 +567,47 @@ void QAgentPanelWidget::appendToolStatus(const QString &label, const QString &de
 }
 
 void QAgentPanelWidget::appendScriptBlock(const QString &script) {
-    appendTranscript([script, copy = registerCopyLink(script)] {
-        auto &tm = ui::themes::ThemeManager::instance();
-        QString codeBg   = tm.color("agent.code.background", "#1a1a2e");
-        QString codeText = tm.color("agent.code.text", "#d4d4d4");
+    m_activeScriptBlock = appendCollapsibleBlock(tr("5250script"), script, true, false);
+}
 
-        const QString escaped = ScriptSyntaxHighlighter::scriptToHtml(script, QColor(codeBg));
+void QAgentPanelWidget::collapseActiveScriptBlock() {
+    const auto active = std::exchange(m_activeScriptBlock, std::nullopt);
+    if (!active)
+        return;
+    auto block = m_collapsibleBlocks.find(*active);
+    if (block != m_collapsibleBlocks.end() && !block->collapsed) {
+        block->collapsed = true;
+        const auto scroll = preserveTranscriptScroll(m_chatHistory);
+        replaceCollapsibleBlock(*active);
+    }
+}
 
-        QString html = QStringLiteral(
-            "<table width='100%' cellpadding='8' cellspacing='0'>"
-            "<tr><td style='background-color:%1; color:%2; font-family:monospace;'>"
-            "<b>5250script:</b> &nbsp; <a href='%4'>Copy</a><br/>"
-            "<span style='white-space:pre-wrap;'>%3</span>"
-            "</td></tr></table>")
-            .arg(codeBg, codeText, escaped, copy);
-
-        return html;
-    });
+QString QAgentPanelWidget::transcriptIcon(const QString &name, const QString &color,
+                                          const QString &description) const {
+    const QString fileName = QStringLiteral(":/icons/agent-%1.svg").arg(name);
+    const QUrl resource(QStringLiteral("agent-icon:/%1.svg?color=%2")
+                        .arg(name, QColor(color).name().mid(1)));
+    auto *doc = m_chatHistory->document();
+    if (!doc->resource(QTextDocument::ImageResource, resource).isValid()) {
+        QFile file(fileName);
+        if (!file.open(QIODevice::ReadOnly))
+            return description.toHtmlEscaped();
+        QByteArray svg = file.readAll();
+        svg.replace("currentColor", QColor(color).name().toLatin1());
+        QSvgRenderer renderer(svg);
+        QImage image(32, 32, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        renderer.render(&painter);
+        painter.end();
+        doc->addResource(QTextDocument::ImageResource, resource, image);
+    }
+    return QStringLiteral("<img src='%1' width='16' height='16' alt='%2' title='%2'/>")
+        .arg(resource.toString().toHtmlEscaped(), description.toHtmlEscaped());
 }
 
 // ---------------------------------------------------------------------------
-// Collapsible blocks (for subagent output)
+// Collapsible blocks
 // ---------------------------------------------------------------------------
 
 QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
@@ -590,10 +620,6 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
     QString labelClr = tm.color("agent.assistant.label", "#50c878");
 
     const auto &block = it.value();
-    QString arrow = block.collapsed
-        ? QStringLiteral("\xe2\x96\xb6")   // ▶
-        : QStringLiteral("\xe2\x96\xbc");   // ▼
-
     const QString fullHtml = block.highlightScript
         ? ScriptSyntaxHighlighter::scriptToHtml(block.content, QColor(codeBg))
         : block.content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
@@ -601,6 +627,25 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         ? collapsedBlockPreviewHtml(fullHtml, codeBg, codeText, labelClr, blockId)
         : fullHtml;
 
+    if (block.highlightScript) {
+        const auto toggle = block.collapsed ? transcriptIcon("expand", labelClr, tr("Expand script"))
+                                            : transcriptIcon("collapse", labelClr, tr("Collapse script"));
+        const auto copy = block.collapsed ? QString() :
+            QStringLiteral("<a href='%1'>%2</a>").arg(block.copyUrl,
+                                                     transcriptIcon("copy", labelClr, tr("Copy script")));
+        return QStringLiteral(
+            "<table width='100%' cellpadding='6' cellspacing='0' bgcolor='%1'>"
+            "<tr><td style='border-left:3px solid %2; color:%2;'><b>%3</b></td>"
+            "<td width='28' align='right'>%4</td>"
+            "<td width='28' align='right'><a href='toggle:%5'>%6</a></td></tr>"
+            "<tr><td colspan='3' style='border-left:3px solid %2; color:%7;'>"
+            "<span style='font-family:monospace; font-size:12px; white-space:pre-wrap;'>%8</span>"
+            "</td></tr></table>")
+            .arg(codeBg, labelClr, block.title.toHtmlEscaped(), copy,
+                 QString::number(blockId), toggle, codeText, content);
+    }
+
+    const QString arrow = block.collapsed ? QStringLiteral("\u25b6") : QStringLiteral("\u25bc");
     return QStringLiteral(
         "<table width='100%' cellpadding='6' cellspacing='0'>"
         "<tr><td style='background-color:%1; border-left: 3px solid %2;'>"
@@ -618,18 +663,19 @@ QString QAgentPanelWidget::registerCopyLink(const QString &text) {
     return QStringLiteral("agent-copy:") + id;
 }
 
-void QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content,
-                                               bool highlightScript) {
+int QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content,
+                                              bool highlightScript, bool collapsed) {
     int blockId = m_nextBlockId++;
     CollapsibleBlock block;
     block.title = title;
     block.content = content;
     block.highlightScript = highlightScript;
     block.copyUrl = registerCopyLink(content);
-    block.collapsed = true;
+    block.collapsed = collapsed;
     m_collapsibleBlocks.insert(blockId, block);
 
     appendTranscript([this, blockId] { return buildCollapsibleHtml(blockId); });
+    return blockId;
 }
 
 void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
@@ -866,6 +912,7 @@ void QAgentPanelWidget::onCancelScriptClicked() {
     }
 
     QString toolCallId = m_pendingToolCall->call.id;
+    collapseActiveScriptBlock();
     m_pendingToolCall.reset();
     m_toolCallBar->setVisible(false);
 
@@ -887,6 +934,7 @@ void QAgentPanelWidget::onScriptFinished(bool success, const QString &log) {
     if (!m_pendingToolCall) return;
 
     QString toolCallId = m_pendingToolCall->call.id;
+    collapseActiveScriptBlock();
     m_pendingToolCall.reset();
     m_toolCallBar->setVisible(false);
 
@@ -1900,6 +1948,7 @@ void QAgentPanelWidget::showStreamingChunk(const QString &chunk) {
 // ---------------------------------------------------------------------------
 
 void QAgentPanelWidget::cancelActiveWork() {
+    collapseActiveScriptBlock();
     // Drop the pending call before stopping the runner: it emits finished
     // synchronously and would otherwise send a result to the provider.
     m_pendingToolCall.reset();
