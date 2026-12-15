@@ -78,7 +78,8 @@ void AnthropicProvider::sendToolResult(const ToolResult &result) {
     userMsg["content"] = QJsonArray{toolResultBlock};
     m_conversationHistory.append(userMsg);
 
-    sendRequest();
+    if (result.continueTurn)
+        sendRequest();
 }
 
 void AnthropicProvider::clearHistory() {

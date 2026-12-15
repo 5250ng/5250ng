@@ -644,6 +644,48 @@ class TestLocalAiProvider : public QObject {
         QCOMPARE(messages.at(2).toObject().value("tool_call_id").toString(), dispatchedId);
     }
 
+    void cancelledApprovalIsRecordedWithoutStartingAnotherRequest() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const auto textReply = server.response.body;
+        server.response.body = R"({
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {"role":"assistant", "tool_calls":[{
+                    "id":"approval_1", "type":"function",
+                    "function":{"name":"request_approval","arguments":"{}"}
+                }]}
+            }]
+        })";
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("test-model");
+        QSignalSpy calls(&provider, &agent::Provider::toolCallReceived);
+        QSignalSpy responses(&provider, &agent::Provider::responseReceived);
+        provider.sendMessage("Plan a change", {});
+        QTRY_COMPARE(calls.size(), 1);
+        const auto call = qvariant_cast<agent::ToolCall>(calls.constFirst().constFirst());
+        QCOMPARE(call.id, QString("approval_1"));
+
+        server.response.body = textReply;
+        const QString decision = QString::fromLatin1(R"({"approved":false,"reason":"cancelled"})");
+        provider.sendToolResult({call.id, true, decision, false});
+        provider.cancel();
+        QTest::qWait(100);
+        QCOMPARE(server.requests.size(), 1);
+        QCOMPARE(responses.size(), 0);
+
+        provider.sendMessage("New request", {});
+        QTRY_COMPARE(responses.size(), 1);
+        QCOMPARE(server.requests.size(), 2);
+        const auto request = QJsonDocument::fromJson(server.requests.constLast().body).object();
+        const auto messages = request.value("messages").toArray();
+        QCOMPARE(messages.size(), 4);
+        QCOMPARE(messages.at(2).toObject().value("role").toString(), QString("tool"));
+        QCOMPARE(messages.at(2).toObject().value("tool_call_id").toString(), call.id);
+        QCOMPARE(messages.at(2).toObject().value("content").toString(), decision);
+        QCOMPARE(messages.at(3).toObject().value("content").toString(), QString("New request"));
+    }
+
     void retiringOAuthStopsRefreshWithoutClearingItsActiveAccessToken() {
         QTcpServer tokenEndpoint;
         QVERIFY(tokenEndpoint.listen(QHostAddress::LocalHost));

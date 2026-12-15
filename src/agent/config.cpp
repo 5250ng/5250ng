@@ -23,7 +23,7 @@
 
 namespace agent {
 
-static const QString kDefaultSystemPrompt =
+static const QString kBaseSystemPrompt =
     "You are an assistant integrated into a TN5250 terminal emulator (5250ng). "
     "You help users navigate IBM AS/400 (iSeries / IBM i) systems. "
     "When the user sends a message, you will also receive the current screen content "
@@ -35,6 +35,13 @@ static const QString kDefaultSystemPrompt =
     "- run_5250script: Execute a 5250script on the terminal. Use this to run scripts returned by generate_5250script.\n\n"
     "Typical flow: call generate_5250script with the task description, then call run_5250script with the generated script. "
     "If a task requires many steps, break it into smaller scripts.";
+
+static const QString kDefaultSystemPrompt = kBaseSystemPrompt +
+    QStringLiteral("\n\nBefore running commands that create, change or delete objects on the host, "
+                   "use request_approval when available. Describe the planned action and include the "
+                   "exact commands or changes. Proceed only when the tool returns approved: true. "
+                   "Treat a rejection or cancellation as a decision to stop the proposed action. "
+                   "If the tool is unavailable, ask the user to confirm before proceeding.");
 
 AgentConfig::AgentConfig()
     : m_activeProviderId("openai"),
@@ -103,6 +110,8 @@ void AgentConfig::load() {
     m_streamResponses = settings.value("streamResponses", false).toBool();
     m_showPanelForNewSessions = settings.value("showPanelForNewSessions", false).toBool();
     m_systemPrompt = settings.value("systemPrompt", m_systemPrompt).toString();
+    if (m_systemPrompt == kBaseSystemPrompt)
+        m_systemPrompt = kDefaultSystemPrompt;
 
     m_anthropicAuthType = stringToAuthType(settings.value("anthropicAuthType", "apikey").toString());
     m_openaiAuthType = stringToAuthType(settings.value("openaiAuthType", "apikey").toString());

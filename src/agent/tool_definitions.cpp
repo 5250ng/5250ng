@@ -32,6 +32,7 @@ static const QList<ToolDefinition> kProviderTools = {
     {kToolReadLine, kToolReadLineDescription, toolReadLineSchema},
     {kToolReadRegion, kToolReadRegionDescription, toolReadRegionSchema},
     {kToolReadScreen, kToolReadScreenDescription, toolReadScreenSchema},
+    {kToolRequestApproval, kToolRequestApprovalDescription, toolRequestApprovalSchema},
     {kToolRunScript, kToolRunScriptDescription, toolRunScriptSchema},
     {kToolSendKeys, kToolSendKeysDescription, toolSendKeysSchema},
     {kToolSetCursorPosition, kToolSetCursorPositionDescription, toolSetCursorPositionSchema},

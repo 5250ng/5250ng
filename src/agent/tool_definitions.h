@@ -79,6 +79,26 @@ inline QJsonObject toolGenerateScriptSchema() {
     return schema;
 }
 
+inline const QString kToolRequestApproval = QStringLiteral("request_approval");
+
+inline const QString kToolRequestApprovalDescription = QStringLiteral(
+    "Ask the user to approve a consequential action before doing it. "
+    "Describe the action and why it is needed, and include the exact planned commands or changes. "
+    "Wait for the result and proceed only if approved is true.");
+
+inline QJsonObject toolRequestApprovalSchema() {
+    return {
+        {"type", "object"},
+        {"properties", QJsonObject{
+            {"summary", QJsonObject{{"type", "string"}, {"description", "What you plan to do and why"}}},
+            {"details", QJsonObject{{"type", "string"}, {"description", "Exact commands or changes"}}},
+            {"approve_label", QJsonObject{{"type", "string"}, {"description", "Optional text to display beside Approve"}}},
+            {"reject_label", QJsonObject{{"type", "string"}, {"description", "Optional text to display beside Reject"}}},
+        }},
+        {"required", QJsonArray{"summary"}},
+    };
+}
+
 // ---------------------------------------------------------------------------
 // read_file — read a file from the local filesystem
 // ---------------------------------------------------------------------------
