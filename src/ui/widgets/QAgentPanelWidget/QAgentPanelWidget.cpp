@@ -780,7 +780,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         const QString header = QStringLiteral(
             "<table width='100%' cellpadding='6' cellspacing='0' bgcolor='%1'>"
             "<tr><td style='border-left:3px solid %2;'>"
-            "<a href='toggle:%3' style='color:%2; text-decoration:none;'><b>%4</b></a></td>%5</tr>")
+            "<a name='agent-block-%3' style='color:%2;'><b>%4</b></a></td>%5</tr>")
             .arg(codeBg, labelClr, QString::number(blockId), block.title.toHtmlEscaped(),
                  block.content.isEmpty() ? QString() :
                  QStringLiteral("<td width='28' align='right'>%1</td>"
@@ -838,13 +838,15 @@ void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
     // Find the anchor in the document, locate its enclosing table, and
     // replace the entire table with the new collapsed/expanded HTML.
     QTextDocument *doc = m_chatHistory->document();
-    QString anchorTarget = QStringLiteral("toggle:%1").arg(blockId);
+    const QString anchorTarget = QStringLiteral("toggle:%1").arg(blockId);
+    const QString anchorName = QStringLiteral("agent-block-%1").arg(blockId);
 
     QTextBlock textBlock = doc->begin();
     while (textBlock.isValid()) {
         for (auto fragIt = textBlock.begin(); !fragIt.atEnd(); ++fragIt) {
             QTextFragment fragment = fragIt.fragment();
-            if (fragment.charFormat().anchorHref() == anchorTarget) {
+            const auto format = fragment.charFormat();
+            if (format.anchorHref() == anchorTarget || format.anchorNames().contains(anchorName)) {
                 QTextCursor cursor(textBlock);
                 QTextTable *table = cursor.currentTable();
                 if (!table) { textBlock = textBlock.next(); continue; }
