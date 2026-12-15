@@ -16,8 +16,42 @@
 
 #include "../main_window.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QCloseEvent>
+#include <QLabel>
+#include <QtUiStyle/TitleBar.h>
+#include <QShortcut>
 #include <QTabBar>
+#include <QVBoxLayout>
+#include <functional>
+#include <utility>
 #include <QToolButton>
+
+namespace {
+
+class DetachedAgentWindow : public qt_ui_style::BaseFramelessWindow {
+  public:
+    DetachedAgentWindow(QWidget *parent, std::function<void()> attach)
+        : BaseFramelessWindow(parent), m_attach(std::move(attach)) {
+        setWindowFlag(Qt::Window);
+        setAttribute(Qt::WA_QuitOnClose, false);
+        setMinimumSize(360, 480);
+        if (auto *title = titleBar()->findChild<QLabel *>(QStringLiteral("qtUiStyleTitleLabel")))
+            title->setTextFormat(Qt::PlainText);
+        auto *closeShortcut = new QShortcut(QKeySequence::Close, this);
+        connect(closeShortcut, &QShortcut::activated, this, &QWidget::close);
+    }
+
+  protected:
+    void closeEvent(QCloseEvent *event) override {
+        m_attach();
+        BaseFramelessWindow::closeEvent(event);
+    }
+
+  private:
+    std::function<void()> m_attach;
+};
+
+} // namespace
 
 void MainWindow::onToggleAgentPanel() {
     if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
@@ -31,9 +65,9 @@ void MainWindow::onToggleAgentPanel() {
     setAgentPanelVisible(s, show);
     persistViewOption(&session::SessionViewOptions::agentPanelVisible, show);
     if (show) {
-        if (s->agentPanelDetached) {
-            s->agentPanel->raise();
-            s->agentPanel->activateWindow();
+        if (s->detachedAgentWindow) {
+            s->detachedAgentWindow->raise();
+            s->detachedAgentWindow->activateWindow();
         }
         s->agentPanel->focusPanel();
     }
@@ -43,7 +77,9 @@ void MainWindow::onToggleAgentPanel() {
 
 void MainWindow::setAgentPanelVisible(Session *session, bool visible) {
     session->agentPanel->setVisible(visible);
-    const bool dockVisible = visible && !session->agentPanelDetached;
+    if (session->detachedAgentWindow)
+        session->detachedAgentWindow->setVisible(visible);
+    const bool dockVisible = visible && !session->detachedAgentWindow;
     session->splitter->setHandleWidth(dockVisible ? 4 : 0);
     if (dockVisible) {
         // The splitter may not have been laid out when a session first opens.
@@ -61,25 +97,27 @@ MainWindow::Session *MainWindow::sessionForAgentPanel(ui::widgets::QAgentPanelWi
 
 void MainWindow::detachAgentPanel(ui::widgets::QAgentPanelWidget *panel, bool detached) {
     auto *session = sessionForAgentPanel(panel);
-    if (!session || session->agentPanelDetached == detached)
+    if (!session || bool(session->detachedAgentWindow) == detached)
         return;
 
-    const QSize panelSize = panel->size();
-    session->agentPanelDetached = detached;
     if (detached) {
-        panel->setParent(this, Qt::Window);
-        panel->setAttribute(Qt::WA_QuitOnClose, false);
+        const QSize panelSize = panel->size();
+        auto *window = new DetachedAgentWindow(this, [this, panel] { detachAgentPanel(panel, false); });
+        session->detachedAgentWindow = window;
+        window->contentLayout()->addWidget(panel);
         updateDetachedAgentTitle(session);
-        panel->resize(panelSize.expandedTo(QSize(360, 480)));
+        window->resize(panelSize.expandedTo(window->minimumSize()));
     } else {
-        panel->setParent(session->splitter, Qt::Widget);
+        const auto window = std::exchange(session->detachedAgentWindow, nullptr);
         session->splitter->addWidget(panel);
+        window->hide();
+        window->deleteLater();
     }
     panel->setDetached(detached);
     setAgentPanelVisible(session, true);
     if (detached) {
-        panel->raise();
-        panel->activateWindow();
+        session->detachedAgentWindow->raise();
+        session->detachedAgentWindow->activateWindow();
     }
     panel->focusPanel();
     if (m_agentPanelAction && m_sessions.value(m_activeIndex) == session)
@@ -87,11 +125,11 @@ void MainWindow::detachAgentPanel(ui::widgets::QAgentPanelWidget *panel, bool de
 }
 
 void MainWindow::updateDetachedAgentTitle(Session *session) {
-    if (!session || !session->agentPanelDetached)
+    if (!session || !session->detachedAgentWindow)
         return;
     const int index = m_tabWidget->indexOf(session->container);
     if (index >= 0)
-        session->agentPanel->setWindowTitle(tr("Agent: %1").arg(m_tabWidget->tabText(index)));
+        session->detachedAgentWindow->setWindowTitle(tr("Agent: %1").arg(m_tabWidget->tabText(index)));
 }
 
 static void revealSessionTab(QTabBar *bar, int index) {
@@ -129,7 +167,7 @@ static void revealSessionTab(QTabBar *bar, int index) {
 
 void MainWindow::showAgentPanelSession(ui::widgets::QAgentPanelWidget *panel) {
     const auto *session = sessionForAgentPanel(panel);
-    if (!session || !session->agentPanelDetached)
+    if (!session || !session->detachedAgentWindow)
         return;
     if (isMinimized())
         setWindowState(windowState() & ~Qt::WindowMinimized);
@@ -142,6 +180,7 @@ void MainWindow::showAgentPanelSession(ui::widgets::QAgentPanelWidget *panel) {
     const int index = m_tabWidget->indexOf(page);
     if (index < 0)
         return;
+    m_tabWidget->setCurrentIndex(index);
     revealSessionTab(bar, index);
     const auto generation = ++m_agentTabBlink;
     auto data = bar->tabData(index).toMap();

@@ -28,6 +28,9 @@
 #include <QFile>
 #include <QInputDialog>
 #include <QJsonDocument>
+#include <QLabel>
+#include <QPushButton>
+#include <QtUiStyle/TitleBar.h>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
@@ -302,9 +305,20 @@ class TestReconnectKeepsTab : public QObject {
         QTest::keyClick(input, Qt::Key_Return);
         QVERIFY(!input->isEnabled());
         detach->click();
-        QVERIFY(panel->isWindow());
+        QPointer<qt_ui_style::BaseFramelessWindow> detached =
+            qobject_cast<qt_ui_style::BaseFramelessWindow *>(panel->window());
+        QVERIFY(detached && detached != &window);
+        QVERIFY(detached->isWindow() && detached->windowFlags().testFlag(Qt::FramelessWindowHint));
+        QCOMPARE(detached->minimumSize(), QSize(360, 480));
         QVERIFY(panel->isVisible());
-        QCOMPARE(panel->windowTitle(), QString("Agent: %1").arg(tabs->tabText(0)));
+        auto *title = detached->titleBar()->findChild<QLabel *>("qtUiStyleTitleLabel");
+        QVERIFY(title);
+        QCOMPARE(title->textFormat(), Qt::PlainText);
+        QCOMPARE(title->text(), QString("Agent: %1").arg(tabs->tabText(0)));
+        auto *minimize = detached->titleBar()->findChild<QPushButton *>("qtUiStyleMinimizeButton");
+        auto *maximize = detached->titleBar()->findChild<QPushButton *>("qtUiStyleMaximizeButton");
+        auto *close = detached->titleBar()->findChild<QPushButton *>("qtUiStyleCloseButton");
+        QVERIFY(minimize && maximize && close);
         QVERIFY(!page->findChild<Panel *>());
         auto *stop = qobject_cast<QPushButton *>(panel->focusWidget());
         QVERIFY(stop && stop->text() == "Stop");
@@ -323,23 +337,41 @@ class TestReconnectKeepsTab : public QObject {
         QVERIFY(showSession && showSession->isVisible());
         showSession->click();
         QVERIFY(tabs->tabBar()->tabData(0).toMap().value("agentBlink").toBool());
-        QCOMPARE(tabs->currentIndex(), 1);
+        QCOMPARE(tabs->currentIndex(), 0);
         QTRY_VERIFY(!tabs->tabBar()->tabData(0).toMap().contains("agentBlink"));
 
-        tabs->setCurrentIndex(0);
+        QTimer::singleShot(0, [] {
+            if (auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                dialog->setTextValue("<b>Renamed panel session</b>");
+                dialog->accept();
+            }
+        });
+        QVERIFY(QMetaObject::invokeMethod(&window, "onRenameTabRequested", Q_ARG(int, 0)));
+        QCOMPARE(title->text(), QString("Agent: <b>Renamed panel session</b>"));
         QVERIFY(QMetaObject::invokeMethod(&window, "onReconnect"));
         QTRY_COMPARE_WITH_TIMEOUT(connections, 3, 15000);
-        QVERIFY(panel && panel->isVisible() && panel->isWindow());
+        QVERIFY(detached && panel && panel->isVisible());
+        QCOMPARE(panel->window(), detached.data());
         QCOMPARE(input->toPlainText(), QString("Draft text"));
         QVERIFY(transcript->toPlainText().contains("Previous reply"));
+        QCOMPARE(title->text(), QString("Agent: <b>Renamed panel session</b>"));
 
-        panel->close();
-        QVERIFY(!panel->isWindow());
+        close->click();
+        QTRY_VERIFY(!detached);
         QCOMPARE(tabs->widget(0)->findChild<Panel *>(), panel.data());
         detach->click();
-        QVERIFY(panel->isWindow());
+        detached = qobject_cast<qt_ui_style::BaseFramelessWindow *>(panel->window());
+        QVERIFY(detached && detached != &window);
+        QTRY_VERIFY(detached->isActiveWindow());
+        QTest::keySequence(input, QKeySequence(QKeySequence::Close));
+        QTRY_VERIFY(!detached);
+        QCOMPARE(tabs->widget(0)->findChild<Panel *>(), panel.data());
+
+        detach->click();
+        detached = qobject_cast<qt_ui_style::BaseFramelessWindow *>(panel->window());
+        QVERIFY(detached && detached != &window);
         QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0)));
-        QTRY_VERIFY(!panel);
+        QTRY_VERIFY(!detached && !panel);
         QCOMPARE(tabs->count(), 1);
     }
 

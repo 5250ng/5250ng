@@ -82,9 +82,9 @@ void MainWindow::onCloseTabRequested(int index) {
     s->kbdStateLabel = nullptr;
     s->systemNameLabel = nullptr;
     s->historyLabel = nullptr;
-    if (s->agentPanelDetached && s->agentPanel) {
-        s->agentPanel->hide();
-        s->agentPanel->deleteLater();
+    if (s->detachedAgentWindow) {
+        s->detachedAgentWindow->hide();
+        s->detachedAgentWindow->deleteLater();
     }
     s->agentPanel = nullptr;
     s->terminalContainer = nullptr;

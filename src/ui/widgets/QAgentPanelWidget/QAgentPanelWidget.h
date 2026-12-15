@@ -67,7 +67,6 @@ class QAgentPanelWidget : public QWidget {
 
   protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
-    void closeEvent(QCloseEvent *event) override;
 
   private:
     void setInputEnabled(bool enabled);

@@ -55,9 +55,10 @@ void MainWindow::onReconnect() {
     if (auto *panel = s->agentPanel) {
         reopen.agentPanel = panel;
         reopen.agentPanelVisible = !panel->isHidden();
-        reopen.agentPanelDetached = s->agentPanelDetached;
+        reopen.detachedAgentWindow = s->detachedAgentWindow;
+        s->detachedAgentWindow.clear();
         panel->prepareForReconnect();
-        if (!reopen.agentPanelDetached) {
+        if (!reopen.detachedAgentWindow) {
             panel->hide();
             panel->setParent(this);
         }
@@ -72,7 +73,9 @@ void MainWindow::onReconnect() {
     m_reopenTabOnce = reopen;
     connectToServer(config, mcpSessionId);
     if (reopen.agentPanel && !sessionForAgentPanel(reopen.agentPanel)) {
-        reopen.agentPanel->hide();
-        reopen.agentPanel->deleteLater();
+        QWidget *orphan = reopen.detachedAgentWindow ? static_cast<QWidget *>(reopen.detachedAgentWindow.data())
+                                                     : reopen.agentPanel.data();
+        orphan->hide();
+        orphan->deleteLater();
     }
 }

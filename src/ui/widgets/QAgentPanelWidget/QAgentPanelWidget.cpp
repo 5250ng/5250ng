@@ -34,7 +34,6 @@
 #include <algorithm>
 #include <QApplication>
 #include <QClipboard>
-#include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
@@ -281,15 +280,6 @@ void QAgentPanelWidget::focusPanel() {
     QWidget *target = m_inputField->isEnabled()
         ? static_cast<QWidget *>(m_inputField) : m_stopButton;
     target->setFocus();
-}
-
-void QAgentPanelWidget::closeEvent(QCloseEvent *event) {
-    if (!m_detached) {
-        QWidget::closeEvent(event);
-        return;
-    }
-    event->ignore();
-    emit detachRequested(false);
 }
 
 // ---------------------------------------------------------------------------
