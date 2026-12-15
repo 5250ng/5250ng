@@ -76,6 +76,30 @@ class TestLocalAiProvider : public QObject {
     Q_OBJECT
 
   private slots:
+    void rejectsGeneratedScriptsWithInvalidCursorCoordinates() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.response.body = R"({"choices":[{"finish_reason":"stop","message":{"content":"WAIT 5\nMOVE CURSOR AT 18 8"}}]})";
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("test-model");
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(provider);
+        QSignalSpy generated(&generator, &agent::ScriptGeneratorSubagent::scriptGenerated);
+        QSignalSpy errors(&generator, &agent::ScriptGeneratorSubagent::generationError);
+        generator.generate("Go to row 18, column 8", {});
+        QTRY_COMPARE(errors.size(), 1);
+        QCOMPARE(generated.size(), 0);
+        const auto error = errors.first().first().toString();
+        QVERIFY(error.contains("Line 2"));
+        QVERIFY(error.contains("(row,col)"));
+
+        server.response.body = R"json({"choices":[{"finish_reason":"stop","message":{"content":"MOVE CURSOR AT (18, 8)"}}]})json";
+        generator.generate("Go to row 18, column 8", {});
+        QTRY_COMPARE(generated.size(), 1);
+        QCOMPARE(generated.first().first().toString(), QString("MOVE CURSOR AT (18, 8)"));
+        QCOMPARE(errors.size(), 1);
+    }
+
     void initTestCase() {
         QVERIFY(m_settings.isValid());
         QCoreApplication::setOrganizationName("5250ng Tests");
