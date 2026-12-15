@@ -201,6 +201,9 @@ class McpTabStyle : public QProxyStyle {
             }
         }
 
+        if (data.value("agentBlink").toBool())
+            bgColor = lerpColor(bgColor, tabOpt->palette.color(QPalette::Highlight), 0.65);
+
         // --- Build rounded path (top corners only) ---
         const qreal radius = 2.0;
         QPainterPath path;
@@ -653,12 +656,19 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     if (!session->mcpControlled) {
         if (reopened && reopened->agentPanel) {
             session->agentPanel = reopened->agentPanel;
-            session->splitter->addWidget(session->agentPanel);
+            session->agentPanelDetached = reopened->agentPanelDetached;
+            if (!session->agentPanelDetached)
+                session->splitter->addWidget(session->agentPanel);
             setAgentPanelVisible(session, reopened->agentPanelVisible);
         } else {
             auto &cfg = agent::AgentConfig::instance();
             cfg.load();
-            session->agentPanel = new ui::widgets::QAgentPanelWidget(session->splitter);
+            auto *panel = new ui::widgets::QAgentPanelWidget(session->splitter);
+            session->agentPanel = panel;
+            connect(panel, &ui::widgets::QAgentPanelWidget::detachRequested, this,
+                    [this, panel](bool detached) { detachAgentPanel(panel, detached); });
+            connect(panel, &ui::widgets::QAgentPanelWidget::showSessionRequested, this,
+                    [this, panel] { showAgentPanelSession(panel); });
             setAgentPanelVisible(session, !config.isReplay() &&
                 viewOptions.agentPanelVisible.value_or(cfg.showPanelForNewSessions()));
             session->agentPanel->setProvider(
