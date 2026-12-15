@@ -54,6 +54,7 @@
 #include <QStyle>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextDocumentFragment>
 #include <QUuid>
 #include <utility>
 
@@ -167,6 +168,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     // --- Chat history ---
     m_chatHistory = new QTextBrowser(this);
     m_chatHistory->setReadOnly(true);
+    m_chatHistory->installEventFilter(this);
     m_chatHistory->setOpenLinks(false);
     m_chatHistory->setOpenExternalLinks(false);
     m_chatHistory->setAccessibleName("Agent transcript");
@@ -288,6 +290,24 @@ void QAgentPanelWidget::closeEvent(QCloseEvent *event) {
 // ---------------------------------------------------------------------------
 
 bool QAgentPanelWidget::eventFilter(QObject *obj, QEvent *event) {
+    if (obj == m_chatHistory &&
+        (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        const bool copy = key->matches(QKeySequence::Copy);
+        const bool selectAll = key->matches(QKeySequence::SelectAll);
+        if (copy || selectAll) {
+            key->accept();
+            if (event->type() == QEvent::KeyPress) {
+                if (selectAll) {
+                    m_chatHistory->selectAll();
+                } else if (const auto cursor = m_chatHistory->textCursor(); cursor.hasSelection()) {
+                    QApplication::clipboard()->setText(QTextDocumentFragment(cursor).toPlainText());
+                }
+            }
+            return true;
+        }
+    }
+
     if (obj == m_inputField && event->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(event);
         if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
