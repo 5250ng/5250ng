@@ -21,7 +21,9 @@
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QClipboard>
 #include <QJsonDocument>
+#include <QShortcut>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollBar>
@@ -138,6 +140,41 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript.contains("An earlier reply"));
         QVERIFY(transcript.contains("Run a sample wait"));
         QVERIFY(transcript.contains("Stopped"));
+    }
+
+    void editShortcutsUseTheFocusedTranscript() {
+        QWidget window;
+        QVBoxLayout layout(&window);
+        QWidget terminal;
+        terminal.setFocusPolicy(Qt::StrongFocus);
+        ui::widgets::QAgentPanelWidget panel;
+        layout.addWidget(&terminal);
+        layout.addWidget(&panel);
+        panel.appendAssistantMessage("Select this transcript.");
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+
+        const QKeySequence copy(QKeySequence::Copy);
+        const QKeySequence selectAll(QKeySequence::SelectAll);
+        QShortcut windowCopy(copy, &window);
+        QShortcut windowSelectAll(selectAll, &window);
+        QSignalSpy copiedFromWindow(&windowCopy, &QShortcut::activated);
+        QSignalSpy selectedInWindow(&windowSelectAll, &QShortcut::activated);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        transcript->setFocus();
+        QTRY_VERIFY(transcript->hasFocus());
+
+        QTest::keySequence(transcript, selectAll);
+        QVERIFY(transcript->textCursor().hasSelection());
+        QCOMPARE(selectedInWindow.size(), 0);
+        QTest::keySequence(transcript, copy);
+        QCOMPARE(QApplication::clipboard()->text(), transcript->toPlainText());
+        QCOMPARE(copiedFromWindow.size(), 0);
+
+        terminal.setFocus();
+        QTest::keySequence(&terminal, copy);
+        QCOMPARE(copiedFromWindow.size(), 1);
     }
 
     void streamedTextIsReplacedByOneCompleteReply() {
