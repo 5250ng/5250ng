@@ -51,6 +51,17 @@
 
 ### Linux (Ubuntu / Debian)
 
+The Linux release archives target Ubuntu 24.04 LTS on x64 and arm64. On
+Ubuntu 24.04, install the runtime dependencies before extracting and running
+the archive for your architecture.
+
+```bash
+sudo apt install libicu74 libssl3t64 libqt6network6t64 libqt6printsupport6t64 qt6-qpa-plugins
+```
+
+The v1.3.0 Linux x64 archive requires newer ICU and Qt libraries. If it fails
+to start on Ubuntu 24.04, build from source using the steps below.
+
 ```bash
 git clone --recurse-submodules https://github.com/5250ng/5250ng.git
 cd 5250ng

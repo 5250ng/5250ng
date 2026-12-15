@@ -12,6 +12,7 @@
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
+#include <QLineEdit>
 #include <QLabel>
 #include <QPushButton>
 #include <QSlider>
@@ -167,8 +168,9 @@ class TestPcapReplayControls : public QObject {
         QCOMPARE(window.findChildren<QFileDialog *>().size(), 1);
         auto *picker = window.findChild<QFileDialog *>();
         QVERIFY(picker);
-        picker->setDirectory(directory.path());
-        picker->selectFile(QStringLiteral("streams.pcap"));
+        auto *fileName = picker->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+        QVERIFY(fileName);
+        fileName->setText(path);
         QTRY_COMPARE(picker->selectedFiles(), QStringList{path});
         auto *fileButtons = picker->findChild<QDialogButtonBox *>();
         QVERIFY(fileButtons && fileButtons->button(QDialogButtonBox::Open));

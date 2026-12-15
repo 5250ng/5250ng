@@ -1176,8 +1176,9 @@ bool Q5250ScreenWidget::checkMandatoryEnter(uint8_t aidByte) {
     if (aidSendsNoFieldData(m_cmdKeyMask, aidByte))
         return true;
 
+    const auto fields = m_screenBuffer->fields();
     const ScreenBuffer::Field *first = nullptr;
-    for (const auto &field : m_screenBuffer->fields()) {
+    for (const auto &field : fields) {
         if (field.length <= 0 || !field.mandatoryEnter || field.modified
             || field.protected_field || field.bypass)
             continue;
