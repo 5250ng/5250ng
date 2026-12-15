@@ -54,6 +54,7 @@
 #include <QStyle>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextList>
 #include <QTextDocumentFragment>
 #include <QUuid>
 #include <utility>
@@ -173,6 +174,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     // --- Chat history ---
     m_chatHistory = new QTextBrowser(this);
     m_chatHistory->setReadOnly(true);
+    m_chatHistory->document()->setIndentWidth(20);
     m_chatHistory->installEventFilter(this);
     m_chatHistory->setOpenLinks(false);
     m_chatHistory->setOpenExternalLinks(false);
@@ -600,6 +602,7 @@ void QAgentPanelWidget::rebuildTranscript() {
     cursor.setPosition(qMin(anchor, last));
     cursor.setPosition(qMin(position, last), QTextCursor::KeepAnchor);
     m_chatHistory->setTextCursor(cursor);
+    updateOrderedListMargins();
 }
 
 void QAgentPanelWidget::appendUserMessage(const QString &text) {
@@ -638,6 +641,36 @@ void QAgentPanelWidget::appendAssistantMessage(const QString &text) {
         });
         return QStringLiteral("<div style='text-align:justify;'>%1</div>").arg(body);
     });
+    updateOrderedListMargins();
+}
+
+void QAgentPanelWidget::updateOrderedListMargins() {
+    auto *document = m_chatHistory->document();
+    QHash<QTextList *, qreal> margins;
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        auto *list = block.textList();
+        if (!list || list->format().style() > QTextListFormat::ListDecimal)
+            continue;
+        const QFont font = block.charFormat().font().resolve(document->defaultFont());
+        const QFontMetricsF metrics(font);
+        const qreal markerWidth = metrics.horizontalAdvance(list->itemText(block) + QLatin1Char(' '));
+        const qreal room = document->documentMargin() + document->indentWidth() * list->format().indent();
+        auto &margin = margins[list];
+        margin = qMax(margin, qreal(qCeil(markerWidth - room)));
+    }
+
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
+    for (auto it = margins.cbegin(); it != margins.cend(); ++it) {
+        auto *list = it.key();
+        for (int i = 0; i < list->count(); ++i) {
+            const auto block = list->item(i);
+            auto format = block.blockFormat();
+            if (format.leftMargin() != it.value()) {
+                format.setLeftMargin(it.value());
+                QTextCursor(block).setBlockFormat(format);
+            }
+        }
+    }
 }
 
 void QAgentPanelWidget::appendError(const QString &text) {
@@ -1988,6 +2021,7 @@ void QAgentPanelWidget::adjustFontSize(int delta) {
     setFont(f);
     m_chatHistory->setFont(f);
     m_inputField->setFont(f);
+    updateOrderedListMargins();
 }
 
 } // namespace ui::widgets

@@ -93,6 +93,7 @@ class QAgentPanelWidget : public QWidget {
     void appendTranscript(std::function<QString()> render);
     void appendToolStatus(const QString &label, const QString &detailHtml = {});
     void rebuildTranscript();
+    void updateOrderedListMargins();
     void onReadFileToolCall(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
     void requestFileReadOrList(const agent::ToolCall &call, bool directory);
