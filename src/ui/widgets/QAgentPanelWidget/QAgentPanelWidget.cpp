@@ -244,12 +244,33 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
 // ---------------------------------------------------------------------------
 
 bool QAgentPanelWidget::eventFilter(QObject *obj, QEvent *event) {
-    if (obj == m_inputField && event->type() == QEvent::KeyPress) {
+    if (obj == m_inputField && m_inputField->isEnabled() && event->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(event);
         if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
             && !(ke->modifiers() & Qt::ShiftModifier)) {
             submitMessage();
             return true;
+        }
+        if ((ke->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier &&
+            (ke->key() == Qt::Key_Up || ke->key() == Qt::Key_Down)) {
+            const bool previous = ke->key() == Qt::Key_Up;
+            auto cursor = m_inputField->textCursor();
+            if (!cursor.movePosition(previous ? QTextCursor::Up : QTextCursor::Down)) {
+                const auto count = m_inputHistory.size();
+                if (previous && m_inputHistoryIndex > 0) {
+                    if (m_inputHistoryIndex == count)
+                        m_inputDraft = m_inputField->toPlainText();
+                    --m_inputHistoryIndex;
+                } else if (!previous && m_inputHistoryIndex < count) {
+                    ++m_inputHistoryIndex;
+                } else {
+                    return QWidget::eventFilter(obj, event);
+                }
+                m_inputField->setPlainText(m_inputHistoryIndex < count
+                    ? m_inputHistory.at(m_inputHistoryIndex) : m_inputDraft);
+                m_inputField->moveCursor(QTextCursor::End);
+                return true;
+            }
         }
     }
     return QWidget::eventFilter(obj, event);
@@ -264,6 +285,11 @@ void QAgentPanelWidget::submitMessage() {
 
     QString text = m_inputField->toPlainText().trimmed();
     if (text.isEmpty()) return;
+
+    if (m_inputHistory.isEmpty() || m_inputHistory.constLast() != text)
+        m_inputHistory.append(text);
+    m_inputHistoryIndex = m_inputHistory.size();
+    m_inputDraft.clear();
 
     appendUserMessage(text);
     m_inputField->clear();
