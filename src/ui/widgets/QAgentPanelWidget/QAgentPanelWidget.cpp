@@ -199,7 +199,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
         "QPushButton:disabled { background-color: #555; color: #999; }");
     toolBarLayout->addWidget(m_acceptButton);
 
-    m_cancelButton = new QPushButton("Cancel", m_toolCallBar);
+    m_cancelButton = new QPushButton(tr("Cancel"), m_toolCallBar);
     m_cancelButton->setStyleSheet(
         "QPushButton { padding: 6px 16px; }");
     toolBarLayout->addWidget(m_cancelButton);
@@ -215,7 +215,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     inputWrapperLayout->setSpacing(0);
 
     m_inputField = new QPlainTextEdit(inputWrapper);
-    m_inputField->setPlaceholderText("Type a message... (Enter to send, Shift+Enter for newline)");
+    m_inputField->setPlaceholderText(tr("Type a message... (Enter to send, Shift+Enter for newline)"));
     m_inputField->setMaximumHeight(72);
     m_inputField->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_inputField->installEventFilter(this);
@@ -347,6 +347,12 @@ void QAgentPanelWidget::submitMessage() {
     QString text = m_inputField->toPlainText().trimmed();
     if (text.isEmpty()) return;
 
+    if (approvalPending()) {
+        m_inputField->clear();
+        finishApproval(false, text);
+        return;
+    }
+
     if (m_inputHistory.isEmpty() || m_inputHistory.constLast() != text)
         m_inputHistory.append(text);
     m_inputHistoryIndex = m_inputHistory.size();
@@ -392,6 +398,7 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
         m_provider->deleteLater();
         cancelToolBox(tr("Cancelled when the provider changed."));
         m_pendingToolCall.reset();
+        m_cancelButton->setText(tr("Cancel"));
         m_pendingAuthMessage.reset();
         if (m_scriptRunner && m_scriptRunner->isRunning())
             m_scriptRunner->stop();
@@ -493,9 +500,16 @@ void QAgentPanelWidget::setDisplayWidget(Q5250ScreenWidget *display) {
 }
 
 void QAgentPanelWidget::setTerminalConnected(bool connected) {
-    m_terminalConnected = connected;
+    const bool wasConnected = std::exchange(m_terminalConnected, connected);
     if (connected)
         return;
+    if (approvalPending()) {
+        if (wasConnected) {
+            cancelActiveWork();
+            setInputEnabled(true);
+        }
+        return;
+    }
     const QString reason = tr("The terminal session disconnected.");
     if (m_scriptRunner && m_scriptRunner->isRunning())
         m_scriptRunner->stop(reason);
@@ -508,6 +522,9 @@ void QAgentPanelWidget::prepareForReconnect() {
     const auto scroll = preserveTranscriptScroll(m_chatHistory);
     m_terminalConnected = false;
     m_displayWidget = nullptr;
+
+    if (approvalPending())
+        finishApproval(false, {}, false);
 
     std::optional<QString> pendingToolId;
     if (m_pendingToolCall)
@@ -824,7 +841,8 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
     QString labelClr = tm.color("agent.assistant.label", "#50c878");
 
     const auto &block = it.value();
-    if (block.highlightScript) {
+    const bool approval = !block.approvalSummary.isEmpty();
+    if (block.highlightScript || approval) {
         const QString transcriptText = m_chatHistory->palette().color(QPalette::Text).name();
         const bool dark = QColor(codeBg).lightness() < 128;
         QString bar;
@@ -844,7 +862,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         }
         const auto toggle = block.collapsed ? transcriptIcon("expand", transcriptText, tr("Expand script"))
                                             : transcriptIcon("collapse", transcriptText, tr("Collapse script"));
-        const bool hasScript = !block.content.isEmpty();
+        const bool hasScript = block.highlightScript && !block.content.isEmpty();
         QString headerControl;
         if (hasScript && block.collapsed) {
             const QColor background(codeBg), foreground(codeText);
@@ -875,7 +893,15 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
                      : QString());
         const int columns = hasScript ? 3 : 1;
         const QString row = QStringLiteral("<tr><td colspan='%1' style='border-left:3px solid %2;'>%3</td></tr>");
-        const QString body = hasScript && !block.collapsed
+        const QString summary = approval
+            ? row.arg(QString::number(columns), bar,
+                      block.approvalSummary.toHtmlEscaped().replace('\n', QStringLiteral("<br/>")))
+            : QString();
+        const QString body = approval && !block.content.isEmpty()
+            ? row.arg(QString::number(columns), bar,
+                      QStringLiteral("<p style='font-family:monospace; white-space:pre-wrap;'>%1</p>")
+                          .arg(block.content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"))))
+            : hasScript && !block.collapsed
             ? row.arg(QString::number(columns), bar,
                       QStringLiteral("<span style='color:%1; font-family:monospace; font-size:12px; "
                                      "white-space:pre-wrap;'>%2</span>")
@@ -887,7 +913,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
                         .arg(block.state == ToolBoxState::Failed
                                  ? tm.color("agent.error.text", "#ff6b6b") : transcriptText,
                              block.outcome.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"))));
-        return header + body + outcome + QStringLiteral("</table>");
+        return header + summary + body + outcome + QStringLiteral("</table>");
     }
 
     const QString fullHtml = block.content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
@@ -913,13 +939,15 @@ QString QAgentPanelWidget::registerCopyLink(const QString &text) {
 }
 
 int QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content,
-                                              bool highlightScript, bool collapsed) {
+                                              bool highlightScript, bool collapsed,
+                                              const QString &approvalSummary) {
     int blockId = m_nextBlockId++;
     CollapsibleBlock block;
     block.title = title;
     block.content = content;
     block.highlightScript = highlightScript;
-    if (!content.isEmpty())
+    block.approvalSummary = approvalSummary;
+    if (!content.isEmpty() && approvalSummary.isEmpty())
         block.copyUrl = registerCopyLink(content);
     block.collapsed = collapsed;
     m_collapsibleBlocks.insert(blockId, block);
@@ -1037,6 +1065,11 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         return;
     }
 
+    if (call.name == agent::kToolRequestApproval) {
+        onRequestApprovalToolCall(call);
+        return;
+    }
+
     if (call.name == agent::kToolGenerateScript) {
         onGenerateScriptToolCall(call);
         return;
@@ -1122,6 +1155,78 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         return;
     }
     sendToolResult({call.id, false, QStringLiteral("This tool has no Agent panel handler.")});
+}
+
+bool QAgentPanelWidget::approvalPending() const {
+    return m_pendingToolCall && m_pendingToolCall->call.name == agent::kToolRequestApproval;
+}
+
+void QAgentPanelWidget::onRequestApprovalToolCall(const agent::ToolCall &call) {
+    const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    const QString summary = args.value("summary").toString().trimmed();
+    if (summary.isEmpty()) {
+        sendToolResult({call.id, false, QStringLiteral("Provide a non-empty approval summary.")});
+        return;
+    }
+
+    const auto buttonLabel = [&args](const QString &key, const QString &action) {
+        QString label = args.value(key).toString().simplified();
+        if (label.isEmpty() || label.compare(action, Qt::CaseInsensitive) == 0)
+            return action;
+        // Keep the actual decision visible even when the model supplies a label.
+        return tr("%1 (%2)").arg(action, label.replace('&', QStringLiteral("&&")));
+    };
+    QString details = args.value("details").toString();
+    details.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    details.replace('\r', '\n');
+
+    m_pendingToolCall = PendingToolCall{call};
+    m_activeToolBox = ActiveToolBox{
+        call.id, appendCollapsibleBlock(tr("Approval requested"), details, false, false, summary)};
+
+    QObject::disconnect(m_acceptButton, &QAbstractButton::clicked, nullptr, nullptr);
+    QObject::disconnect(m_cancelButton, &QAbstractButton::clicked, nullptr, nullptr);
+    connect(m_acceptButton, &QPushButton::clicked, this, [this] { finishApproval(true); });
+    connect(m_cancelButton, &QPushButton::clicked, this, [this] { finishApproval(false); });
+    m_acceptButton->setText(buttonLabel("approve_label", tr("Approve")));
+    m_cancelButton->setText(buttonLabel("reject_label", tr("Reject")));
+    m_acceptButton->setEnabled(true);
+    m_cancelButton->setEnabled(true);
+    m_toolCallBar->show();
+    updateInputControls(false);
+}
+
+void QAgentPanelWidget::finishApproval(bool approved, const QString &comment, bool continueTurn) {
+    if (!approvalPending())
+        return;
+
+    const auto pending = std::exchange(m_pendingToolCall, std::nullopt);
+    m_toolCallBar->hide();
+    m_cancelButton->setText(tr("Cancel"));
+
+    QString outcome;
+    QJsonObject decision{{"approved", approved}};
+    if (!continueTurn) {
+        outcome = tr("Cancelled.");
+        decision.insert("reason", QStringLiteral("cancelled"));
+    } else if (approved) {
+        outcome = tr("Approved");
+    } else {
+        outcome = comment.isEmpty() ? tr("Rejected") : tr("Rejected: %1").arg(comment);
+        if (!comment.isEmpty())
+            decision.insert("comment", comment);
+    }
+
+    const auto &id = pending->call.id;
+    finishToolBox(id, approved, outcome);
+    const agent::ToolResult result{
+        id, true, QString::fromUtf8(QJsonDocument(decision).toJson(QJsonDocument::Compact)), continueTurn};
+    if (continueTurn) {
+        setInputEnabled(false);
+        sendToolResult(result);
+    } else if (m_provider) {
+        m_provider->sendToolResult(result);
+    }
 }
 
 void QAgentPanelWidget::onRunScriptToolCall(const agent::ToolCall &call) {
@@ -2068,6 +2173,7 @@ void QAgentPanelWidget::showStreamingChunk(const QString &chunk) {
 // ---------------------------------------------------------------------------
 
 void QAgentPanelWidget::cancelActiveWork() {
+    finishApproval(false, {}, false);
     cancelToolBox(tr("Cancelled."));
     // Drop the pending call before stopping the runner: it emits finished
     // synchronously and would otherwise send a result to the provider.
@@ -2091,6 +2197,8 @@ void QAgentPanelWidget::setInputEnabled(bool enabled) {
             m_providerSettingsApplyQueued = true;
             QMetaObject::invokeMethod(this, [this] {
                 m_providerSettingsApplyQueued = false;
+                if (approvalPending())
+                    return;
                 applyProviderSettings();
                 setInputEnabled(true);
             }, Qt::QueuedConnection);
@@ -2102,18 +2210,22 @@ void QAgentPanelWidget::setInputEnabled(bool enabled) {
 }
 
 void QAgentPanelWidget::updateInputControls(bool enabled) {
-    if (enabled) {
+    const bool awaitingApproval = approvalPending();
+    m_inputField->setPlaceholderText(awaitingApproval
+        ? tr("Type a comment and press Enter to reject the request")
+        : tr("Type a message... (Enter to send, Shift+Enter for newline)"));
+    const bool stopFocused = m_stopButton->hasFocus();
+    m_stopButton->setEnabled(!enabled || awaitingApproval);
+    m_stopShortcut->setEnabled(!enabled || awaitingApproval);
+    if (enabled || awaitingApproval) {
         m_inputField->setEnabled(true);
-        if (m_stopButton->hasFocus())
+        if (stopFocused)
             m_inputField->setFocus();
     } else {
-        m_stopButton->setEnabled(true);
         if (m_inputField->hasFocus())
             m_stopButton->setFocus();
         m_inputField->setEnabled(false);
     }
-    m_stopButton->setEnabled(!enabled);
-    m_stopShortcut->setEnabled(!enabled);
 }
 
 void QAgentPanelWidget::adjustFontSize(int delta) {

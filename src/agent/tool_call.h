@@ -81,6 +81,7 @@ struct ToolResult {
     QString toolCallId;
     bool success;
     QString output; // log messages, error text, etc.
+    bool continueTurn = true; // Keep the result in history without a new request when false.
 };
 
 } // namespace agent

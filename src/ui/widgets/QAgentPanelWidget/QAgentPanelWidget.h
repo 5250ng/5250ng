@@ -79,6 +79,9 @@ class QAgentPanelWidget : public QWidget {
     void removeThinkingIndicator();
     void showStreamingChunk(const QString &chunk);
     void onToolCallReceived(const agent::ToolCall &call);
+    void onRequestApprovalToolCall(const agent::ToolCall &call);
+    bool approvalPending() const;
+    void finishApproval(bool approved, const QString &comment = {}, bool continueTurn = true);
     void onRunScriptToolCall(const agent::ToolCall &call);
     void onRunScriptClicked();
     void onCancelScriptClicked();
@@ -176,6 +179,7 @@ class QAgentPanelWidget : public QWidget {
         bool collapsed;
         bool highlightScript;
         QString outcome;
+        QString approvalSummary;
         ToolBoxState state = ToolBoxState::Pending;
     };
     QMap<int, CollapsibleBlock> m_collapsibleBlocks;
@@ -187,7 +191,8 @@ class QAgentPanelWidget : public QWidget {
     };
     std::optional<ActiveToolBox> m_activeToolBox;
     int appendCollapsibleBlock(const QString &title, const QString &content,
-                               bool highlightScript = false, bool collapsed = true);
+                               bool highlightScript = false, bool collapsed = true,
+                               const QString &approvalSummary = {});
     bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome);
     void cancelToolBox(const QString &reason);
     QUrl transcriptIconResource(const QString &name, const QString &color) const;

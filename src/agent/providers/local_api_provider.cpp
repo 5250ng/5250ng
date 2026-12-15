@@ -169,7 +169,8 @@ void LocalApiProvider::sendToolResult(const ToolResult &result) {
     }
     m_pendingCall.reset();
     m_pendingHistory = {};
-    sendRequest(true);
+    if (result.continueTurn)
+        sendRequest(true);
 }
 
 void LocalApiProvider::clearHistory() {

@@ -156,7 +156,8 @@ void OpenAiProvider::sendToolResult(const ToolResult &result) {
         : QStringLiteral("Error: %1").arg(result.output);
     m_conversationHistory.append(toolMsg);
 
-    sendRequest();
+    if (result.continueTurn)
+        sendRequest();
 }
 
 void OpenAiProvider::clearHistory() {

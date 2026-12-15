@@ -33,6 +33,7 @@
 #include <QStandardPaths>
 #include <QTextList>
 #include <QtTest/QtTest>
+#include <algorithm>
 
 // Records what the panel asks of the provider; nothing goes on the network
 class FakeProvider : public agent::Provider {
@@ -417,6 +418,146 @@ class TestAgentClear : public QObject {
             QVERIFY(definition.name != agent::kToolConnect);
             QVERIFY(definition.name != agent::kToolLogin);
         }
+    }
+
+    void approvalWaitsForAnExplicitDecision_data() {
+        QTest::addColumn<QString>("action");
+        for (const char *action : {"approve", "reject", "comment", "stop", "escape", "clear", "disconnect"})
+            QTest::newRow(action) << QString::fromLatin1(action);
+    }
+
+    void approvalWaitsForAnExplicitDecision() {
+        QFETCH(QString, action);
+        auto &config = agent::AgentConfig::instance();
+        const auto previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(true);
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setTerminalConnected(true);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        auto *stop = findButton(panel, "Stop");
+        QVERIFY(input && transcript && stop);
+        QSignalSpy messages(&panel, &ui::widgets::QAgentPanelWidget::messageSubmitted);
+        input->setPlainText("Plan the change");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(transcript->toPlainText().contains("Assistant is thinking"));
+
+        QJsonObject args{{"summary", "Change <object>"},
+                         {"details", "  CREATE OBJECT\n  WITH OPTIONS"}};
+        if (action == "approve") {
+            args.insert("approve_label", "Go ahead");
+            args.insert("reject_label", "Approve");
+        }
+        emit provider.toolCallReceived({"approval", agent::kToolRequestApproval,
+            QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)), {}});
+        auto *approve = findButton(panel, action == "approve" ? "Approve (Go ahead)" : "Approve");
+        auto *reject = findButton(panel, action == "approve" ? "Reject (Approve)" : "Reject");
+        QVERIFY(approve && approve->isVisible());
+        QVERIFY(reject && reject->isVisible());
+        QVERIFY(input->isEnabled() && stop->isEnabled());
+        QVERIFY(provider.results.isEmpty());
+        QVERIFY(!transcript->toPlainText().contains("Assistant is thinking"));
+        auto *doc = transcript->document();
+        const auto request = doc->find("Approval requested");
+        QVERIFY(!request.isNull());
+        QVERIFY(!doc->find("Change <object>").isNull());
+        const auto details = doc->find("CREATE OBJECT");
+        QCOMPARE(details.currentTable(), request.currentTable());
+        QVERIFY(details.charFormat().font().families().contains("monospace"));
+
+        const QString comment = QStringLiteral("Use the existing object: <sample>");
+        if (action == "approve") {
+            approve->click();
+        } else if (action == "reject") {
+            reject->click();
+        } else if (action == "comment") {
+            input->setPlainText(comment);
+            QTest::keyClick(input, Qt::Key_Return);
+        } else if (action == "stop") {
+            stop->click();
+        } else if (action == "escape") {
+            input->setFocus();
+            QTRY_VERIFY(input->hasFocus());
+            QTest::keyClick(input, Qt::Key_Escape);
+        } else if (action == "disconnect") {
+            panel.setTerminalConnected(false);
+        } else {
+            auto *clear = findButton(panel, "Clear");
+            QVERIFY(clear);
+            clear->click();
+        }
+
+        QCOMPARE(messages.size(), 1);
+        QCOMPARE(provider.results.size(), 1);
+        const auto result = provider.results.constFirst();
+        QVERIFY(result.success);
+        QCOMPARE(result.toolCallId, QString("approval"));
+        const bool cancelled = action == "stop" || action == "escape" || action == "clear" ||
+            action == "disconnect";
+        QCOMPARE(result.continueTurn, !cancelled);
+        const QJsonObject decision = QJsonDocument::fromJson(result.output.toUtf8()).object();
+        QJsonObject expected{{"approved", action == "approve"}};
+        if (action == "comment")
+            expected.insert("comment", comment);
+        if (cancelled)
+            expected.insert("reason", "cancelled");
+        QCOMPARE(decision, expected);
+        QVERIFY(!approve->isVisible() && !reject->isVisible());
+        QCOMPARE(provider.cancels, cancelled ? 1 : 0);
+        QCOMPARE(provider.cleared, action == "clear" ? 1 : 0);
+        if (action == "clear") {
+            QVERIFY(transcript->toPlainText().isEmpty());
+        } else {
+            const QString outcome = cancelled ? QStringLiteral("Cancelled.")
+                : action == "approve" ? QStringLiteral("Approved")
+                : action == "reject" ? QStringLiteral("Rejected") : comment;
+            const auto outcomeCursor = doc->find(outcome);
+            QVERIFY(!outcomeCursor.isNull());
+            QCOMPARE(outcomeCursor.currentTable(), doc->find("Approval requested").currentTable());
+            QVERIFY(!doc->find("CREATE OBJECT").isNull());
+        }
+        if (!cancelled) {
+            QVERIFY(!input->isEnabled());
+            emit provider.responseReceived("Decision received");
+            QVERIFY(transcript->toPlainText().contains("Decision received"));
+        }
+        QVERIFY(input->isEnabled());
+        QVERIFY(!stop->isEnabled());
+    }
+
+    void approvalToolRequiresASummaryAndRespectsSettings() {
+        auto &config = agent::AgentConfig::instance();
+        const auto previous = config.toolConfig(agent::kToolRequestApproval);
+        const auto restore = qScopeGuard([&] { config.setToolConfig(agent::kToolRequestApproval, previous); });
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+
+        config.setToolConfig(agent::kToolRequestApproval, {true, "Ask before changing objects"});
+        const auto tools = agent::anthropicToolsArray();
+        const auto approval = std::find_if(tools.cbegin(), tools.cend(), [](const QJsonValue &item) {
+            return item.toObject().value("name").toString() == agent::kToolRequestApproval;
+        });
+        QVERIFY(approval != tools.cend());
+        QCOMPARE(approval->toObject().value("description").toString(), QString("Ask before changing objects"));
+        QCOMPARE(approval->toObject().value("input_schema").toObject().value("required").toArray(),
+                 QJsonArray{"summary"});
+        emit provider.toolCallReceived({"missing", agent::kToolRequestApproval, "{}", {}});
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(!provider.results.constLast().success);
+        QVERIFY(provider.results.constLast().output.contains("summary"));
+
+        config.setToolConfig(agent::kToolRequestApproval, {false, {}});
+        emit provider.toolCallReceived({"disabled", agent::kToolRequestApproval, R"({"summary":"Change"})", {}});
+        QCOMPARE(provider.results.size(), 2);
+        QVERIFY(!provider.results.constLast().success);
+        QVERIFY(provider.results.constLast().output.contains("unavailable"));
     }
 
     void thinkingIndicatorSurvivesEarlierTranscriptEdits() {
