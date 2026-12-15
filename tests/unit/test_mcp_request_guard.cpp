@@ -224,6 +224,7 @@ class TestMcpRequestGuard : public QObject {
         QTest::addColumn<QByteArray>("token");
         const QByteArray base = "synthetic-invalid-token-for-tests";
         QTest::newRow("too short") << base.left(31);
+        QTest::newRow("too long") << base.leftJustified(4097, 'x');
         QTest::newRow("newline") << (base + '\n');
         QTest::newRow("non-ASCII") << (base + '\xE9');
         QTest::newRow("leading space") << (' ' + base);

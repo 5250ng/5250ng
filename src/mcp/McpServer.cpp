@@ -106,9 +106,14 @@ static QByteArray loadBearerToken() {
         return generateBearerToken();
 
     constexpr int minTokenLength = 32;
+    constexpr int maxTokenLength = 4096;
     if (token.size() < minTokenLength) {
         logger::Logger::instance()->warning_with_prefix(
             "[MCP]", "Ignoring MCP_5250NG_TOKEN because it is shorter than 32 characters. "
+                     "Using a generated token.");
+    } else if (token.size() > maxTokenLength) {
+        logger::Logger::instance()->warning_with_prefix(
+            "[MCP]", "Ignoring MCP_5250NG_TOKEN because it is longer than 4096 characters. "
                      "Using a generated token.");
     } else if (!std::all_of(token.cbegin(), token.cend(), [](char ch) { return ch >= '!' && ch <= '~'; })) {
         // Match the bearer credential format accepted by the bundled Python client.

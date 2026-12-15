@@ -314,7 +314,7 @@ Integrations → MCP Server** into your client's bearer authentication settings.
 Launchers can generate a random token (for example with `openssl rand -hex 32`)
 and set `MCP_5250NG_TOKEN` in the environment of both 5250ng and the bundled
 Python client. Pass `--enable-mcp-server` when launching 5250ng to start the
-listener. The launcher token must be at least 32 printable ASCII characters
+listener. The launcher token must be 32 to 4096 printable ASCII characters
 with no spaces. If it is invalid, 5250ng logs the reason and generates a new
 token. The Python client also accepts the token through `token=` when
 constructing `Client5250`.
