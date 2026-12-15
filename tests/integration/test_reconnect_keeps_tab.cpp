@@ -282,6 +282,16 @@ class TestReconnectKeepsTab : public QObject {
         window.autoConnect(config);
         QTRY_COMPARE_WITH_TIMEOUT(connections, 1, 15000);
         auto *page = tabs->widget(0);
+        const auto recordScreen = [](QWidget *page, const QString &text) {
+            auto *display = page->findChild<ui::widgets::Q5250ScreenWidget *>();
+            QVERIFY(display);
+            display->beginHostScreenUpdate();
+            const auto bytes = display->codePage().fromUnicode(text);
+            for (qsizetype col = 0; col < bytes.size(); ++col)
+                display->screenBuffer()->writeChar(0, col, uint8_t(bytes.at(col)), {});
+            display->endHostScreenUpdate();
+        };
+        recordScreen(page, "Original recorded screen");
         using Panel = ui::widgets::QAgentPanelWidget;
         QPointer<Panel> panel = page->findChild<Panel *>();
         QVERIFY(panel);
@@ -329,6 +339,15 @@ class TestReconnectKeepsTab : public QObject {
         window.autoConnect(config);
         QTRY_COMPARE_WITH_TIMEOUT(connections, 2, 15000);
         QCOMPARE(tabs->currentIndex(), 1);
+        recordScreen(tabs->widget(1), "Other recorded screen");
+        emit provider->toolCallReceived({"history", agent::kToolReadScreenHistory, R"({"index":0})", {}});
+        QCOMPARE(provider->results.size(), 1);
+        QVERIFY(provider->results.constLast().success);
+        QVERIFY(provider->results.constLast().output.contains("Original recorded screen"));
+        QVERIFY(!provider->results.constLast().output.contains("Other recorded screen"));
+        QCOMPARE(tabs->currentIndex(), 1);
+        emit provider->responseReceived("Historical reply");
+
         QPushButton *showSession = nullptr;
         for (auto *button : panel->findChildren<QPushButton *>()) {
             if (button->text() == "Show session")
@@ -355,6 +374,12 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(input->toPlainText(), QString("Draft text"));
         QVERIFY(transcript->toPlainText().contains("Previous reply"));
         QCOMPARE(title->text(), QString("Agent: <b>Renamed panel session</b>"));
+        emit provider->toolCallReceived(
+            {"retained", agent::kToolListScreenHistory, R"({"search":"Original recorded screen"})", {}});
+        QCOMPARE(provider->results.size(), 2);
+        QVERIFY(provider->results.constLast().success);
+        QVERIFY(provider->results.constLast().output.contains("Original recorded screen"));
+        emit provider->responseReceived("Retained history reply");
 
         close->click();
         QTRY_VERIFY(!detached);

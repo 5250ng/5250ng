@@ -179,6 +179,41 @@ inline QJsonObject toolReadScreenSchema() {
     return schema;
 }
 
+inline const QString kToolListScreenHistory = QStringLiteral("list_screen_history");
+
+inline const QString kToolListScreenHistoryDescription = QStringLiteral(
+    "List recorded terminal screens from this session, newest first. "
+    "Each entry includes its index (0 is newest), timestamp, dimensions, "
+    "1-based cursor position and first non-blank row. History is limited to the session's retention depth.");
+
+inline QJsonObject toolListScreenHistorySchema() {
+    return {
+        {"type", "object"},
+        {"properties", QJsonObject{
+            {"limit", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"default", 20},
+                                  {"description", "Maximum entries, capped by the session's history depth"}}},
+            {"search", QJsonObject{{"type", "string"}, {"description", "Case-insensitive text to find"}}},
+        }},
+    };
+}
+
+inline const QString kToolReadScreenHistory = QStringLiteral("read_screen_history");
+
+inline const QString kToolReadScreenHistoryDescription = QStringLiteral(
+    "Read a recorded terminal screen from this session. Use an index from list_screen_history. "
+    "Returns the snapshot's timestamp, cursor position and displayed text with 1-based row numbers.");
+
+inline QJsonObject toolReadScreenHistorySchema() {
+    return {
+        {"type", "object"},
+        {"properties", QJsonObject{
+            {"index", QJsonObject{{"type", "integer"}, {"minimum", 0},
+                                  {"description", "Snapshot index (0 is the newest recorded screen)"}}},
+        }},
+        {"required", QJsonArray{"index"}},
+    };
+}
+
 // ---------------------------------------------------------------------------
 // list_files — list files and directories
 // ---------------------------------------------------------------------------
