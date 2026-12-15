@@ -764,7 +764,7 @@ bool QAgentPanelWidget::finishToolBox(const QString &toolCallId, bool success, c
     auto block = m_collapsibleBlocks.find(active->blockId);
     if (block != m_collapsibleBlocks.end()) {
         block->outcome = outcome;
-        block->failed = !success;
+        block->state = success ? ToolBoxState::Succeeded : ToolBoxState::Failed;
         block->collapsed = true;
         const auto scroll = preserveTranscriptScroll(m_chatHistory);
         replaceCollapsibleBlock(active->blockId);
@@ -818,8 +818,25 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
 
     const auto &block = it.value();
     if (block.highlightScript) {
-        const auto toggle = block.collapsed ? transcriptIcon("expand", labelClr, tr("Expand script"))
-                                            : transcriptIcon("collapse", labelClr, tr("Collapse script"));
+        const QString transcriptText = m_chatHistory->palette().color(QPalette::Text).name();
+        const bool dark = QColor(codeBg).lightness() < 128;
+        QString bar;
+        switch (block.state) {
+        case ToolBoxState::Pending:
+            bar = tm.color("agent.tool.pending", dark ? "#8b949e" : "#626a73");
+            break;
+        case ToolBoxState::Running:
+            bar = tm.color("agent.tool.running", dark ? "#f0a04b" : "#a94e03");
+            break;
+        case ToolBoxState::Succeeded:
+            bar = tm.color("agent.tool.success", dark ? "#50c878" : "#2e7d32");
+            break;
+        case ToolBoxState::Failed:
+            bar = tm.color("agent.tool.failed", dark ? "#ff6b6b" : "#c62828");
+            break;
+        }
+        const auto toggle = block.collapsed ? transcriptIcon("expand", transcriptText, tr("Expand script"))
+                                            : transcriptIcon("collapse", transcriptText, tr("Collapse script"));
         const bool hasScript = !block.content.isEmpty();
         QString headerControl;
         if (hasScript && block.collapsed) {
@@ -838,13 +855,13 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
                 .arg(muted.name(), (lines == 1 ? tr("... 1 more line") : tr("... %1 more lines").arg(lines)).toHtmlEscaped());
         } else if (hasScript) {
             headerControl = QStringLiteral("<td width='28' align='right'><a href='%1'>%2</a></td>")
-                .arg(block.copyUrl, transcriptIcon("copy", labelClr, tr("Copy script")));
+                .arg(block.copyUrl, transcriptIcon("copy", transcriptText, tr("Copy script")));
         }
         const QString header = QStringLiteral(
             "<table width='100%' cellpadding='6' cellspacing='0' bgcolor='%1'>"
             "<tr><td style='border-left:3px solid %2;'>"
-            "<a name='agent-block-%3' style='color:%2;'><b>%4</b></a></td>%5</tr>")
-            .arg(codeBg, labelClr, QString::number(blockId), block.title.toHtmlEscaped(),
+            "<a name='agent-block-%3' style='color:%4;'><b>%5</b></a></td>%6</tr>")
+            .arg(codeBg, bar, QString::number(blockId), transcriptText, block.title.toHtmlEscaped(),
                  hasScript ? headerControl +
                      QStringLiteral("<td width='28' align='right'><a href='toggle:%1'>%2</a></td>")
                          .arg(QString::number(blockId), toggle)
@@ -852,15 +869,16 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         const int columns = hasScript ? 3 : 1;
         const QString row = QStringLiteral("<tr><td colspan='%1' style='border-left:3px solid %2;'>%3</td></tr>");
         const QString body = hasScript && !block.collapsed
-            ? row.arg(QString::number(columns), labelClr,
+            ? row.arg(QString::number(columns), bar,
                       QStringLiteral("<span style='color:%1; font-family:monospace; font-size:12px; "
                                      "white-space:pre-wrap;'>%2</span>")
-                          .arg(codeText, ScriptSyntaxHighlighter::scriptToHtml(block.content, QColor(codeBg))))
+                          .arg(transcriptText, ScriptSyntaxHighlighter::scriptToHtml(block.content, QColor(codeBg))))
             : QString();
         const QString outcome = block.outcome.isEmpty() ? QString() :
-            row.arg(QString::number(columns), labelClr,
+            row.arg(QString::number(columns), bar,
                     QStringLiteral("<span style='color:%1;'>%2</span>")
-                        .arg(block.failed ? tm.color("agent.error.text", "#ff6b6b") : labelClr,
+                        .arg(block.state == ToolBoxState::Failed
+                                 ? tm.color("agent.error.text", "#ff6b6b") : transcriptText,
                              block.outcome.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"))));
         return header + body + outcome + QStringLiteral("</table>");
     }
@@ -1150,6 +1168,12 @@ void QAgentPanelWidget::onRunScriptClicked() {
         m_scriptRunner = new agent::AgentScriptRunner(m_displayWidget, this);
         connect(m_scriptRunner, &agent::AgentScriptRunner::finished,
                 this, &QAgentPanelWidget::onScriptFinished);
+    }
+
+    if (m_activeToolBox && m_activeToolBox->callId == m_pendingToolCall->call.id) {
+        const auto scroll = preserveTranscriptScroll(m_chatHistory);
+        m_collapsibleBlocks[m_activeToolBox->blockId].state = ToolBoxState::Running;
+        replaceCollapsibleBlock(m_activeToolBox->blockId);
     }
 
     QString script = m_pendingToolCall->call.scriptText();

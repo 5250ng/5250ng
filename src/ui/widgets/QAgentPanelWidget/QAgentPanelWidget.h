@@ -167,7 +167,9 @@ class QAgentPanelWidget : public QWidget {
     QTextBlock m_thinkingBlock;
     QString m_streamedText;
 
-    // Collapsible subagent output blocks
+    enum class ToolBoxState { Pending, Running, Succeeded, Failed };
+
+    // Collapsible transcript blocks
     struct CollapsibleBlock {
         QString title;       // e.g. "Script generation output"
         QString content;
@@ -175,7 +177,7 @@ class QAgentPanelWidget : public QWidget {
         bool collapsed;
         bool highlightScript;
         QString outcome;
-        bool failed = false;
+        ToolBoxState state = ToolBoxState::Pending;
     };
     QMap<int, CollapsibleBlock> m_collapsibleBlocks;
     QMap<QString, QString> m_copyableContent;
