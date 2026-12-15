@@ -413,6 +413,118 @@ class TestAgentClear : public QObject {
         QVERIFY(!updated.contains("hidden password"));
     }
 
+    void historyToolsReadRecordedScreensWithoutChangingTheView() {
+        using ui::widgets::Q5250ScreenWidget;
+        Q5250ScreenWidget terminal, otherTerminal;
+        terminal.setScreenSize(24, 80);
+        otherTerminal.setScreenSize(24, 80);
+        const auto writeRow = [](Q5250ScreenWidget &widget, int row, const QString &text,
+                                 const ui::widgets::CellAttributes &attributes) {
+            const auto bytes = widget.codePage().fromUnicode(text);
+            for (qsizetype col = 0; col < bytes.size(); ++col)
+                widget.screenBuffer()->writeChar(row, col, uint8_t(bytes.at(col)), attributes);
+        };
+        ui::widgets::CellAttributes hidden;
+        hidden.nonDisplay = true;
+        terminal.beginHostScreenUpdate();
+        writeRow(terminal, 0, "private text", hidden);
+        writeRow(terminal, 1, "  Earlier ERROR details", {});
+        terminal.moveCursor(3, 5);
+        terminal.endHostScreenUpdate();
+
+        terminal.beginHostScreenUpdate();
+        writeRow(terminal, 1, "  Newest result        ", {});
+        terminal.moveCursor(4, 6);
+        terminal.endHostScreenUpdate();
+        writeRow(terminal, 1, "  Current live content ", {});
+        terminal.viewHistoryScreen(1);
+        QCOMPARE(terminal.historyIndex(), 1);
+        const auto live = terminal.screenBuffer()->character(1, 2);
+
+        otherTerminal.beginHostScreenUpdate();
+        writeRow(otherTerminal, 0, "Other session text", {});
+        otherTerminal.endHostScreenUpdate();
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&terminal);
+        emit provider.toolCallReceived({"list", agent::kToolListScreenHistory, "{}", {}});
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(provider.results.constLast().success);
+        const auto entries = QJsonDocument::fromJson(provider.results.constLast().output.toUtf8()).array();
+        QCOMPARE(entries.size(), 2);
+        const auto newest = entries.at(0).toObject();
+        QCOMPARE(newest.value("index").toInt(-1), 0);
+        QCOMPARE(newest.value("rows").toInt(), 24);
+        QCOMPARE(newest.value("cols").toInt(), 80);
+        QCOMPARE(newest.value("cursor").toObject(), (QJsonObject{{"row", 5}, {"column", 7}}));
+        QCOMPARE(newest.value("summary").toString(), QString("Newest result"));
+        const auto earlier = entries.at(1).toObject();
+        QCOMPARE(earlier.value("index").toInt(-1), 1);
+        QCOMPARE(earlier.value("summary").toString(), QString("Earlier ERROR details"));
+        QVERIFY(QDateTime::fromString(earlier.value("timestamp").toString(), Qt::ISODateWithMs).isValid());
+
+        emit provider.toolCallReceived({"search", agent::kToolListScreenHistory, R"({"search":"error"})", {}});
+        QVERIFY(provider.results.constLast().success);
+        QCOMPARE(QJsonDocument::fromJson(provider.results.constLast().output.toUtf8()).array(),
+                 QJsonArray{earlier});
+        emit provider.toolCallReceived({"hidden", agent::kToolListScreenHistory, R"({"search":"private"})", {}});
+        QCOMPARE(QJsonDocument::fromJson(provider.results.constLast().output.toUtf8()).array(), QJsonArray{});
+
+        emit provider.toolCallReceived({"read", agent::kToolReadScreenHistory, R"({"index":1})", {}});
+        const auto result = provider.results.constLast();
+        QVERIFY(result.success);
+        QCOMPARE(result.toolCallId, QString("read"));
+        QVERIFY(result.output.contains("Timestamp: " + earlier.value("timestamp").toString()));
+        QVERIFY(result.output.contains("Cursor: row 4, column 6"));
+        QVERIFY(result.output.contains("01 | \n02 |   Earlier ERROR details\n"));
+        QVERIFY(result.output.contains("24 | "));
+        QVERIFY(!result.output.contains("private text"));
+        QVERIFY(!result.output.contains("Other session text"));
+        QVERIFY(!result.output.contains("Current live content"));
+        QCOMPARE(terminal.historyIndex(), 1);
+        QCOMPARE(terminal.screenBuffer()->character(1, 2), live);
+
+        emit provider.toolCallReceived({"old", agent::kToolReadScreenHistory, R"({"index":2})", {}});
+        QVERIFY(!provider.results.constLast().success);
+        QVERIFY(provider.results.constLast().output.contains("0 to 1"));
+    }
+
+    void historyListAppliesDefaultLimitAndRetentionDepth() {
+        ui::widgets::Q5250ScreenWidget terminal;
+        terminal.setScreenSize(24, 80);
+        terminal.screenHistory()->setMaxDepth(22);
+        for (int i = 0; i < 24; ++i) {
+            terminal.beginHostScreenUpdate();
+            terminal.screenBuffer()->writeChar(0, 0, uint8_t(0xC1 + i), {});
+            terminal.endHostScreenUpdate();
+        }
+        QCOMPARE(terminal.screenHistory()->count(), 22);
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&terminal);
+        emit provider.toolCallReceived({"default", agent::kToolListScreenHistory, "{}", {}});
+        QVERIFY(provider.results.constLast().success);
+        QCOMPARE(QJsonDocument::fromJson(provider.results.constLast().output.toUtf8()).array().size(), 20);
+        emit provider.toolCallReceived({"limit", agent::kToolListScreenHistory, R"({"limit":2147483648})", {}});
+        QVERIFY(provider.results.constLast().success);
+        QCOMPARE(QJsonDocument::fromJson(provider.results.constLast().output.toUtf8()).array().size(), 22);
+        emit provider.toolCallReceived({"small", agent::kToolListScreenHistory, R"({"limit":1})", {}});
+        QVERIFY(provider.results.constLast().success);
+        QCOMPARE(QJsonDocument::fromJson(provider.results.constLast().output.toUtf8()).array().size(), 1);
+
+        emit provider.toolCallReceived({"invalid", agent::kToolListScreenHistory, "[]", {}});
+        QVERIFY(!provider.results.constLast().success);
+        QVERIFY(provider.results.constLast().output.contains("JSON object"));
+        terminal.screenHistory()->clear();
+        emit provider.toolCallReceived({"empty", agent::kToolReadScreenHistory, R"({"index":0})", {}});
+        QVERIFY(!provider.results.constLast().success);
+        QVERIFY(provider.results.constLast().output.contains("No screens have been recorded"));
+    }
+
     void providerToolsContainOnlySupportedSessionTools() {
         for (const auto &definition : agent::providerToolDefinitions()) {
             QVERIFY(definition.name != agent::kToolConnect);

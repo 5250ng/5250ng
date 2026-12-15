@@ -109,6 +109,8 @@ class QAgentPanelWidget : public QWidget {
     agent::ToolResult writeApprovedFile(const agent::ToolCall &call);
     QString terminalScreenSnapshot() const;
     void onReadScreenToolCall(const agent::ToolCall &call);
+    void onListScreenHistoryToolCall(const agent::ToolCall &call);
+    void onReadScreenHistoryToolCall(const agent::ToolCall &call);
     void onListFilesToolCall(const agent::ToolCall &call);
     void onSendKeysToolCall(const agent::ToolCall &call);
     void onTypeTextToolCall(const agent::ToolCall &call);

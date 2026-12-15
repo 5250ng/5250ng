@@ -42,6 +42,7 @@
 #include <QFile>
 #include <QPainter>
 #include <QSvgRenderer>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QPointer>
@@ -56,6 +57,7 @@
 #include <QTextList>
 #include <QTextDocumentFragment>
 #include <QUuid>
+#include <numeric>
 #include <utility>
 
 namespace ui::widgets {
@@ -569,6 +571,27 @@ void QAgentPanelWidget::prepareForReconnect() {
     }
 }
 
+static QString screenGeometry(int rows, int cols, int cursorRow, int cursorCol) {
+    return QStringLiteral("Screen size: %1 rows, %2 columns (snapshot positions are 1-based)\n"
+                          "Cursor: row %3, column %4\n")
+        .arg(rows).arg(cols).arg(cursorRow + 1).arg(cursorCol + 1);
+}
+
+static QString printableScreenRow(QString row) {
+    for (QChar &character : row) {
+        if (!character.isPrint())
+            character = QLatin1Char(' ');
+    }
+    return row;
+}
+
+static QString numberedScreenRow(int row, QString text) {
+    text = printableScreenRow(std::move(text));
+    while (text.endsWith(QLatin1Char(' ')))
+        text.chop(1);
+    return QStringLiteral("%1 | %2\n").arg(row + 1, 2, 10, QLatin1Char('0')).arg(text);
+}
+
 QString QAgentPanelWidget::terminalScreenSnapshot() const {
     if (!m_displayWidget)
         return {};
@@ -585,11 +608,8 @@ QString QAgentPanelWidget::terminalScreenSnapshot() const {
     case KeyboardState::SystemRequest: state = QStringLiteral("SYSTEMREQUEST"); break;
     }
 
-    QString snapshot = QStringLiteral(
-        "Screen size: %1 rows, %2 columns (snapshot positions are 1-based)\n"
-        "Cursor: row %3, column %4\n"
-        "Keyboard: %5\n")
-        .arg(screen->rows()).arg(screen->cols()).arg(cursor.y() + 1).arg(cursor.x() + 1).arg(state);
+    QString snapshot = screenGeometry(screen->rows(), screen->cols(), cursor.y(), cursor.x());
+    snapshot += QStringLiteral("Keyboard: %1\n").arg(state);
     if (m_displayWidget->keyboardState() == KeyboardState::ErrorLocked) {
         const int error = m_displayWidget->operatorErrorCode();
         if (error != 0) {
@@ -616,13 +636,9 @@ QString QAgentPanelWidget::terminalScreenSnapshot() const {
     for (int row = 0; row < screen->rows(); ++row) {
         QString line;
         line.reserve(screen->cols());
-        for (int col = 0; col < screen->cols(); ++col) {
-            const QChar ch = codePage.toUnicode(screen->displayedCharacter(row, col));
-            line += ch.isPrint() ? ch : QLatin1Char(' ');
-        }
-        while (line.endsWith(QLatin1Char(' ')))
-            line.chop(1);
-        snapshot += QStringLiteral("%1 | %2\n").arg(row + 1, 2, 10, QLatin1Char('0')).arg(line);
+        for (int col = 0; col < screen->cols(); ++col)
+            line += codePage.toUnicode(screen->displayedCharacter(row, col));
+        snapshot += numberedScreenRow(row, std::move(line));
     }
     return snapshot;
 }
@@ -1087,6 +1103,16 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
 
     if (call.name == agent::kToolReadScreen) {
         onReadScreenToolCall(call);
+        return;
+    }
+
+    if (call.name == agent::kToolListScreenHistory) {
+        onListScreenHistoryToolCall(call);
+        return;
+    }
+
+    if (call.name == agent::kToolReadScreenHistory) {
+        onReadScreenHistoryToolCall(call);
         return;
     }
 
@@ -1601,6 +1627,90 @@ void QAgentPanelWidget::onReadScreenToolCall(const agent::ToolCall &call) {
     } else {
         setInputEnabled(true);
     }
+}
+
+void QAgentPanelWidget::onListScreenHistoryToolCall(const agent::ToolCall &call) {
+    if (!m_displayWidget) {
+        sendToolResult({call.id, false, QStringLiteral("No terminal session is available.")});
+        return;
+    }
+    const auto document = QJsonDocument::fromJson(call.arguments.toUtf8());
+    if (!call.arguments.trimmed().isEmpty() && !document.isObject()) {
+        sendToolResult({call.id, false, QStringLiteral("Screen history arguments must be a JSON object.")});
+        return;
+    }
+    const auto args = document.object();
+    const auto requestedLimit = args.value("limit");
+    const qint64 limit = requestedLimit.isUndefined() ? 20 : requestedLimit.toInteger(-1);
+    if (limit < 1) {
+        sendToolResult({call.id, false, QStringLiteral("The history limit must be a positive integer.")});
+        return;
+    }
+    const auto search = args.value("search");
+    if (!search.isUndefined() && !search.isString()) {
+        sendToolResult({call.id, false, QStringLiteral("The history search must be a string.")});
+        return;
+    }
+
+    const auto &history = *m_displayWidget->screenHistory();
+    QVector<int> indices;
+    if (search.toString().isEmpty()) {
+        indices.resize(history.count());
+        std::iota(indices.begin(), indices.end(), 0);
+    } else {
+        indices = history.search(search.toString());
+    }
+    const qsizetype cappedLimit = qMin(limit, qint64(history.maxDepth()));
+    const qsizetype count = qMin(indices.size(), cappedLimit);
+    QJsonArray entries;
+    for (qsizetype i = 0; i < count; ++i) {
+        const int index = indices.at(i);
+        const auto &screen = history.at(index);
+        const QString cells = QString::fromUtf8(screen.cellData);
+        QString summary;
+        for (int row = 0; row < screen.rows && summary.isEmpty(); ++row)
+            summary = printableScreenRow(cells.mid(row * screen.cols, screen.cols)).trimmed();
+
+        entries.append(QJsonObject{
+            {"index", index},
+            {"timestamp", screen.timestamp.toUTC().toString(Qt::ISODateWithMs)},
+            {"rows", screen.rows},
+            {"cols", screen.cols},
+            {"cursor", QJsonObject{{"row", screen.cursorRow + 1}, {"column", screen.cursorCol + 1}}},
+            {"summary", summary},
+        });
+    }
+    sendToolResult({call.id, true, QString::fromUtf8(QJsonDocument(entries).toJson(QJsonDocument::Compact))});
+}
+
+void QAgentPanelWidget::onReadScreenHistoryToolCall(const agent::ToolCall &call) {
+    if (!m_displayWidget) {
+        sendToolResult({call.id, false, QStringLiteral("No terminal session is available.")});
+        return;
+    }
+    const auto &history = *m_displayWidget->screenHistory();
+    if (history.isEmpty()) {
+        sendToolResult({call.id, false, QStringLiteral("No screens have been recorded for this session.")});
+        return;
+    }
+    const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    const int index = args.value("index").toInt(-1);
+    if (index < 0 || index >= history.count()) {
+        sendToolResult({call.id, false, QStringLiteral("Use a screen history index from 0 to %1. "
+                                                       "Older screens are outside the retained history.")
+                                          .arg(history.count() - 1)});
+        return;
+    }
+
+    const auto &screen = history.at(index);
+    QString text = QStringLiteral("Screen history index: %1\nTimestamp: %2\n")
+        .arg(index).arg(screen.timestamp.toUTC().toString(Qt::ISODateWithMs));
+    text += screenGeometry(screen.rows, screen.cols, screen.cursorRow, screen.cursorCol);
+    text += QStringLiteral("Screen text (row | characters):\n");
+    const QString cells = QString::fromUtf8(screen.cellData);
+    for (int row = 0; row < screen.rows; ++row)
+        text += numberedScreenRow(row, cells.mid(row * screen.cols, screen.cols));
+    sendToolResult({call.id, true, text});
 }
 
 void QAgentPanelWidget::onListFilesToolCall(const agent::ToolCall &call) {
