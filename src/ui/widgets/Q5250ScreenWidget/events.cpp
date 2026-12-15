@@ -733,6 +733,29 @@ void Q5250ScreenWidget::showOperatorErrorLine() {
     }
 }
 
+QString Q5250ScreenWidget::operatorErrorDescription() const {
+    if (m_operatorErrorCode == 0)
+        return {};
+    switch (static_cast<OperatorError>(m_operatorErrorCode)) {
+    case OperatorError::Protected:             return tr("cursor in protected area of display");
+    case OperatorError::MandatoryEnter:        return tr("a mandatory input field is empty");
+    case OperatorError::AlphabeticOnly:        return tr("digits are invalid in the alphabetic field");
+    case OperatorError::NumericOnly:           return tr("character is invalid in the numeric field");
+    case OperatorError::SignedDigitsOnly:      return tr("the signed field accepts only digits");
+    case OperatorError::SignPosition:          return tr("a digit cannot replace the field sign");
+    case OperatorError::InsertFull:            return tr("the field is full in insert mode");
+    case OperatorError::MandatoryFillExit:     return tr("the field must be filled before exit");
+    case OperatorError::FieldExitRequired:     return tr("the field requires Field Exit");
+    case OperatorError::DupDisallowed:        return tr("the field does not allow Dup");
+    case OperatorError::MandatoryEnterExit:    return tr("the field requires input before exit");
+    case OperatorError::InvalidHex:            return tr("invalid hexadecimal input");
+    case OperatorError::DigitsOnly:            return tr("the field accepts only digits");
+    case OperatorError::CursorSelectNeedsExit: return tr("exit the input field before Cursor Select");
+    case OperatorError::CursorSelectUnavailable: return tr("Cursor Select is unavailable at this position");
+    }
+    return tr("unknown operator error");
+}
+
 void Q5250ScreenWidget::raiseOperatorError(OperatorError error) {
     if (!m_screenBuffer || m_keyboardState == KeyboardState::ErrorLocked)
         return;

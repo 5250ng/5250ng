@@ -21,6 +21,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QTextBlock>
 #include <QTextBrowser>
@@ -53,7 +54,6 @@ class QAgentPanelWidget : public QWidget {
     void setDisplayWidget(Q5250ScreenWidget *display);
     void setTerminalConnected(bool connected);
     void prepareForReconnect();
-    void setScreenContext(const QString &screenText);
     void setDetached(bool detached);
     void focusPanel();
     void appendUserMessage(const QString &text);
@@ -105,6 +105,7 @@ class QAgentPanelWidget : public QWidget {
     agent::ToolResult readApprovedFile(const agent::ToolCall &call);
     agent::ToolResult listApprovedFolder(const agent::ToolCall &call);
     agent::ToolResult writeApprovedFile(const agent::ToolCall &call);
+    QString terminalScreenSnapshot() const;
     void onReadScreenToolCall(const agent::ToolCall &call);
     void onListFilesToolCall(const agent::ToolCall &call);
     void onSendKeysToolCall(const agent::ToolCall &call);
@@ -146,14 +147,13 @@ class QAgentPanelWidget : public QWidget {
         QString context;
     };
     std::optional<AuthenticatedMessage> m_pendingAuthMessage;
-    Q5250ScreenWidget *m_displayWidget = nullptr;
+    QPointer<Q5250ScreenWidget> m_displayWidget;
     bool m_terminalConnected = false;
     agent::AgentScriptRunner *m_scriptRunner = nullptr;
     agent::ScriptGeneratorSubagent *m_scriptGenerator = nullptr;
     // Success and error handlers of the generation in progress
     QMetaObject::Connection m_generationConns[2];
     QString m_generationToolCallId;
-    QString m_screenContext;
 
     // Pending tool call state
     struct PendingToolCall {

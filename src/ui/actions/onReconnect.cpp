@@ -56,8 +56,6 @@ void MainWindow::onReconnect() {
         reopen.agentPanel = panel;
         reopen.agentPanelVisible = !panel->isHidden();
         reopen.agentPanelDetached = s->agentPanelDetached;
-        if (s->displayWidget)
-            QObject::disconnect(s->displayWidget->screenBuffer(), nullptr, panel, nullptr);
         panel->prepareForReconnect();
         if (!reopen.agentPanelDetached) {
             panel->hide();

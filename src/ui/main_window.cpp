@@ -675,33 +675,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 agent::createConfiguredProvider(cfg, session->agentPanel));
         }
 
-        {
-            session->agentPanel->setDisplayWidget(session->displayWidget);
-
-            // Feed screen content to agent panel on screen changes
-            auto *agentPanel = session->agentPanel;
-            auto *screenBuf = session->displayWidget->screenBuffer();
-            connect(screenBuf, &ui::widgets::ScreenBuffer::screenChanged,
-                    agentPanel, [agentPanel, screenBuf, display = QPointer<ui::widgets::Q5250ScreenWidget>(session->displayWidget)]() {
-                        if (!screenBuf || !display) return;
-                        QString screenText;
-                        screenText.reserve(screenBuf->rows() * (screenBuf->cols() + 1));
-                        for (int r = 0; r < screenBuf->rows(); ++r) {
-                            QString line;
-                            line.reserve(screenBuf->cols());
-                            for (int c = 0; c < screenBuf->cols(); ++c) {
-                                uint8_t ch = screenBuf->displayedCharacter(r, c);
-                                QChar qc = display->codePage().toUnicode(ch);
-                                line += qc.isPrint() ? qc : QChar(' ');
-                            }
-                            // Trim trailing spaces
-                            while (line.endsWith(' ') && !line.isEmpty())
-                                line.chop(1);
-                            screenText += line + '\n';
-                        }
-                        agentPanel->setScreenContext(screenText);
-                    });
-        }
+        session->agentPanel->setDisplayWidget(session->displayWidget);
     }
 
     session->parser = new tn5250::client::DecoderAdapter(session->terminalContainer);
