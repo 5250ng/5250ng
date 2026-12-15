@@ -31,6 +31,7 @@
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -44,6 +45,7 @@ class ReconnectProvider : public agent::OpenAiProvider {
     using agent::OpenAiProvider::OpenAiProvider;
     QList<agent::ToolResult> results;
     void sendToolResult(const agent::ToolResult &result) override { results.append(result); }
+    void sendMessage(const QString &, const QString &) override {}
     void seedHistory() { m_conversationHistory.append(QStringLiteral("One prior turn")); }
     qsizetype historySize() const { return m_conversationHistory.size(); }
 };
@@ -252,6 +254,93 @@ class TestReconnectKeepsTab : public QObject {
         delete window;
         session::SessionManager().deleteSession(QStringLiteral("reconnect-first"));
         session::SessionManager().deleteSession(QStringLiteral("reconnect-second"));
+    }
+
+    void detachedAgentKeepsItsTabAndConversationOnReconnect() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        int connections = 0;
+        connect(&host, &QTcpServer::newConnection, this, [&] {
+            while (auto *socket = host.nextPendingConnection()) {
+                ++connections;
+                socket->write(QByteArray::fromHex("fffb00fffd00fffa1801fff0"));
+            }
+        });
+        MainWindow window;
+        window.resize(850, 620);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        session::SessionConfig config;
+        config.setHostname("127.0.0.1");
+        config.setPort(host.serverPort());
+        config.setName("Panel session");
+        window.autoConnect(config);
+        QTRY_COMPARE_WITH_TIMEOUT(connections, 1, 15000);
+        auto *page = tabs->widget(0);
+        using Panel = ui::widgets::QAgentPanelWidget;
+        QPointer<Panel> panel = page->findChild<Panel *>();
+        QVERIFY(panel);
+        if (panel->isHidden())
+            QVERIFY(QMetaObject::invokeMethod(&window, "onToggleAgentPanel"));
+
+        auto *input = panel->findChild<QPlainTextEdit *>();
+        auto *transcript = panel->findChild<QTextBrowser *>();
+        auto *provider = new ReconnectProvider(panel);
+        panel->setProvider(provider);
+        input->setPlainText("Draft text");
+        panel->appendAssistantMessage("Previous reply");
+        QPushButton *detach = nullptr;
+        for (auto *button : panel->findChildren<QPushButton *>()) {
+            if (button->accessibleName() == "Detach Agent Panel")
+                detach = button;
+        }
+        QVERIFY(detach);
+        provider->setModel("busy-test-model");
+        provider->setApiKey("synthetic-test-key");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(!input->isEnabled());
+        detach->click();
+        QVERIFY(panel->isWindow());
+        QVERIFY(panel->isVisible());
+        QCOMPARE(panel->windowTitle(), QString("Agent: %1").arg(tabs->tabText(0)));
+        QVERIFY(!page->findChild<Panel *>());
+        auto *stop = qobject_cast<QPushButton *>(panel->focusWidget());
+        QVERIFY(stop && stop->text() == "Stop");
+        stop->click();
+        input->setPlainText("Draft text");
+
+        config.setName("Other session");
+        window.autoConnect(config);
+        QTRY_COMPARE_WITH_TIMEOUT(connections, 2, 15000);
+        QCOMPARE(tabs->currentIndex(), 1);
+        QPushButton *showSession = nullptr;
+        for (auto *button : panel->findChildren<QPushButton *>()) {
+            if (button->text() == "Show session")
+                showSession = button;
+        }
+        QVERIFY(showSession && showSession->isVisible());
+        showSession->click();
+        QVERIFY(tabs->tabBar()->tabData(0).toMap().value("agentBlink").toBool());
+        QCOMPARE(tabs->currentIndex(), 1);
+        QTRY_VERIFY(!tabs->tabBar()->tabData(0).toMap().contains("agentBlink"));
+
+        tabs->setCurrentIndex(0);
+        QVERIFY(QMetaObject::invokeMethod(&window, "onReconnect"));
+        QTRY_COMPARE_WITH_TIMEOUT(connections, 3, 15000);
+        QVERIFY(panel && panel->isVisible() && panel->isWindow());
+        QCOMPARE(input->toPlainText(), QString("Draft text"));
+        QVERIFY(transcript->toPlainText().contains("Previous reply"));
+
+        panel->close();
+        QVERIFY(!panel->isWindow());
+        QCOMPARE(tabs->widget(0)->findChild<Panel *>(), panel.data());
+        detach->click();
+        QVERIFY(panel->isWindow());
+        QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0)));
+        QTRY_VERIFY(!panel);
+        QCOMPARE(tabs->count(), 1);
     }
 
     // An MCP client's tab keeps its session id and stays current when it is

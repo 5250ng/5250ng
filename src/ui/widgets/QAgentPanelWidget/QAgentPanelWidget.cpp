@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <QApplication>
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
@@ -47,6 +48,7 @@
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QStyle>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QUuid>
@@ -101,6 +103,20 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     headerLayout->addWidget(m_headerLabel);
 
     headerLayout->addStretch();
+
+    m_showSessionButton = new QPushButton(tr("Show session"), this);
+    m_showSessionButton->setFixedHeight(22);
+    connect(m_showSessionButton, &QPushButton::clicked,
+            this, &QAgentPanelWidget::showSessionRequested);
+    headerLayout->addWidget(m_showSessionButton);
+
+    m_detachButton = new QPushButton(this);
+    m_detachButton->setFixedHeight(22);
+    connect(m_detachButton, &QPushButton::clicked, this, [this] {
+        emit detachRequested(!m_detached);
+    });
+    headerLayout->addWidget(m_detachButton);
+    setDetached(false);
 
     m_stopButton = new QPushButton("Stop", this);
     m_stopButton->setFixedHeight(22);
@@ -237,6 +253,31 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     });
     connect(&ui::themes::ThemeManager::instance(), &ui::themes::ThemeManager::themeChanged,
             this, &QAgentPanelWidget::rebuildTranscript);
+}
+
+void QAgentPanelWidget::setDetached(bool detached) {
+    m_detached = detached;
+    m_showSessionButton->setVisible(detached);
+    const auto action = detached ? tr("Attach Agent Panel") : tr("Detach Agent Panel");
+    m_detachButton->setAccessibleName(action);
+    m_detachButton->setToolTip(action);
+    m_detachButton->setIcon(style()->standardIcon(detached ? QStyle::SP_TitleBarNormalButton
+                                                         : QStyle::SP_TitleBarMaxButton));
+}
+
+void QAgentPanelWidget::focusPanel() {
+    QWidget *target = m_inputField->isEnabled()
+        ? static_cast<QWidget *>(m_inputField) : m_stopButton;
+    target->setFocus();
+}
+
+void QAgentPanelWidget::closeEvent(QCloseEvent *event) {
+    if (!m_detached) {
+        QWidget::closeEvent(event);
+        return;
+    }
+    event->ignore();
+    emit detachRequested(false);
 }
 
 // ---------------------------------------------------------------------------

@@ -52,15 +52,20 @@ class QAgentPanelWidget : public QWidget {
     void setTerminalConnected(bool connected);
     void prepareForReconnect();
     void setScreenContext(const QString &screenText);
+    void setDetached(bool detached);
+    void focusPanel();
     void appendUserMessage(const QString &text);
     void appendAssistantMessage(const QString &text);
     void appendError(const QString &text);
 
   signals:
+    void detachRequested(bool detached);
+    void showSessionRequested();
     void messageSubmitted(const QString &text);
 
   protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
 
   private:
     void setInputEnabled(bool enabled);
@@ -111,6 +116,9 @@ class QAgentPanelWidget : public QWidget {
     void onReadRegionToolCall(const agent::ToolCall &call);
 
     QLabel *m_headerLabel;
+    QPushButton *m_detachButton;
+    QPushButton *m_showSessionButton;
+    bool m_detached = false;
     QPushButton *m_stopButton;
     QPushButton *m_clearButton;
     QTextBrowser *m_chatHistory;
