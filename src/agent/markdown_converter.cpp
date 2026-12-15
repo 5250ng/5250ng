@@ -29,19 +29,40 @@ static const QRegularExpression codeFence(QStringLiteral(
     "^([\\t ]*(?:>[\\t ]*)*(?:(?:[-+*]|[0-9]+[.)])[\\t ]+)?)"
     "(`{3,}|~{3,})([^\\r]*)\\r?$"));
 
+static bool indentedHeaderIsProse(const QString &markdown, qsizetype position,
+                                  QTextDocument::MarkdownFeatures features) {
+    // Ask Qt about the same source position. A two-space header can also
+    // be literal code within a fenced list item.
+    QString marker = QStringLiteral("5250ngTableHeader");
+    while (markdown.contains(marker))
+        marker += QLatin1Char('x');
+    QString tagged = markdown;
+    tagged.insert(position, marker);
+    QTextDocument original;
+    original.setMarkdown(tagged, features);
+    const auto location = original.find(marker);
+    if (location.isNull() || location.currentTable())
+        return false;
+    const auto format = location.blockFormat();
+    return !format.nonBreakableLines() && !format.hasProperty(QTextFormat::BlockCodeLanguage);
+}
+
 // md4c requires a blank line before a table that interrupts a paragraph.
 static QString separateTablesFromParagraphs(const QString &markdown,
                                             QTextDocument::MarkdownFeatures features) {
     static const QRegularExpression tableDelimiter(QStringLiteral(
-        R"(^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\r?$)"));
+        R"(^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\r?$)"));
     static const QRegularExpression topLevelFence(QStringLiteral(
         "^ {0,3}(`{3,}|~{3,})([^\r]*)\r?$"));
     const auto lines = markdown.split(QLatin1Char('\n'));
     QStringList separated;
     QString openingFence;
     bool inTable = false;
+    qsizetype offset = 0;
     for (qsizetype i = 0; i < lines.size(); ++i) {
         const auto &line = lines.at(i);
+        const auto start = offset;
+        offset += line.size() + 1;
         const auto fence = topLevelFence.match(line);
         if (fence.hasMatch()) {
             const QString marker = fence.captured(1);
@@ -57,15 +78,21 @@ static QString separateTablesFromParagraphs(const QString &markdown,
         } else if (openingFence.isEmpty()) {
             if (!line.contains(QLatin1Char('|')))
                 inTable = false;
-            if (!inTable && !line.isEmpty() && !line.front().isSpace() &&
+            qsizetype indent = 0;
+            while (indent < line.size() && line.at(indent) == QLatin1Char(' '))
+                ++indent;
+            if (!inTable && indent <= 3 && indent < line.size() && !line.at(indent).isSpace() &&
                 line.contains(QLatin1Char('|')) && i + 1 < lines.size() &&
                 tableDelimiter.match(lines.at(i + 1)).hasMatch()) {
                 QTextDocument candidate;
                 candidate.setMarkdown(line + QLatin1Char('\n') + lines.at(i + 1), features);
                 const auto frames = candidate.rootFrame()->childFrames();
                 if (!frames.isEmpty() && frames.constFirst()->frameFormat().isTableFormat()) {
-                    if (i > 0 && !lines.at(i - 1).trimmed().isEmpty())
-                        separated.append(QString());
+                    if (i > 0 && !lines.at(i - 1).trimmed().isEmpty()) {
+                        const auto marker = start + indent + (line.at(indent) == QLatin1Char('|') ? 1 : 0);
+                        if (indent == 0 || indentedHeaderIsProse(markdown, marker, features))
+                            separated.append(QString());
+                    }
                     inTable = true;
                 }
             }

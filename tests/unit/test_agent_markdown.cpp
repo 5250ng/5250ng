@@ -76,6 +76,18 @@ class TestAgentMarkdown : public QObject {
         QVERIFY(html.contains("<table"));
     }
 
+    void indentedTopLevelTablesRenderWithoutChangingNestedFences() {
+        const QString directed = "  Options\n  | One | Two |\n  |---|---|\n  | A | B |";
+        QVERIFY(agent::markdownToHtml(directed, "#333333", "#eeeeee").contains("<table"));
+        QStringList copied;
+        const QString fenced = "- list\n    ```\n  Prose\n  | One | Two |\n  |---|---|\n    ```";
+        agent::markdownToHtml(fenced, "#333333", "#eeeeee", [&](const QString &snippet) {
+            copied.append(snippet);
+            return QString("copy:test");
+        });
+        QCOMPARE(copied, QStringList{QString("Prose\n| One | Two |\n|---|---|")});
+    }
+
     void inlineCodeUsesTheThemeColors() {
         QTextDocument rendered;
         rendered.setHtml(agent::markdownToHtml("Run `DSPJOB` now.", "#172033", "#f0e0d0"));
