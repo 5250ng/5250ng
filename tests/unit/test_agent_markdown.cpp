@@ -32,6 +32,62 @@ class TestAgentMarkdown : public QObject {
         QCOMPARE(rendered.toPlainText(), reply);
     }
 
+    void tablesCanFollowAnUnseparatedParagraph() {
+        const QString table = "| # | Option |\n|---|--------|\n| 1 | User tasks |";
+        for (const QString &prefix : {QString(), QString("### Options\n"),
+                                     QString("Options\n\n"), QString("Options\n"),
+                                     QString("**Options**\r\n")}) {
+            const QString html = agent::markdownToHtml(prefix + table, "#333333", "#eeeeee");
+            QVERIFY2(html.contains("<table"), qPrintable(html));
+            QTextDocument rendered;
+            rendered.setHtml(html);
+            QVERIFY(rendered.toPlainText().contains("User tasks"));
+        }
+    }
+
+    void tableLikeCodeIsPreserved() {
+        for (const QString &fence : {QString("```"), QString("~~~")}) {
+            QStringList copied;
+            const QString code = "Options\n| # | Option |\n|---|--------|\n| 1 | User tasks |";
+            const QString html = agent::markdownToHtml(
+                fence + '\n' + code + '\n' + fence, "#333333", "#eeeeee",
+                [&copied](const QString &snippet) {
+                    copied.append(snippet);
+                    return QString("copy:test");
+                });
+            QVERIFY(!html.contains("<table"));
+            QCOMPARE(copied, QStringList{code});
+        }
+    }
+
+    void delimiterLikeBodyRowsStayInTheExistingTable() {
+        const QString reply = "| One | Two |\n|---|---|\n| A | B |\n|---|---|";
+        const QString html = agent::markdownToHtml(reply, "#333333", "#eeeeee");
+        QCOMPARE(html.count("<table"), 1);
+        QTextDocument rendered;
+        rendered.setHtml(html);
+        QVERIFY(rendered.toPlainText().contains("---"));
+    }
+
+    void aQuotedFenceDoesNotHideLaterTables() {
+        const QString html = agent::markdownToHtml(
+            "> ```\n> code\n\nOptions\n| One | Two |\n|---|---|\n| A | B |",
+            "#333333", "#eeeeee");
+        QVERIFY(html.contains("<table"));
+    }
+
+    void indentedTopLevelTablesRenderWithoutChangingNestedFences() {
+        const QString directed = "  Options\n  | One | Two |\n  |---|---|\n  | A | B |";
+        QVERIFY(agent::markdownToHtml(directed, "#333333", "#eeeeee").contains("<table"));
+        QStringList copied;
+        const QString fenced = "- list\n    ```\n  Prose\n  | One | Two |\n  |---|---|\n    ```";
+        agent::markdownToHtml(fenced, "#333333", "#eeeeee", [&](const QString &snippet) {
+            copied.append(snippet);
+            return QString("copy:test");
+        });
+        QCOMPARE(copied, QStringList{QString("Prose\n| One | Two |\n|---|---|")});
+    }
+
     void inlineCodeUsesTheThemeColors() {
         QTextDocument rendered;
         rendered.setHtml(agent::markdownToHtml("Run `DSPJOB` now.", "#172033", "#f0e0d0"));

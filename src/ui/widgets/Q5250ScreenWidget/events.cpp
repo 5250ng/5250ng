@@ -924,8 +924,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
                 int srcC = (addr - 1) % m_screenBuffer->cols();
                 int dstR = addr / m_screenBuffer->cols();
                 int dstC = addr % m_screenBuffer->cols();
-                uint8_t ch = m_screenBuffer->character(srcR, srcC);
-                m_screenBuffer->writeChar(dstR, dstC, ch);
+                m_screenBuffer->copyFieldCharacter(srcR, srcC, dstR, dstC);
             }
         }
 
@@ -1297,8 +1296,7 @@ void Q5250ScreenWidget::handleDelete() {
                 int srcC = (addr + 1) % m_screenBuffer->cols();
                 int dstR = addr / m_screenBuffer->cols();
                 int dstC = addr % m_screenBuffer->cols();
-                uint8_t ch = m_screenBuffer->character(srcR, srcC);
-                m_screenBuffer->writeChar(dstR, dstC, ch);
+                m_screenBuffer->copyFieldCharacter(srcR, srcC, dstR, dstC);
             }
             // Clear last position in field
             int lastAddr = fieldEnd - 1;
@@ -1484,7 +1482,7 @@ void Q5250ScreenWidget::rightAdjustField(int row, int col) {
         if (srcAddr >= fieldStart) {
             int srcR = srcAddr / m_screenBuffer->cols();
             int srcC = srcAddr % m_screenBuffer->cols();
-            m_screenBuffer->writeChar(r, c, m_screenBuffer->character(srcR, srcC));
+            m_screenBuffer->copyFieldCharacter(srcR, srcC, r, c);
         } else {
             m_screenBuffer->writeChar(r, c, fillChar);
         }

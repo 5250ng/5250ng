@@ -77,7 +77,8 @@ class Provider : public QObject {
 
   protected:
     void watchChatReply(QNetworkReply *reply, ChatSse::Format format,
-                        const std::function<void(QNetworkReply *, const ChatSse *, bool)> &done);
+                        const std::function<void(QNetworkReply *, const ChatSse *, bool)> &done,
+                        std::function<QString(const QString &)> preview = {});
     bool completeChatStream(QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent,
                             const std::function<void(const QByteArray &)> &process);
     AuthMethod *m_authMethod = nullptr;

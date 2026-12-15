@@ -165,6 +165,7 @@ class ScreenBuffer : public QObject {
 
     // Write operations
     void writeChar(int row, int col, uint8_t ch);
+    void copyFieldCharacter(int fromRow, int fromCol, int toRow, int toCol);
     void writeChar(int row, int col, uint8_t ch, const CellAttributes &attr);
     void writeString(int row, int col, const QByteArray &data, const CellAttributes &attr = CellAttributes());
     void eraseWrite(int row, int col, int length);
@@ -204,6 +205,7 @@ class ScreenBuffer : public QObject {
     uint64_t m_guiConstructSerial = 0;
     void removeGuiConstructAt(qsizetype position);
 
+    void replaceCharacter(int row, int col, uint8_t ch);
     int index(int row, int col) const;
     bool isValidPosition(int row, int col) const;
     void updateField(int row, int col);
