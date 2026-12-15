@@ -618,7 +618,7 @@ class TestAgentClear : public QObject {
         call.id = "error-locked";
         emit provider.toolCallReceived(call);
         run->click();
-        QCOMPARE(provider.results.size(), 2);
+        QTRY_COMPARE(provider.results.size(), 2);
         QVERIFY(!provider.results.last().success);
         QVERIFY(provider.results.last().output.contains("keyboard is in an error state"));
     }
