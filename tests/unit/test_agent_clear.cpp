@@ -420,6 +420,48 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
     }
 
+    void terminalToolsKeepArgumentsScriptAndOutcomeInOneBox() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        auto *doc = panel.findChild<QTextBrowser *>()->document();
+        agent::ToolCall sendKeys;
+        sendKeys.name = agent::kToolSendKeys;
+        sendKeys.id = "keys";
+        sendKeys.arguments = R"({"keys":"TAB TAB"})";
+        sendKeys.textBefore = "Here is my next step.";
+        emit provider.toolCallReceived(sendKeys);
+
+        auto header = doc->find("Sending keys: TAB TAB");
+        QVERIFY(header.currentTable());
+        QVERIFY(!doc->find("Here is my next step.").currentTable());
+        QCOMPARE(doc->find("PRESS TAB").currentTable(), header.currentTable());
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(cancel);
+        cancel->click();
+
+        header = doc->find("Sending keys: TAB TAB");
+        QCOMPARE(doc->find("User cancelled script execution.").currentTable(), header.currentTable());
+        agent::ToolCall move;
+        move.name = agent::kToolMoveCursor;
+        move.id = "invalid-move";
+        move.arguments = "{}";
+        emit provider.toolCallReceived(move);
+        const auto invalid = doc->find("Moving cursor: rows=0, cols=0");
+        QVERIFY(invalid.currentTable());
+        QCOMPARE(doc->find("No movement specified.").currentTable(), invalid.currentTable());
+        QVERIFY(invalid.currentTable() != doc->find("Sending keys: TAB TAB").currentTable());
+        QCOMPARE(provider.results.size(), 2);
+    }
+
     void runningScriptCanBeCancelledAndReportsFailureOnce() {
         ui::widgets::Q5250ScreenWidget screen;
         ui::widgets::QAgentPanelWidget panel;

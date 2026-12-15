@@ -158,14 +158,21 @@ class QAgentPanelWidget : public QWidget {
         QString copyUrl;
         bool collapsed;
         bool highlightScript;
+        QString outcome;
+        bool failed = false;
     };
     QMap<int, CollapsibleBlock> m_collapsibleBlocks;
     QMap<QString, QString> m_copyableContent;
     int m_nextBlockId = 0;
-    std::optional<int> m_activeScriptBlock;
+    struct ActiveToolBox {
+        QString callId;
+        int blockId;
+    };
+    std::optional<ActiveToolBox> m_activeToolBox;
     int appendCollapsibleBlock(const QString &title, const QString &content,
                                bool highlightScript = false, bool collapsed = true);
-    void collapseActiveScriptBlock();
+    bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome);
+    void cancelToolBox(const QString &reason);
     QString transcriptIcon(const QString &name, const QString &color, const QString &description) const;
     QString registerCopyLink(const QString &text);
     void onAnchorClicked(const QUrl &url);
