@@ -817,34 +817,46 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
     QString labelClr = tm.color("agent.assistant.label", "#50c878");
 
     const auto &block = it.value();
-    const QString fullHtml = block.highlightScript
-        ? ScriptSyntaxHighlighter::scriptToHtml(block.content, QColor(codeBg))
-        : block.content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
-    const QString content = block.collapsed
-        ? collapsedBlockPreviewHtml(fullHtml, codeBg, codeText, labelClr, blockId)
-        : fullHtml;
-
     if (block.highlightScript) {
         const auto toggle = block.collapsed ? transcriptIcon("expand", labelClr, tr("Expand script"))
                                             : transcriptIcon("collapse", labelClr, tr("Collapse script"));
-        const auto copy = block.collapsed ? QString() :
-            QStringLiteral("<a href='%1'>%2</a>").arg(block.copyUrl,
-                                                     transcriptIcon("copy", labelClr, tr("Copy script")));
+        const bool hasScript = !block.content.isEmpty();
+        QString headerControl;
+        if (hasScript && block.collapsed) {
+            const QColor background(codeBg), foreground(codeText);
+            const QColor muted = QColor::fromRgbF(
+                (background.redF() + foreground.redF()) / 2,
+                (background.greenF() + foreground.greenF()) / 2,
+                (background.blueF() + foreground.blueF()) / 2);
+            QString normalized = block.content;
+            normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+            normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+            const auto lines = normalized.count(QLatin1Char('\n')) +
+                (normalized.endsWith(QLatin1Char('\n')) ? 0 : 1);
+            headerControl = QStringLiteral(
+                "<td align='right'><nobr><span style='color:%1; font-size:11px;'>%2</span></nobr></td>")
+                .arg(muted.name(), (lines == 1 ? tr("... 1 more line") : tr("... %1 more lines").arg(lines)).toHtmlEscaped());
+        } else if (hasScript) {
+            headerControl = QStringLiteral("<td width='28' align='right'><a href='%1'>%2</a></td>")
+                .arg(block.copyUrl, transcriptIcon("copy", labelClr, tr("Copy script")));
+        }
         const QString header = QStringLiteral(
             "<table width='100%' cellpadding='6' cellspacing='0' bgcolor='%1'>"
             "<tr><td style='border-left:3px solid %2;'>"
             "<a name='agent-block-%3' style='color:%2;'><b>%4</b></a></td>%5</tr>")
             .arg(codeBg, labelClr, QString::number(blockId), block.title.toHtmlEscaped(),
-                 block.content.isEmpty() ? QString() :
-                 QStringLiteral("<td width='28' align='right'>%1</td>"
-                                "<td width='28' align='right'><a href='toggle:%2'>%3</a></td>")
-                     .arg(copy, QString::number(blockId), toggle));
-        const int columns = block.content.isEmpty() ? 1 : 3;
+                 hasScript ? headerControl +
+                     QStringLiteral("<td width='28' align='right'><a href='toggle:%1'>%2</a></td>")
+                         .arg(QString::number(blockId), toggle)
+                     : QString());
+        const int columns = hasScript ? 3 : 1;
         const QString row = QStringLiteral("<tr><td colspan='%1' style='border-left:3px solid %2;'>%3</td></tr>");
-        const QString body = block.content.isEmpty() ? QString() :
-            row.arg(QString::number(columns), labelClr,
-                    QStringLiteral("<span style='color:%1; font-family:monospace; font-size:12px; "
-                                   "white-space:pre-wrap;'>%2</span>").arg(codeText, content));
+        const QString body = hasScript && !block.collapsed
+            ? row.arg(QString::number(columns), labelClr,
+                      QStringLiteral("<span style='color:%1; font-family:monospace; font-size:12px; "
+                                     "white-space:pre-wrap;'>%2</span>")
+                          .arg(codeText, ScriptSyntaxHighlighter::scriptToHtml(block.content, QColor(codeBg))))
+            : QString();
         const QString outcome = block.outcome.isEmpty() ? QString() :
             row.arg(QString::number(columns), labelClr,
                     QStringLiteral("<span style='color:%1;'>%2</span>")
@@ -853,6 +865,10 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         return header + body + outcome + QStringLiteral("</table>");
     }
 
+    const QString fullHtml = block.content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+    const QString content = block.collapsed
+        ? collapsedBlockPreviewHtml(fullHtml, codeBg, codeText, labelClr, blockId)
+        : fullHtml;
     const QString arrow = block.collapsed ? QStringLiteral("\u25b6") : QStringLiteral("\u25bc");
     return QStringLiteral(
         "<table width='100%' cellpadding='6' cellspacing='0'>"
