@@ -199,6 +199,7 @@ class MainWindow : public MainWindowBase {
         QWidget *terminalContainer = nullptr;
         QSplitter *splitter = nullptr;
         ui::widgets::QAgentPanelWidget *agentPanel = nullptr;
+        bool agentPanelDetached = false;
         ui::widgets::QReplayControls *replayControls = nullptr;
         ui::widgets::Q5250TerminalView *terminalView;
         ui::widgets::Q5250ScreenWidget *displayWidget;
@@ -248,6 +249,11 @@ class MainWindow : public MainWindowBase {
         QByteArray lastScreenHash;
     };
     static void setAgentPanelVisible(Session *session, bool visible);
+    Session *sessionForAgentPanel(ui::widgets::QAgentPanelWidget *panel) const;
+    void detachAgentPanel(ui::widgets::QAgentPanelWidget *panel, bool detached);
+    void showAgentPanelSession(ui::widgets::QAgentPanelWidget *panel);
+    void updateDetachedAgentTitle(Session *session);
+    quint64 m_agentTabBlink = 0;
     void adjustTerminalZoom(Session *session, int steps);
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
@@ -304,6 +310,7 @@ class MainWindow : public MainWindowBase {
         core::SessionLogger::Verbosity logVerbosity = core::SessionLogger::ScreensAndKeys;
         QPointer<ui::widgets::QAgentPanelWidget> agentPanel;
         bool agentPanelVisible = false;
+        bool agentPanelDetached = false;
         bool readOnly = false;
         bool hotspots = false;
         bool cursorRules = false;

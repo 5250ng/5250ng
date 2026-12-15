@@ -76,12 +76,97 @@ class TestLocalAiProvider : public QObject {
     Q_OBJECT
 
   private slots:
+    void rejectsGeneratedScriptsWithInvalidCursorCoordinates() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.response.body = R"({"choices":[{"finish_reason":"stop","message":{"content":"WAIT 5\nMOVE CURSOR AT 18 8"}}]})";
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("test-model");
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(provider);
+        QSignalSpy generated(&generator, &agent::ScriptGeneratorSubagent::scriptGenerated);
+        QSignalSpy errors(&generator, &agent::ScriptGeneratorSubagent::generationError);
+        generator.generate("Go to row 18, column 8", {});
+        QTRY_COMPARE(errors.size(), 1);
+        QCOMPARE(generated.size(), 0);
+        const auto error = errors.first().first().toString();
+        QVERIFY(error.contains("Line 2"));
+        QVERIFY(error.contains("(row,col)"));
+
+        server.response.body = R"json({"choices":[{"finish_reason":"stop","message":{"content":"MOVE CURSOR AT (18, 8)"}}]})json";
+        generator.generate("Go to row 18, column 8", {});
+        QTRY_COMPARE(generated.size(), 1);
+        QCOMPARE(generated.first().first().toString(), QString("MOVE CURSOR AT (18, 8)"));
+        QCOMPARE(errors.size(), 1);
+    }
+
     void initTestCase() {
         QVERIFY(m_settings.isValid());
         QCoreApplication::setOrganizationName("5250ng Tests");
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.filePath("user"));
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_settings.filePath("system"));
+    }
+
+    void rejectsRawToolMarkup_data() {
+        QTest::addColumn<QString>("finishReason");
+        QTest::addColumn<bool>("stream");
+        QTest::newRow("stop") << QString("stop") << false;
+        QTest::newRow("length") << QString("length") << false;
+        QTest::newRow("stream stop") << QString("stop") << true;
+        QTest::newRow("stream length") << QString("length") << true;
+        QTest::newRow("interrupted stream") << QString() << true;
+    }
+
+    void rejectsRawToolMarkup() {
+        QFETCH(QString, finishReason);
+        QFETCH(bool, stream);
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString raw = QStringLiteral("\n\n<\uFF5CDSML\uFF5C calls>\n<\uFF5CDSML\uFF5C invoke name=\"send_keys\">");
+        if (stream) {
+            server.response.headers["Content-Type"] = "text/event-stream";
+            const auto sse = [](QJsonObject choice) {
+                const QJsonObject chunk{{"choices", QJsonArray{choice}}};
+                return "data: " + QJsonDocument(chunk).toJson(QJsonDocument::Compact) + "\n\n";
+            };
+            const auto split = raw.indexOf(QStringLiteral("DSML"));
+            server.response.body = sse({{"delta", QJsonObject{{"content", raw.left(split)}}}});
+            server.response.body += sse({{"delta", QJsonObject{{"content", raw.mid(split)}}}});
+            if (!finishReason.isEmpty()) {
+                server.response.body += sse({{"finish_reason", finishReason}});
+                server.response.body += "data: [DONE]\n\n";
+            }
+        } else {
+            const QJsonObject reply{{"choices", QJsonArray{
+                QJsonObject{{"finish_reason", finishReason}, {"message", QJsonObject{
+                    {"role", "assistant"}, {"content", raw},
+                }}},
+            }}};
+            server.response.body = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+        }
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("test-model");
+        QSignalSpy received(&provider, &agent::Provider::responseReceived);
+        QSignalSpy errors(&provider, &agent::Provider::responseError);
+        QSignalSpy calls(&provider, &agent::Provider::toolCallReceived);
+        QSignalSpy chunks(&provider, &agent::Provider::streamingChunk);
+        provider.sendMessage("A sample request", {});
+        QTRY_COMPARE(errors.size(), 1);
+        QVERIFY(errors.first().first().toString().contains("tool call was not run"));
+        QVERIFY(received.isEmpty());
+        QVERIFY(calls.isEmpty());
+        for (const auto &chunk : std::as_const(chunks))
+            QVERIFY(chunk.first().toString().trimmed().isEmpty());
+
+        server.response.headers["Content-Type"] = "application/json";
+        server.response.body = R"({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}]})";
+        provider.sendMessage("Try again", {});
+        QTRY_COMPARE(received.size(), 1);
+        QCOMPARE(server.requests.size(), 2);
+        const auto body = QJsonDocument::fromJson(server.requests.last().body).object();
+        for (const auto &message : body.value("messages").toArray())
+            QVERIFY(message.toObject().value("role").toString() != "assistant");
     }
 
     void showsOpenAiChunksBeforeTheStreamFinishes() {

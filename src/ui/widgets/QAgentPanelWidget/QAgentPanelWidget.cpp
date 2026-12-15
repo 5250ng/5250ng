@@ -34,11 +34,15 @@
 #include <algorithm>
 #include <QApplication>
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #include <QTextTable>
 #include <QFileInfo>
+#include <QFile>
+#include <QPainter>
+#include <QSvgRenderer>
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QPointer>
@@ -47,8 +51,10 @@
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QStyle>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextDocumentFragment>
 #include <QUuid>
 #include <utility>
 
@@ -102,6 +108,20 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
 
     headerLayout->addStretch();
 
+    m_showSessionButton = new QPushButton(tr("Show session"), this);
+    m_showSessionButton->setFixedHeight(22);
+    connect(m_showSessionButton, &QPushButton::clicked,
+            this, &QAgentPanelWidget::showSessionRequested);
+    headerLayout->addWidget(m_showSessionButton);
+
+    m_detachButton = new QPushButton(this);
+    m_detachButton->setFixedHeight(22);
+    connect(m_detachButton, &QPushButton::clicked, this, [this] {
+        emit detachRequested(!m_detached);
+    });
+    headerLayout->addWidget(m_detachButton);
+    setDetached(false);
+
     m_stopButton = new QPushButton("Stop", this);
     m_stopButton->setFixedHeight(22);
     m_stopButton->setStyleSheet("font-size: 11px; padding: 2px 8px;");
@@ -153,6 +173,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     // --- Chat history ---
     m_chatHistory = new QTextBrowser(this);
     m_chatHistory->setReadOnly(true);
+    m_chatHistory->installEventFilter(this);
     m_chatHistory->setOpenLinks(false);
     m_chatHistory->setOpenExternalLinks(false);
     m_chatHistory->setAccessibleName("Agent transcript");
@@ -244,11 +265,54 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
             this, &QAgentPanelWidget::rebuildTranscript);
 }
 
+void QAgentPanelWidget::setDetached(bool detached) {
+    m_detached = detached;
+    m_showSessionButton->setVisible(detached);
+    const auto action = detached ? tr("Attach Agent Panel") : tr("Detach Agent Panel");
+    m_detachButton->setAccessibleName(action);
+    m_detachButton->setToolTip(action);
+    m_detachButton->setIcon(style()->standardIcon(detached ? QStyle::SP_TitleBarNormalButton
+                                                         : QStyle::SP_TitleBarMaxButton));
+}
+
+void QAgentPanelWidget::focusPanel() {
+    QWidget *target = m_inputField->isEnabled()
+        ? static_cast<QWidget *>(m_inputField) : m_stopButton;
+    target->setFocus();
+}
+
+void QAgentPanelWidget::closeEvent(QCloseEvent *event) {
+    if (!m_detached) {
+        QWidget::closeEvent(event);
+        return;
+    }
+    event->ignore();
+    emit detachRequested(false);
+}
+
 // ---------------------------------------------------------------------------
 // Event filter — Enter sends, Shift+Enter inserts newline
 // ---------------------------------------------------------------------------
 
 bool QAgentPanelWidget::eventFilter(QObject *obj, QEvent *event) {
+    if (obj == m_chatHistory &&
+        (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        const bool copy = key->matches(QKeySequence::Copy);
+        const bool selectAll = key->matches(QKeySequence::SelectAll);
+        if (copy || selectAll) {
+            key->accept();
+            if (event->type() == QEvent::KeyPress) {
+                if (selectAll) {
+                    m_chatHistory->selectAll();
+                } else if (const auto cursor = m_chatHistory->textCursor(); cursor.hasSelection()) {
+                    QApplication::clipboard()->setText(QTextDocumentFragment(cursor).toPlainText());
+                }
+            }
+            return true;
+        }
+    }
+
     if (obj == m_inputField && event->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(event);
         if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
@@ -308,6 +372,7 @@ void QAgentPanelWidget::setProvider(agent::Provider *provider) {
         disconnect(m_provider, nullptr, this, nullptr);
         m_provider->cancel();
         m_provider->deleteLater();
+        cancelToolBox(tr("Cancelled when the provider changed."));
         m_pendingToolCall.reset();
         m_pendingAuthMessage.reset();
         if (m_scriptRunner && m_scriptRunner->isRunning())
@@ -410,8 +475,14 @@ void QAgentPanelWidget::setDisplayWidget(Q5250ScreenWidget *display) {
 
 void QAgentPanelWidget::setTerminalConnected(bool connected) {
     m_terminalConnected = connected;
-    if (!connected && m_scriptRunner && m_scriptRunner->isRunning())
-        m_scriptRunner->stop("The terminal session disconnected.");
+    if (connected)
+        return;
+    const QString reason = tr("The terminal session disconnected.");
+    if (m_scriptRunner && m_scriptRunner->isRunning())
+        m_scriptRunner->stop(reason);
+    else if (m_activeToolBox && m_pendingToolCall &&
+             m_activeToolBox->callId == m_pendingToolCall->call.id)
+        onScriptFinished(false, reason);
 }
 
 void QAgentPanelWidget::prepareForReconnect() {
@@ -427,6 +498,9 @@ void QAgentPanelWidget::prepareForReconnect() {
         pendingToolId = m_generationToolCallId;
 
     const bool waitingForReply = !m_inputField->isEnabled();
+    const QString reconnected = tr("The terminal session was reconnected before the tool finished.");
+    const bool boxed = m_activeToolBox.has_value();
+    cancelToolBox(reconnected);
     m_pendingToolCall.reset();
     m_pendingAuthMessage.reset();
     disconnectScriptGeneration();
@@ -447,8 +521,9 @@ void QAgentPanelWidget::prepareForReconnect() {
         agent::ToolResult result;
         result.toolCallId = *pendingToolId;
         result.success = false;
-        result.output = "The terminal session was reconnected before the tool finished.";
-        appendError(result.output);
+        result.output = reconnected;
+        if (!boxed)
+            appendError(result.output);
         setInputEnabled(false);
         showThinkingIndicator();
         m_provider->sendToolResult(result);
@@ -560,27 +635,63 @@ void QAgentPanelWidget::appendToolStatus(const QString &label, const QString &de
 }
 
 void QAgentPanelWidget::appendScriptBlock(const QString &script) {
-    appendTranscript([script, copy = registerCopyLink(script)] {
-        auto &tm = ui::themes::ThemeManager::instance();
-        QString codeBg   = tm.color("agent.code.background", "#1a1a2e");
-        QString codeText = tm.color("agent.code.text", "#d4d4d4");
+    if (!m_activeToolBox)
+        return;
+    auto &block = m_collapsibleBlocks[m_activeToolBox->blockId];
+    block.content = script;
+    block.copyUrl = registerCopyLink(script);
+    block.collapsed = false;
+    replaceCollapsibleBlock(m_activeToolBox->blockId);
+}
 
-        const QString escaped = ScriptSyntaxHighlighter::scriptToHtml(script, QColor(codeBg));
+bool QAgentPanelWidget::finishToolBox(const QString &toolCallId, bool success, const QString &outcome) {
+    if (!m_activeToolBox || m_activeToolBox->callId != toolCallId)
+        return false;
+    const auto active = std::exchange(m_activeToolBox, std::nullopt);
+    auto block = m_collapsibleBlocks.find(active->blockId);
+    if (block != m_collapsibleBlocks.end()) {
+        block->outcome = outcome;
+        block->failed = !success;
+        block->collapsed = true;
+        const auto scroll = preserveTranscriptScroll(m_chatHistory);
+        replaceCollapsibleBlock(active->blockId);
+    }
+    return true;
+}
 
-        QString html = QStringLiteral(
-            "<table width='100%' cellpadding='8' cellspacing='0'>"
-            "<tr><td style='background-color:%1; color:%2; font-family:monospace;'>"
-            "<b>5250script:</b> &nbsp; <a href='%4'>Copy</a><br/>"
-            "<span style='white-space:pre-wrap;'>%3</span>"
-            "</td></tr></table>")
-            .arg(codeBg, codeText, escaped, copy);
+void QAgentPanelWidget::cancelToolBox(const QString &reason) {
+    if (m_activeToolBox) {
+        const QString toolCallId = m_activeToolBox->callId;
+        finishToolBox(toolCallId, false, reason);
+    }
+}
 
-        return html;
-    });
+QString QAgentPanelWidget::transcriptIcon(const QString &name, const QString &color,
+                                          const QString &description) const {
+    const QString fileName = QStringLiteral(":/icons/agent-%1.svg").arg(name);
+    const QUrl resource(QStringLiteral("agent-icon:/%1.svg?color=%2")
+                        .arg(name, QColor(color).name().mid(1)));
+    auto *doc = m_chatHistory->document();
+    if (!doc->resource(QTextDocument::ImageResource, resource).isValid()) {
+        QFile file(fileName);
+        if (!file.open(QIODevice::ReadOnly))
+            return description.toHtmlEscaped();
+        QByteArray svg = file.readAll();
+        svg.replace("currentColor", QColor(color).name().toLatin1());
+        QSvgRenderer renderer(svg);
+        QImage image(32, 32, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        renderer.render(&painter);
+        painter.end();
+        doc->addResource(QTextDocument::ImageResource, resource, image);
+    }
+    return QStringLiteral("<img src='%1' width='16' height='16' alt='%2' title='%2'/>")
+        .arg(resource.toString().toHtmlEscaped(), description.toHtmlEscaped());
 }
 
 // ---------------------------------------------------------------------------
-// Collapsible blocks (for subagent output)
+// Collapsible blocks
 // ---------------------------------------------------------------------------
 
 QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
@@ -593,10 +704,6 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
     QString labelClr = tm.color("agent.assistant.label", "#50c878");
 
     const auto &block = it.value();
-    QString arrow = block.collapsed
-        ? QStringLiteral("\xe2\x96\xb6")   // ▶
-        : QStringLiteral("\xe2\x96\xbc");   // ▼
-
     const QString fullHtml = block.highlightScript
         ? ScriptSyntaxHighlighter::scriptToHtml(block.content, QColor(codeBg))
         : block.content.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
@@ -604,6 +711,36 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         ? collapsedBlockPreviewHtml(fullHtml, codeBg, codeText, labelClr, blockId)
         : fullHtml;
 
+    if (block.highlightScript) {
+        const auto toggle = block.collapsed ? transcriptIcon("expand", labelClr, tr("Expand script"))
+                                            : transcriptIcon("collapse", labelClr, tr("Collapse script"));
+        const auto copy = block.collapsed ? QString() :
+            QStringLiteral("<a href='%1'>%2</a>").arg(block.copyUrl,
+                                                     transcriptIcon("copy", labelClr, tr("Copy script")));
+        const QString header = QStringLiteral(
+            "<table width='100%' cellpadding='6' cellspacing='0' bgcolor='%1'>"
+            "<tr><td style='border-left:3px solid %2;'>"
+            "<a href='toggle:%3' style='color:%2; text-decoration:none;'><b>%4</b></a></td>%5</tr>")
+            .arg(codeBg, labelClr, QString::number(blockId), block.title.toHtmlEscaped(),
+                 block.content.isEmpty() ? QString() :
+                 QStringLiteral("<td width='28' align='right'>%1</td>"
+                                "<td width='28' align='right'><a href='toggle:%2'>%3</a></td>")
+                     .arg(copy, QString::number(blockId), toggle));
+        const int columns = block.content.isEmpty() ? 1 : 3;
+        const QString row = QStringLiteral("<tr><td colspan='%1' style='border-left:3px solid %2;'>%3</td></tr>");
+        const QString body = block.content.isEmpty() ? QString() :
+            row.arg(QString::number(columns), labelClr,
+                    QStringLiteral("<span style='color:%1; font-family:monospace; font-size:12px; "
+                                   "white-space:pre-wrap;'>%2</span>").arg(codeText, content));
+        const QString outcome = block.outcome.isEmpty() ? QString() :
+            row.arg(QString::number(columns), labelClr,
+                    QStringLiteral("<span style='color:%1;'>%2</span>")
+                        .arg(block.failed ? tm.color("agent.error.text", "#ff6b6b") : labelClr,
+                             block.outcome.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"))));
+        return header + body + outcome + QStringLiteral("</table>");
+    }
+
+    const QString arrow = block.collapsed ? QStringLiteral("\u25b6") : QStringLiteral("\u25bc");
     return QStringLiteral(
         "<table width='100%' cellpadding='6' cellspacing='0'>"
         "<tr><td style='background-color:%1; border-left: 3px solid %2;'>"
@@ -621,18 +758,20 @@ QString QAgentPanelWidget::registerCopyLink(const QString &text) {
     return QStringLiteral("agent-copy:") + id;
 }
 
-void QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content,
-                                               bool highlightScript) {
+int QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content,
+                                              bool highlightScript, bool collapsed) {
     int blockId = m_nextBlockId++;
     CollapsibleBlock block;
     block.title = title;
     block.content = content;
     block.highlightScript = highlightScript;
-    block.copyUrl = registerCopyLink(content);
-    block.collapsed = true;
+    if (!content.isEmpty())
+        block.copyUrl = registerCopyLink(content);
+    block.collapsed = collapsed;
     m_collapsibleBlocks.insert(blockId, block);
 
     appendTranscript([this, blockId] { return buildCollapsibleHtml(blockId); });
+    return blockId;
 }
 
 void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
@@ -677,7 +816,7 @@ void QAgentPanelWidget::onAnchorClicked(const QUrl &url) {
     if (url.scheme() == QStringLiteral("toggle")) {
         bool ok;
         int blockId = url.path().toInt(&ok);
-        if (ok && m_collapsibleBlocks.contains(blockId)) {
+        if (ok && m_collapsibleBlocks.contains(blockId) && !m_collapsibleBlocks[blockId].content.isEmpty()) {
             m_collapsibleBlocks[blockId].collapsed =
                 !m_collapsibleBlocks[blockId].collapsed;
             replaceCollapsibleBlock(blockId);
@@ -700,6 +839,33 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
     // Display any text the LLM emitted alongside the tool call
     if (!call.textBefore.isEmpty()) {
         appendAssistantMessage(call.textBefore);
+    }
+
+    QString title;
+    if (call.name == agent::kToolRunScript) {
+        title = tr("Executing 5250script");
+    } else if (call.name == agent::kToolGenerateScript) {
+        title = tr("Generating script for: %1").arg(call.taskText());
+    } else if (call.name == agent::kToolSendKeys) {
+        title = tr("Sending keys: %1").arg(call.keysText());
+    } else if (call.name == agent::kToolTypeText) {
+        title = tr("Typing: \"%1\"").arg(call.typeText());
+    } else if (call.name == agent::kToolSetCursorPosition) {
+        title = tr("Moving cursor to: row=%1, col=%2").arg(call.row()).arg(call.col());
+    } else if (call.name == agent::kToolMoveCursor || call.name == agent::kToolWaitForText) {
+        const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+        if (call.name == agent::kToolMoveCursor) {
+            title = tr("Moving cursor: rows=%1, cols=%2")
+                .arg(args.value("rows").toInt()).arg(args.value("cols").toInt());
+        } else {
+            const auto timeout = args.value("timeout");
+            title = tr("Waiting for text: \"%1\" (timeout %2 ms)")
+                .arg(args.value("text").toString()).arg(timeout.isUndefined() ? 30000 : timeout.toInt());
+        }
+    }
+    if (!title.isEmpty()) {
+        cancelToolBox(tr("Interrupted by a new tool call."));
+        m_activeToolBox = ActiveToolBox{call.id, appendCollapsibleBlock(title, {}, true)};
     }
 
     const auto &tools = agent::providerToolDefinitions();
@@ -868,47 +1034,19 @@ void QAgentPanelWidget::onCancelScriptClicked() {
         return;
     }
 
-    QString toolCallId = m_pendingToolCall->call.id;
+    const QString toolCallId = m_pendingToolCall->call.id;
     m_pendingToolCall.reset();
-    m_toolCallBar->setVisible(false);
-
-    appendError("Script execution cancelled by user.");
-
-    if (m_provider) {
-        agent::ToolResult result;
-        result.toolCallId = toolCallId;
-        result.success = false;
-        result.output = "User cancelled script execution.";
-        showThinkingIndicator();
-        m_provider->sendToolResult(result);
-    } else {
-        setInputEnabled(true);
-    }
+    m_toolCallBar->hide();
+    sendToolResult({toolCallId, false, tr("User cancelled script execution.")});
 }
 
 void QAgentPanelWidget::onScriptFinished(bool success, const QString &log) {
     if (!m_pendingToolCall) return;
 
-    QString toolCallId = m_pendingToolCall->call.id;
+    const QString toolCallId = m_pendingToolCall->call.id;
     m_pendingToolCall.reset();
-    m_toolCallBar->setVisible(false);
-
-    if (success) {
-        appendToolStatus("Script completed.");
-    } else {
-        appendError("Script failed: " + log);
-    }
-
-    if (m_provider) {
-        agent::ToolResult result;
-        result.toolCallId = toolCallId;
-        result.success = success;
-        result.output = log;
-        showThinkingIndicator();
-        m_provider->sendToolResult(result);
-    } else {
-        setInputEnabled(true);
-    }
+    m_toolCallBar->hide();
+    sendToolResult({toolCallId, success, log});
 }
 
 // ---------------------------------------------------------------------------
@@ -918,23 +1056,9 @@ void QAgentPanelWidget::onScriptFinished(bool success, const QString &log) {
 void QAgentPanelWidget::onGenerateScriptToolCall(const agent::ToolCall &call) {
     QString task = call.taskText();
     if (task.isEmpty()) {
-        appendError("Agent requested script generation but no task was provided.");
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No task description provided.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, tr("No task description provided.")});
         return;
     }
-
-    appendTranscript(
-        QStringLiteral("<i>Generating script for: %1...</i>")
-            .arg(task.toHtmlEscaped()));
 
     if (!m_scriptGenerator) {
         m_scriptGenerator = new agent::ScriptGeneratorSubagent(this);
@@ -974,35 +1098,14 @@ void QAgentPanelWidget::disconnectScriptGeneration() {
 
 void QAgentPanelWidget::onScriptGenerated(const QString &toolCallId,
                                           const QString &script) {
-    // Show subagent output in a collapsible block (folded by default)
-    appendCollapsibleBlock("Script generation output", script, true);
-
-    if (m_provider) {
-        agent::ToolResult result;
-        result.toolCallId = toolCallId;
-        result.success = true;
-        result.output = script;
-        showThinkingIndicator();
-        m_provider->sendToolResult(result);
-    } else {
-        setInputEnabled(true);
-    }
+    if (m_activeToolBox && m_activeToolBox->callId == toolCallId)
+        appendScriptBlock(script);
+    sendToolResult({toolCallId, true, script});
 }
 
 void QAgentPanelWidget::onScriptGenerationError(const QString &toolCallId,
                                                 const QString &error) {
-    appendError("Script generation failed: " + error);
-
-    if (m_provider) {
-        agent::ToolResult result;
-        result.toolCallId = toolCallId;
-        result.success = false;
-        result.output = "Script generation failed: " + error;
-        showThinkingIndicator();
-        m_provider->sendToolResult(result);
-    } else {
-        setInputEnabled(true);
-    }
+    sendToolResult({toolCallId, false, tr("Script generation failed: %1").arg(error)});
 }
 
 // ---------------------------------------------------------------------------
@@ -1177,7 +1280,9 @@ void QAgentPanelWidget::onCancelFileToolClicked() {
 }
 
 void QAgentPanelWidget::sendToolResult(const agent::ToolResult &result) {
-    if (!result.success)
+    const bool boxed = finishToolBox(result.toolCallId, result.success,
+                                     result.success ? tr("Completed.") : result.output);
+    if (!result.success && !boxed)
         appendError(result.output);
     if (m_provider) {
         showThinkingIndicator();
@@ -1255,31 +1360,12 @@ agent::ToolResult QAgentPanelWidget::listApprovedFolder(const agent::ToolCall &c
 void QAgentPanelWidget::onSendKeysToolCall(const agent::ToolCall &call) {
     QString keys = call.keysText();
     if (keys.isEmpty()) {
-        appendError("Agent requested send_keys but no keys were provided.");
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No keys provided.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, "No keys provided."});
         return;
     }
 
     if (!m_displayWidget) {
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No terminal session available.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, "No terminal session available."});
         return;
     }
 
@@ -1305,8 +1391,6 @@ void QAgentPanelWidget::onSendKeysToolCall(const agent::ToolCall &call) {
     }
 
     QString script = scriptLines.join('\n');
-
-    appendToolStatus("Sending keys:", QStringLiteral(" ") + keys.toHtmlEscaped());
 
     // Store as pending and run through the script runner (same flow as run_5250script)
     agent::ToolCall scriptCall;
@@ -1340,39 +1424,18 @@ void QAgentPanelWidget::onSendKeysToolCall(const agent::ToolCall &call) {
 void QAgentPanelWidget::onTypeTextToolCall(const agent::ToolCall &call) {
     QString text = call.typeText();
     if (text.isEmpty()) {
-        appendError("Agent requested type_text but no text was provided.");
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No text provided.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, "No text provided."});
         return;
     }
 
     if (!m_displayWidget) {
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No terminal session available.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, "No terminal session available."});
         return;
     }
 
     // Escape for the 5250script TYPE literal (backslashes, quotes, line
     // breaks and $), as the MCP tool does
     QString script = QString("TYPE \"%1\"").arg(mcp::escapeInterpolatedScriptString(text));
-
-    appendToolStatus("Typing:", QStringLiteral(" ") + text.toHtmlEscaped());
 
     // Store as pending and run through the script runner (same flow as run_5250script)
     agent::ToolCall scriptCall;
@@ -1475,39 +1538,19 @@ void QAgentPanelWidget::onSetCursorPositionToolCall(const agent::ToolCall &call)
     int col = call.col();
 
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No terminal session available.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, "No terminal session available."});
         return;
     }
 
     auto *buf = m_displayWidget->screenBuffer();
     if (row < 0 || row >= buf->rows() || col < 0 || col >= buf->cols()) {
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = QString("Position (%1, %2) out of bounds (screen is %3x%4).")
-                .arg(row).arg(col).arg(buf->rows()).arg(buf->cols());
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, QString("Position (%1, %2) out of bounds (screen is %3x%4).")
+                .arg(row).arg(col).arg(buf->rows()).arg(buf->cols())});
         return;
     }
 
     // MOVE CURSOR AT uses 1-based coordinates in 5250script
     QString script = QString("MOVE CURSOR AT (%1,%2)").arg(row + 1).arg(col + 1);
-
-    appendToolStatus("Moving cursor to:", QStringLiteral(" row=%1, col=%2").arg(row).arg(col));
 
     agent::ToolCall scriptCall;
     scriptCall.id = call.id;
@@ -1540,16 +1583,7 @@ void QAgentPanelWidget::onMoveCursorToolCall(const agent::ToolCall &call) {
     int cols = obj.value("cols").toInt(0);
 
     if (!m_displayWidget) {
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No terminal session available.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, "No terminal session available."});
         return;
     }
 
@@ -1562,19 +1596,10 @@ void QAgentPanelWidget::onMoveCursorToolCall(const agent::ToolCall &call) {
     const int maxCols = buf ? buf->rows() * buf->cols() - 1 : 27 * 132 - 1;
     const bool outOfRange = rows < -maxRows || rows > maxRows || cols < -maxCols || cols > maxCols;
     if ((rows == 0 && cols == 0) || outOfRange) {
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = outOfRange
+        sendToolResult({call.id, false, outOfRange
                 ? QString("Movement out of range: rows must be within +/-%1 and cols within "
                           "+/-%2 on this screen.").arg(maxRows).arg(maxCols)
-                : QString("No movement specified.");
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+                : QString("No movement specified.")});
         return;
     }
 
@@ -1595,8 +1620,6 @@ void QAgentPanelWidget::onMoveCursorToolCall(const agent::ToolCall &call) {
     }
 
     QString script = scriptLines.join('\n');
-
-    appendToolStatus("Moving cursor:", QStringLiteral(" rows=%1, cols=%2").arg(rows).arg(cols));
 
     agent::ToolCall scriptCall;
     scriptCall.id = call.id;
@@ -1630,32 +1653,14 @@ void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
     const int timeout = timeoutValue.isUndefined() ? 30000 : timeoutValue.toInt();
 
     if (text.isEmpty()) {
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = "No text provided.";
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+        sendToolResult({call.id, false, "No text provided."});
         return;
     }
 
     if (!m_displayWidget || timeout < 1 || timeout > core::ScriptConfig::kMaxExpectTimeoutMs) {
-        if (m_provider) {
-            agent::ToolResult result;
-            result.toolCallId = call.id;
-            result.success = false;
-            result.output = !m_displayWidget ? QStringLiteral("No terminal session available.")
+        sendToolResult({call.id, false, !m_displayWidget ? QStringLiteral("No terminal session available.")
                 : QStringLiteral("Timeout must be an integer from 1 to %1 milliseconds.")
-                      .arg(core::ScriptConfig::kMaxExpectTimeoutMs);
-            showThinkingIndicator();
-            m_provider->sendToolResult(result);
-        } else {
-            setInputEnabled(true);
-        }
+                      .arg(core::ScriptConfig::kMaxExpectTimeoutMs)});
         return;
     }
 
@@ -1669,13 +1674,12 @@ void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
         "ENDIF\n"
     ).arg(timeout).arg(mcp::escapeScriptString(text), mcp::escapeInterpolatedScriptString(text));
 
-    appendToolStatus("Waiting for text:", QStringLiteral(" \"%1\" (timeout: %2ms)").arg(text.toHtmlEscaped(), QString::number(timeout)));
-
     agent::ToolCall scriptCall;
     scriptCall.id = call.id;
     scriptCall.name = call.name;
     scriptCall.arguments = QString::fromUtf8(
         QJsonDocument(QJsonObject{{"script", script}}).toJson(QJsonDocument::Compact));
+    appendScriptBlock(script);
     m_pendingToolCall = PendingToolCall{scriptCall};
     onRunScriptClicked();
 }
@@ -1903,6 +1907,7 @@ void QAgentPanelWidget::showStreamingChunk(const QString &chunk) {
 // ---------------------------------------------------------------------------
 
 void QAgentPanelWidget::cancelActiveWork() {
+    cancelToolBox(tr("Cancelled."));
     // Drop the pending call before stopping the runner: it emits finished
     // synchronously and would otherwise send a result to the provider.
     m_pendingToolCall.reset();

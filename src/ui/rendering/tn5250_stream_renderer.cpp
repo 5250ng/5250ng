@@ -164,7 +164,10 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             for (int addr = nextAddr; addr < nextAddr + fieldLen && addr < totalCells; ++addr) {
                 if (screen->guiConstructAt(addr / screen->cols(), addr % screen->cols()) != fieldOwner)
                     continue;
-                auto &attributes = screen->cell(addr / screen->cols(), addr % screen->cols()).attributes;
+                auto &cell = screen->cell(addr / screen->cols(), addr % screen->cols());
+                auto &attributes = cell.attributes;
+                if (attributes.markerByte && cell.character == attributes.markerByte)
+                    cell.character = 0x40;
                 attributes.markerByte = 0;
                 attributes.nonDisplay = !isProtected && currentAttr.nonDisplay;
             }
@@ -401,7 +404,11 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
                 // Attribute indicator byte - occupies a display position (shown as blank).
                 // Store the display attributes it defines in the marker cell so the
                 // final inheritance pass can propagate them to subsequent cells.
-                screen->writeChar(currentRow, currentCol, 0x40, markerAttributes(byte));
+                const auto field = screen->getField(currentRow, currentCol);
+                const bool editable = field.length > 0 && !field.protected_field;
+                auto attributes = markerAttributes(byte);
+                attributes.protected_field = !editable;
+                screen->writeChar(currentRow, currentCol, editable ? byte : 0x40, attributes);
                 currentAttr = displayAttributes(byte);
                 LOG_DEBUG(QString("[StreamRenderer] AttrByte: 0x%1 at (%2,%3) color=%4 rev=%5 ul=%6 nonDisp=%7")
                     .arg(byte, 2, 16, QChar('0')).arg(currentRow).arg(currentCol)

@@ -21,7 +21,9 @@
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QClipboard>
 #include <QJsonDocument>
+#include <QShortcut>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollBar>
@@ -173,6 +175,41 @@ class TestAgentClear : public QObject {
         QVERIFY(panel.findChild<QTextBrowser *>()->toPlainText().contains("Stopped"));
         QTest::keyClick(input, Qt::Key_Escape);
         QCOMPARE(provider.cancels, 1);
+    }
+
+    void editShortcutsUseTheFocusedTranscript() {
+        QWidget window;
+        QVBoxLayout layout(&window);
+        QWidget terminal;
+        terminal.setFocusPolicy(Qt::StrongFocus);
+        ui::widgets::QAgentPanelWidget panel;
+        layout.addWidget(&terminal);
+        layout.addWidget(&panel);
+        panel.appendAssistantMessage("Select this transcript.");
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+
+        const QKeySequence copy(QKeySequence::Copy);
+        const QKeySequence selectAll(QKeySequence::SelectAll);
+        QShortcut windowCopy(copy, &window);
+        QShortcut windowSelectAll(selectAll, &window);
+        QSignalSpy copiedFromWindow(&windowCopy, &QShortcut::activated);
+        QSignalSpy selectedInWindow(&windowSelectAll, &QShortcut::activated);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        transcript->setFocus();
+        QTRY_VERIFY(transcript->hasFocus());
+
+        QTest::keySequence(transcript, selectAll);
+        QVERIFY(transcript->textCursor().hasSelection());
+        QCOMPARE(selectedInWindow.size(), 0);
+        QTest::keySequence(transcript, copy);
+        QCOMPARE(QApplication::clipboard()->text(), transcript->toPlainText());
+        QCOMPARE(copiedFromWindow.size(), 0);
+
+        terminal.setFocus();
+        QTest::keySequence(&terminal, copy);
+        QCOMPARE(copiedFromWindow.size(), 1);
     }
 
     void streamedTextIsReplacedByOneCompleteReply() {
@@ -372,6 +409,128 @@ class TestAgentClear : public QObject {
         scrollBar->setValue(scrollBar->maximum());
         panel.appendAssistantMessage("Follow this reply");
         QCOMPARE(scrollBar->value(), scrollBar->maximum());
+    }
+
+    void scriptBoxTracksApprovalAndCompletion() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        const QString script = "WAIT 80\n# Keep exact clipboard text";
+        const QJsonObject args{{"script", script}};
+        agent::ToolCall call;
+        call.name = agent::kToolRunScript;
+        call.id = "script-box";
+        call.arguments = QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact));
+        emit provider.toolCallReceived(call);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+        QVERIFY(transcript->toHtml().contains("agent-icon:/copy.svg"));
+
+        QUrl copyUrl;
+        for (auto block = transcript->document()->begin(); block.isValid(); block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const auto format = it.fragment().charFormat();
+                if (format.anchorHref().startsWith("agent-copy:")) {
+                    copyUrl = QUrl(format.anchorHref());
+                    QVERIFY(format.isImageFormat());
+                    const auto src = QUrl(format.toImageFormat().name());
+                    const auto resource = transcript->document()->resource(QTextDocument::ImageResource, src);
+                    QVERIFY(!resource.value<QImage>().isNull());
+                }
+            }
+        }
+        QVERIFY(copyUrl.isValid());
+        emit transcript->anchorClicked(copyUrl);
+        QCOMPARE(QApplication::clipboard()->text(), script);
+
+        auto *run = findButton(panel, "Run Script");
+        QVERIFY(run);
+        run->click();
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+        QTRY_COMPARE(provider.results.size(), 1);
+        QVERIFY(provider.results.first().success);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
+        QVERIFY(!transcript->toHtml().contains("agent-icon:/copy.svg"));
+        emit transcript->anchorClicked(QUrl("toggle:0"));
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+        QVERIFY(transcript->toPlainText().contains("Keep exact clipboard text"));
+    }
+
+    void scriptBoxCollapsesWhenApprovalEndsOnDisconnect() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        agent::ToolCall call;
+        call.name = agent::kToolRunScript;
+        call.id = "pending";
+        call.arguments = R"({"script":"WAIT 80"})";
+        emit provider.toolCallReceived(call);
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+
+        panel.setTerminalConnected(false);
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(!provider.results.first().success);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
+    }
+
+    void terminalToolsKeepArgumentsScriptAndOutcomeInOneBox() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        auto *doc = panel.findChild<QTextBrowser *>()->document();
+        agent::ToolCall sendKeys;
+        sendKeys.name = agent::kToolSendKeys;
+        sendKeys.id = "keys";
+        sendKeys.arguments = R"({"keys":"TAB TAB"})";
+        sendKeys.textBefore = "Here is my next step.";
+        emit provider.toolCallReceived(sendKeys);
+
+        auto header = doc->find("Sending keys: TAB TAB");
+        QVERIFY(header.currentTable());
+        QVERIFY(!doc->find("Here is my next step.").currentTable());
+        QCOMPARE(doc->find("PRESS TAB").currentTable(), header.currentTable());
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(cancel);
+        cancel->click();
+
+        header = doc->find("Sending keys: TAB TAB");
+        QCOMPARE(doc->find("User cancelled script execution.").currentTable(), header.currentTable());
+        agent::ToolCall move;
+        move.name = agent::kToolMoveCursor;
+        move.id = "invalid-move";
+        move.arguments = "{}";
+        emit provider.toolCallReceived(move);
+        const auto invalid = doc->find("Moving cursor: rows=0, cols=0");
+        QVERIFY(invalid.currentTable());
+        QCOMPARE(doc->find("No movement specified.").currentTable(), invalid.currentTable());
+        QVERIFY(invalid.currentTable() != doc->find("Sending keys: TAB TAB").currentTable());
+        QCOMPARE(provider.results.size(), 2);
     }
 
     void runningScriptCanBeCancelledAndReportsFailureOnce() {
