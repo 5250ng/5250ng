@@ -484,6 +484,31 @@ class TestAgentClear : public QObject {
         QCOMPARE(scrollBar->value(), scrollBar->maximum());
     }
 
+    void keyboardCopiesTheSelectedCodeBox() {
+        ui::widgets::QAgentPanelWidget panel;
+        panel.resize(420, 500);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        const QString first = QStringLiteral("  a  b\n\n<first>");
+        const QString second = QStringLiteral("with tabs:\tsecond  ");
+        panel.appendAssistantMessage(QStringLiteral("```text\n%1\n```\n```text\n%2\n```").arg(first, second));
+
+        auto *clipboard = QApplication::clipboard();
+        const QString previous = clipboard->text();
+        const auto restore = qScopeGuard([&] { clipboard->setText(previous); });
+        clipboard->clear();
+        transcript->setFocus();
+        QTRY_VERIFY(transcript->hasFocus());
+        QTest::keyClick(transcript, Qt::Key_Tab);
+        QTest::keyClick(transcript, Qt::Key_Return);
+        QCOMPARE(clipboard->text(), first);
+        QTest::keyClick(transcript, Qt::Key_Tab);
+        QTest::keyClick(transcript, Qt::Key_Return);
+        QCOMPARE(clipboard->text(), second);
+    }
+
     void scriptBoxTracksApprovalAndCompletion_data() {
         QTest::addColumn<QString>("lineBreak");
         QTest::newRow("LF") << QString("\n");

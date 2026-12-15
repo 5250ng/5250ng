@@ -191,6 +191,7 @@ class QAgentPanelWidget : public QWidget {
                                bool highlightScript = false, bool collapsed = true);
     bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome);
     void cancelToolBox(const QString &reason);
+    QUrl transcriptIconResource(const QString &name, const QString &color) const;
     QString transcriptIcon(const QString &name, const QString &color, const QString &description) const;
     QString registerCopyLink(const QString &text);
     void onAnchorClicked(const QUrl &url);

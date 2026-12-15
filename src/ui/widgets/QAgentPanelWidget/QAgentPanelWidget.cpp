@@ -685,14 +685,24 @@ void QAgentPanelWidget::appendUserMessage(const QString &text) {
 void QAgentPanelWidget::appendAssistantMessage(const QString &text) {
     appendTranscript([this, text, copyLinks = QStringList{}]() mutable {
         auto &theme = ui::themes::ThemeManager::instance();
-        const QString bg = theme.color("agent.code.background", "#1a1a2e");
-        const QString fg = theme.color("agent.code.text", "#d4d4d4");
+        const agent::MarkdownColors colors{
+            theme.color("agent.code.background", "#1a1a2e"),
+            theme.color("agent.code.text", "#d4d4d4"),
+            theme.color("agent.accent", palette().color(QPalette::Link).name()),
+            theme.color("agent.border", palette().color(QPalette::Mid).name()),
+        };
+        QTextImageFormat icon;
+        icon.setName(transcriptIconResource("copy", colors.link).toString());
+        icon.setWidth(16);
+        icon.setHeight(16);
+        icon.setProperty(QTextFormat::ImageTitle, tr("Copy code"));
+        icon.setProperty(QTextFormat::ImageAltText, tr("Copy code"));
         qsizetype nextCopy = 0;
-        const QString body = agent::markdownToHtml(text, bg, fg, [&](const QString &code) {
+        const QString body = agent::markdownToHtml(text, colors, [&](const QString &code) {
             if (nextCopy == copyLinks.size())
                 copyLinks.append(registerCopyLink(code));
             return copyLinks.at(nextCopy++);
-        });
+        }, icon);
         return QStringLiteral("<div style='text-align:justify;'>%1</div>").arg(body);
     });
     updateOrderedListMargins();
@@ -779,8 +789,7 @@ void QAgentPanelWidget::cancelToolBox(const QString &reason) {
     }
 }
 
-QString QAgentPanelWidget::transcriptIcon(const QString &name, const QString &color,
-                                          const QString &description) const {
+QUrl QAgentPanelWidget::transcriptIconResource(const QString &name, const QString &color) const {
     const QString fileName = QStringLiteral(":/icons/agent-%1.svg").arg(name);
     const QUrl resource(QStringLiteral("agent-icon:/%1.svg?color=%2")
                         .arg(name, QColor(color).name().mid(1)));
@@ -788,7 +797,7 @@ QString QAgentPanelWidget::transcriptIcon(const QString &name, const QString &co
     if (!doc->resource(QTextDocument::ImageResource, resource).isValid()) {
         QFile file(fileName);
         if (!file.open(QIODevice::ReadOnly))
-            return description.toHtmlEscaped();
+            return {};
         QByteArray svg = file.readAll();
         svg.replace("currentColor", QColor(color).name().toLatin1());
         QSvgRenderer renderer(svg);
@@ -799,6 +808,14 @@ QString QAgentPanelWidget::transcriptIcon(const QString &name, const QString &co
         painter.end();
         doc->addResource(QTextDocument::ImageResource, resource, image);
     }
+    return resource;
+}
+
+QString QAgentPanelWidget::transcriptIcon(const QString &name, const QString &color,
+                                          const QString &description) const {
+    const auto resource = transcriptIconResource(name, color);
+    if (resource.isEmpty())
+        return description.toHtmlEscaped();
     return QStringLiteral("<img src='%1' width='16' height='16' alt='%2' title='%2'/>")
         .arg(resource.toString().toHtmlEscaped(), description.toHtmlEscaped());
 }
