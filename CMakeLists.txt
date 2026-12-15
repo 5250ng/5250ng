@@ -138,6 +138,8 @@ add_subdirectory(libs/5250script)
 
 # Source files organized by layer
 set(CORE_SOURCES
+    src/core/legacy_des.cpp
+    src/core/legacy_des.h
     src/core/read_text_file.cpp
     src/core/read_text_file.h
     src/core/ebcdic.cpp

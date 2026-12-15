@@ -19,6 +19,9 @@
 #include "network/tn5250_qt/client/ibmrseed.h"
 #include "logger/logger.h"
 #include <QByteArray>
+#include <QFile>
+#include <QProcess>
+#include <QTemporaryDir>
 #include <QTest>
 
 using tn5250::client::IBMRSeed;
@@ -28,6 +31,7 @@ class TestIBMRSeed : public QObject {
 
   private slots:
     void testRFC4777Vector();
+    void testPasswordSubstituteWithoutLegacyProvider();
     void testSha1Substitute();
     void testSha512Substitute_data();
     void testSha512Substitute();
@@ -50,6 +54,38 @@ void TestIBMRSeed::testRFC4777Vector() {
                                                   serverSeed, clientSeed);
 
     QCOMPARE(result.toHex(), expected.toHex());
+}
+
+void TestIBMRSeed::testPasswordSubstituteWithoutLegacyProvider() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile config(dir.filePath("openssl.cnf"));
+    const QByteArray contents =
+        "openssl_conf = init\n"
+        "[init]\n"
+        "providers = providers\n"
+        "[providers]\n"
+        "null = use_null\n"
+        "[use_null]\n"
+        "activate = 1\n";
+    QVERIFY(config.open(QIODevice::WriteOnly));
+    QCOMPARE(config.write(contents), contents.size());
+    config.close();
+
+    // Explicit provider configuration disables default auto-loading. Use an
+    // empty module directory in the child so it cannot load legacy dynamically.
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("OPENSSL_CONF", config.fileName());
+    environment.insert("OPENSSL_MODULES", dir.path());
+
+    QProcess test;
+    test.setProcessEnvironment(environment);
+    test.setProcessChannelMode(QProcess::MergedChannels);
+    test.start(QCoreApplication::applicationFilePath(), {"testJTOpenVectors"});
+    QVERIFY2(test.waitForFinished(10000), qPrintable(test.errorString()));
+    QCOMPARE(test.exitStatus(), QProcess::NormalExit);
+    const auto output = test.readAll();
+    QVERIFY2(test.exitCode() == 0, output.constData());
 }
 
 void TestIBMRSeed::testSha1Substitute() {

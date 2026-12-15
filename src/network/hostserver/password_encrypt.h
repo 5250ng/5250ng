@@ -60,8 +60,6 @@ class PasswordEncrypt {
   private:
     // DES helpers (reusing the IBMRSEED approach)
     static QByteArray padUserIdEBCDIC(const QString &userId, int len);
-    static QByteArray desCbcEncrypt(const QByteArray &key, const QByteArray &iv,
-                                    const QByteArray &plaintext);
     static QByteArray addBigEndian8(const QByteArray &a, const QByteArray &b);
 
     // SHA-1 helper

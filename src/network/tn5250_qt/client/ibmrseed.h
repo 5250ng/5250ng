@@ -73,16 +73,7 @@ class IBMRSeed {
     // Step 3: Left-shift entire 8-byte value by 1 bit
     static QByteArray leftShift1(const QByteArray &data);
 
-    // Step 4: DES-ECB encrypt (key=shifted password, plaintext=padded userID)
-    static QByteArray desEcbEncrypt(const QByteArray &key,
-                                    const QByteArray &plaintext);
-
-    // Step 7: DES-CBC encrypt 40-byte block
-    static QByteArray desCbcEncrypt(const QByteArray &key,
-                                    const QByteArray &iv,
-                                    const QByteArray &plaintext);
-
-    // Pad user ID to 8 bytes EBCDIC uppercase
+    // Pad user ID to 10 bytes EBCDIC uppercase
     static QByteArray padUserIdEBCDIC(const QString &userId, int len);
     static QByteArray padUserIdEBCDIC(const QString &userId, int len, const core::CodePage &cp);
 

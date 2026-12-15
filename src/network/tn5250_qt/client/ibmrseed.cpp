@@ -16,12 +16,12 @@
 
 #include "ibmrseed.h"
 #include "core/ebcdic.h"
+#include "core/legacy_des.h"
 #include "logger/logger.h"
 #include <QCryptographicHash>
 #include <QStringConverter>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
-#include <openssl/provider.h>
 #include <openssl/rand.h>
 
 namespace tn5250::client {
@@ -67,17 +67,6 @@ QByteArray level4Token(const QString &paddedId, const QString &password) {
 }
 
 } // namespace
-
-// OpenSSL 3.0 moved DES to the "legacy" provider.
-// Load it once so EVP_des_ecb / EVP_des_cbc work.
-static bool ensureLegacyProvider() {
-    static bool loaded = [] {
-        OSSL_PROVIDER *legacy = OSSL_PROVIDER_load(nullptr, "legacy");
-        OSSL_PROVIDER *deflt = OSSL_PROVIDER_load(nullptr, "default");
-        return legacy != nullptr && deflt != nullptr;
-    }();
-    return loaded;
-}
 
 QByteArray IBMRSeed::encryptPassword(const QString &userId,
                                      const QString &password,
@@ -141,7 +130,7 @@ QByteArray IBMRSeed::encryptPassword(const QString &userId,
     block.append(pwseqs);      // 8 bytes
 
     QByteArray iv(8, '\0'); // IV = all zeros
-    QByteArray ciphertext = desCbcEncrypt(pwToken, iv, block);
+    QByteArray ciphertext = core::desCbcEncrypt(pwToken, iv, block);
     if (ciphertext.size() < 40) {
         logger::Logger::instance()->error("[IBMRSEED]: DES-CBC encrypt failed");
         return {};
@@ -182,7 +171,7 @@ QByteArray IBMRSeed::passwordToken(const QByteArray &userId10, const QByteArray 
     // One token per 8-byte password half (the second blank padded). The
     // password ends at its first blank, as in JTOpen's ebcdicStrLen.
     auto tokenFor = [&user](const QByteArray &half) {
-        return desEcbEncrypt(leftShift1(xorWith55(half)), user);
+        return core::desEcbEncrypt(leftShift1(xorWith55(half)), user);
     };
     const int pwLength = blankLength(password10);
     QByteArray password = password10.left(pwLength);
@@ -311,86 +300,6 @@ QByteArray IBMRSeed::leftShift1(const QByteArray &data) {
     result[7] = static_cast<char>(
         static_cast<uint8_t>(data[7]) << 1);
     return result;
-}
-
-QByteArray IBMRSeed::desEcbEncrypt(const QByteArray &key,
-                                   const QByteArray &plaintext) {
-    if (key.size() != 8 || plaintext.size() != 8) return {};
-    ensureLegacyProvider();
-
-    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-    if (!ctx) return {};
-
-    QByteArray out(16, '\0'); // 8 bytes + possible padding
-    int outLen = 0, finalLen = 0;
-
-    if (EVP_EncryptInit_ex(ctx, EVP_des_ecb(), nullptr,
-                           reinterpret_cast<const unsigned char *>(key.constData()),
-                           nullptr) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return {};
-    }
-    EVP_CIPHER_CTX_set_padding(ctx, 0); // No padding
-
-    if (EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char *>(out.data()),
-                          &outLen,
-                          reinterpret_cast<const unsigned char *>(plaintext.constData()),
-                          8) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return {};
-    }
-
-    if (EVP_EncryptFinal_ex(ctx,
-                            reinterpret_cast<unsigned char *>(out.data()) + outLen,
-                            &finalLen) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return {};
-    }
-
-    EVP_CIPHER_CTX_free(ctx);
-    out.truncate(outLen + finalLen);
-    return out;
-}
-
-QByteArray IBMRSeed::desCbcEncrypt(const QByteArray &key,
-                                   const QByteArray &iv,
-                                   const QByteArray &plaintext) {
-    if (key.size() != 8 || iv.size() != 8) return {};
-    if (plaintext.size() % 8 != 0) return {};
-    ensureLegacyProvider();
-
-    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-    if (!ctx) return {};
-
-    QByteArray out(plaintext.size() + 16, '\0');
-    int outLen = 0, finalLen = 0;
-
-    if (EVP_EncryptInit_ex(ctx, EVP_des_cbc(), nullptr,
-                           reinterpret_cast<const unsigned char *>(key.constData()),
-                           reinterpret_cast<const unsigned char *>(iv.constData())) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return {};
-    }
-    EVP_CIPHER_CTX_set_padding(ctx, 0);
-
-    if (EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char *>(out.data()),
-                          &outLen,
-                          reinterpret_cast<const unsigned char *>(plaintext.constData()),
-                          plaintext.size()) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return {};
-    }
-
-    if (EVP_EncryptFinal_ex(ctx,
-                            reinterpret_cast<unsigned char *>(out.data()) + outLen,
-                            &finalLen) != 1) {
-        EVP_CIPHER_CTX_free(ctx);
-        return {};
-    }
-
-    EVP_CIPHER_CTX_free(ctx);
-    out.truncate(outLen + finalLen);
-    return out;
 }
 
 QByteArray IBMRSeed::padUserIdEBCDIC(const QString &userId, int len) {
