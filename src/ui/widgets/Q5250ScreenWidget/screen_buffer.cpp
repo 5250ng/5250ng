@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "screen_buffer.h"
+#include "ui/rendering/display_attributes.h"
 #include "logger/logger.h"
 #include <QDebug>
 #include <algorithm>
@@ -281,7 +282,7 @@ void ScreenBuffer::clearField(int row, int col) {
         for (int i = 0; i < field.length && addr + i < totalCells; ++i) {
             int r = (addr + i) / m_cols;
             int c = (addr + i) % m_cols;
-            m_buffer[index(r, c)].character = 0x40;
+            replaceCharacter(r, c, 0x40);
         }
         emit screenChanged();
     }
@@ -342,9 +343,36 @@ void ScreenBuffer::writeChar(int row, int col, uint8_t ch) {
         return;
     }
 
-    cell(row, col).character = ch;
-
+    replaceCharacter(row, col, ch);
     emit screenChanged();
+}
+
+void ScreenBuffer::replaceCharacter(int row, int col, uint8_t ch) {
+    auto &target = cell(row, col);
+    if (target.attributes.markerByte && target.character == target.attributes.markerByte) {
+        const auto field = getField(row, col);
+        target.attributes.markerByte = 0;
+        target.attributes.nonDisplay =
+            field.length > 0 && ui::rendering::displayAttributes(fieldMarkerByte(field)).nonDisplay;
+    }
+    target.character = ch;
+}
+
+void ScreenBuffer::copyFieldCharacter(int fromRow, int fromCol, int toRow, int toCol) {
+    if (!isValidPosition(toRow, toCol))
+        return;
+    if (!isValidPosition(fromRow, fromCol)) {
+        writeChar(toRow, toCol, 0x40);
+        return;
+    }
+    const auto &source = cell(fromRow, fromCol);
+    // A data-stream attribute inside an editable field moves with the data.
+    // Transparent bytes with the same value still copy as ordinary characters.
+    if (source.attributes.markerByte && source.character == source.attributes.markerByte) {
+        writeChar(toRow, toCol, source.character, source.attributes);
+    } else {
+        writeChar(toRow, toCol, source.character);
+    }
 }
 
 void ScreenBuffer::writeChar(int row, int col, uint8_t ch, const CellAttributes &attr) {
