@@ -72,6 +72,11 @@ bool sameLocalOrigin(const QUrl &left, const QUrl &right) {
         left.port(defaultPort) == right.port(defaultPort);
 }
 
+bool isProbeableLocalUrl(const QUrl &server) {
+    const auto path = encodedPath(server);
+    return !server.isEmpty() && (path.isEmpty() || path == "/v1");
+}
+
 LocalApiFlavor localFlavorFromPath(const QUrl &server) {
     const auto path = encodedPath(server);
     if (path == "/api")
@@ -189,7 +194,7 @@ namespace {
 struct ProbeReply {
     int status = 0;
     QByteArray data;
-    QJsonDocument json;
+    QByteArray signature;
     bool candidate = false;
 };
 
@@ -223,7 +228,9 @@ class ApiProbe final : public QObject {
                 state.status = code;
                 if (bounded) {
                     const auto doc = QJsonDocument::fromJson(state.data);
-                    state.json = doc;
+                    state.signature = doc.toJson(QJsonDocument::Compact);
+                    // Ignore the requested path when a catch-all echoes it.
+                    state.signature.replace(reply->url().path(QUrl::FullyEncoded).toUtf8(), "[route]");
                     state.candidate = ollama
                         ? code >= 200 && code < 300 && doc.object().value("models").isArray()
                         : code == 401 || code == 403 || ((code == 400 || code == 422) && !doc.isNull());
@@ -252,7 +259,7 @@ class ApiProbe final : public QObject {
                 const bool ambiguous = std::any_of(m_replies.cbegin(), m_replies.cend(),
                     [&](const ProbeReply &other) {
                         return &other != &reply && other.candidate && other.status == reply.status &&
-                               other.json == reply.json;
+                               other.signature == reply.signature;
                     });
                 if (ambiguous)
                     continue;

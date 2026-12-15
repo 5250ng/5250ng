@@ -347,7 +347,7 @@ QWidget *SettingsDialog::buildProviderPage() {
         const auto server = agent::localServerUrl(config.serverUrl);
         const auto saved = agent::localServerUrl(agent::AgentConfig::instance().localProvider().serverUrl);
         if (config.flavor == agent::LocalApiFlavor::Auto && agent::sameLocalOrigin(server, saved) &&
-            agent::localFlavorFromPath(server) == agent::LocalApiFlavor::Auto) {
+            agent::isProbeableLocalUrl(server)) {
             m_localDetectedFlavor = agent::LocalApiFlavor::Auto;
             scheduleLocalApiDetection();
         }
@@ -991,10 +991,8 @@ void SettingsDialog::scheduleLocalApiDetection() {
     if (fromPath != LocalApiFlavor::Auto)
         m_localDetectedFlavor = fromPath;
 
-    const QString path = server.path();
     if (m_currentProviderId == agent::kLocalProviderId && config.flavor == LocalApiFlavor::Auto &&
-        m_localDetectedFlavor == LocalApiFlavor::Auto && !server.isEmpty() &&
-        (path.isEmpty() || path == "/" || path == "/v1" || path == "/v1/")) {
+        m_localDetectedFlavor == LocalApiFlavor::Auto && agent::isProbeableLocalUrl(server)) {
         updateLocalApiLabel(true);
         m_localProbeTimer->start();
     } else {

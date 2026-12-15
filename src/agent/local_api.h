@@ -38,6 +38,7 @@ inline LocalApiFlavor localApiFlavorFromId(const QString &id) {
 QString localApiName(LocalApiFlavor flavor);
 QUrl localServerUrl(const QString &server);
 bool sameLocalOrigin(const QUrl &left, const QUrl &right);
+bool isProbeableLocalUrl(const QUrl &server);
 LocalApiFlavor localFlavorFromPath(const QUrl &server);
 QUrl localInferenceEndpoint(const QUrl &server, LocalApiFlavor flavor);
 QUrl localModelEndpoint(const QUrl &server, LocalApiFlavor flavor);

@@ -116,10 +116,11 @@ class TestLocalAiProvider : public QObject {
         using agent::LocalApiFlavor;
         LocalChatServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost, 0));
-        server.respond = [&](const mcp::HttpRequest &) {
+        server.respond = [&](const mcp::HttpRequest &request) {
             auto reply = server.response;
             reply.statusCode = 400;
-            reply.body = R"({"error":"bad request"})";
+            reply.body = QJsonDocument(QJsonObject{{"error", "bad request"}, {"path", request.path}})
+                .toJson(QJsonDocument::Compact);
             return reply;
         };
         bool done = false;
