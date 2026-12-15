@@ -418,6 +418,7 @@ set(UI_SOURCES
     # setup
     src/ui/setup/setupUI.cpp
     src/ui/widgets/popup_choice_filter.h
+    src/ui/widgets/session_tab_widget.h
     src/ui/setup/setupMenuBar.cpp
     src/ui/setup/setupKeypadBar.cpp
     src/ui/setup/setupStatusBar.cpp
@@ -1283,6 +1284,20 @@ if(BUILD_TESTS)
         target_compile_definitions(test_pcap_replay_controls PRIVATE HAVE_QT6_SSL)
     endif()
     add_test(NAME test_pcap_replay_controls COMMAND test_pcap_replay_controls)
+
+    add_executable(test_session_tab_header_width
+        tests/integration/test_session_tab_header_width.cpp
+        resources/resources.qrc
+        ${UI_SOURCES}
+        ${AGENT_SOURCES}
+    )
+    target_link_libraries(test_session_tab_header_width PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    target_include_directories(test_session_tab_header_width PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    if(HAVE_QT6_SSL)
+        target_compile_definitions(test_session_tab_header_width PRIVATE HAVE_QT6_SSL)
+    endif()
+    add_test(NAME test_session_tab_header_width COMMAND test_session_tab_header_width)
 
     # Edited built-in terminal themes (issue #287)
     add_executable(test_edited_builtin_theme
