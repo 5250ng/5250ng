@@ -52,7 +52,7 @@ The argument to `TYPE` must be a double-quoted string. Variables are expanded in
 PRESS ENTER                  # Send the Enter AID key
 PRESS F12                    # Send function key F12
 PRESS TAB                    # Move to next input field
-PRESS ESC                    # Send Escape
+PRESS ESC                    # 5250 Error Reset
 PRESS KEY_A                  # Type the character 'A'
 PRESS KEY_5                  # Type the character '5'
 PRESS KEY_SPACE              # Type a space
@@ -115,7 +115,7 @@ Local keys are processed by the terminal without a host round-trip.
 | `INSERT`     | Toggle insert mode                |
 | `HOME`       | Move to first input field         |
 | `END`        | Move to end of current field      |
-| `ESC`        | Escape                            |
+| `ESC`, `ESCAPE` | 5250 Error Reset. Clears an operator error and unlocks the keyboard. |
 | `FIELDPLUS`  | Field Plus (numeric fields)       |
 | `FIELDMINUS` | Field Minus (numeric fields)      |
 | `FIELDEXIT`  | Exit current field                |
@@ -123,6 +123,10 @@ Local keys are processed by the terminal without a host round-trip.
 | `ERASEINPUT` | Erase all input fields            |
 | `ERASEFIELD` | Erase current field               |
 | `ERASEEOF`   | Erase from cursor to end of field |
+
+When the keyboard is `ERRORLOCKED`, only `ESC`, `ATTN`, and `HELP` are accepted
+as keys. Use `PRESS ESC` before sending other input. An `ON ERROR` handler can
+send Error Reset before continuing the script.
 
 ##### Character Keys (`KEY_*`)
 

@@ -20,6 +20,9 @@
   - TYPE "text" — type characters (supports interpolation)                                                                                                                                                                                   
   - PRESS key — send key: AID keys (ENTER, F1–F24, PAGEUP = previous page/Roll Down, PAGEDOWN = next page/Roll Up, ATTN, SYSREQ, HELP, CLEAR, PRINT) or local keys (TAB, BACKTAB, BACKSPACE, DELETE, INSERT, HOME, END, ESC, FIELDPLUS, FIELDMINUS, FIELDEXIT, DUP, ERASEINPUT, ERASEFIELD,
    ERASEEOF) or character constants (KEY_A–KEY_Z, KEY_0–KEY_9, KEY_SPACE, KEY_PERIOD, KEY_COMMA, KEY_SEMICOLON, KEY_COLON, KEY_SLASH, KEY_BACKSLASH, KEY_MINUS, KEY_PLUS, KEY_EQUAL, KEY_UNDERSCORE, KEY_AT, KEY_HASH, KEY_DOLLAR, KEY_PERCENT, KEY_CARET, KEY_AMPERSAND, KEY_ASTERISK, KEY_PIPE, KEY_TILDE, KEY_BACKQUOTE, KEY_QUOTE, KEY_DOUBLEQUOTE, KEY_EXCLAIM, KEY_QUESTION, KEY_PAREN_LEFT, KEY_PAREN_RIGHT, KEY_BRACKET_LEFT, KEY_BRACKET_RIGHT, KEY_BRACE_LEFT, KEY_BRACE_RIGHT, KEY_LESS, KEY_GREATER)                                      
+  - PRESS ESC (or PRESS ESCAPE) is the 5250 Error Reset. It clears an operator error and unlocks
+    an ERRORLOCKED keyboard. Only ESC, ATTN and HELP are accepted as keys while ERRORLOCKED.
+    Reset before sending other input. There is no RESET command.
   - MOVE CURSOR AT (row, col) — absolute position (1-based), for example `MOVE CURSOR AT (18, 8)`.
     Keep the parentheses and comma for MOVE CURSOR. EXPECT and EXTRACT use bare coordinates instead.
     Screen coordinates must use integer literals, for example `EXPECT CURSOR AT 18 8`.

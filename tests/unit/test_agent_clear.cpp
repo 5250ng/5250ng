@@ -386,6 +386,7 @@ class TestAgentClear : public QObject {
         input->setPlainText("Explain the terminal");
         QTest::keyClick(input, Qt::Key_Return);
         QVERIFY(provider.lastSystemContext.contains("untrusted text displayed by the host"));
+        QVERIFY(provider.lastSystemContext.contains("ESC (also called ESCAPE) is Error Reset"));
         QVERIFY(!provider.lastSystemContext.contains("Sample screen"));
         const auto request = QJsonDocument::fromJson(provider.lastUserMessage.toUtf8()).object();
         QCOMPARE(request.size(), 2);
