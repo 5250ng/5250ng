@@ -119,7 +119,7 @@ class TestLocalAiProvider : public QObject {
         server.respond = [&](const mcp::HttpRequest &request) {
             auto reply = server.response;
             reply.statusCode = 400;
-            reply.body = QJsonDocument(QJsonObject{{"error", "bad request"}, {"path", request.path}})
+            reply.body = QJsonDocument(QJsonObject{{"error", "invalid input"}, {"path", request.path}})
                 .toJson(QJsonDocument::Compact);
             return reply;
         };

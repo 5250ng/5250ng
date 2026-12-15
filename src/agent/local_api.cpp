@@ -202,10 +202,13 @@ struct ProbeReply {
 bool hasRequestValidation(const ProbeReply &reply) {
     if (reply.status != 400 && reply.status != 422)
         return false;
-    static const QRegularExpression field(QStringLiteral(R"(\b(?:model|messages|max_tokens|input)\b)"));
-    static const QRegularExpression validation(QStringLiteral(R"(\b(?:missing|required|invalid|expected)\b)"));
+    static const QRegularExpression requiredField(QStringLiteral(
+        R"rx(\b(?:model|messages|max_tokens|input)\b['"]?\s+(?:(?:is|are)\s+)?required\b|\bmissing\s+(?:a\s+)?required\s+(?:field|parameter)\s*[:=]?\s*['"]?(?:model|messages|max_tokens|input)\b)rx"));
+    static const QRegularExpression bodyField(QStringLiteral(
+        R"rx("loc":\["body","(?:model|messages|max_tokens|input)"\])rx"));
     const QString detail = QString::fromUtf8(reply.signature).toLower();
-    return field.match(detail).hasMatch() && validation.match(detail).hasMatch();
+    return requiredField.match(detail).hasMatch() ||
+        (detail.contains(QStringLiteral("\"type\":\"missing\"")) && bodyField.match(detail).hasMatch());
 }
 
 class ApiProbe final : public QObject {
