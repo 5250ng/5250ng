@@ -21,12 +21,15 @@
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QClipboard>
 #include <QJsonDocument>
+#include <QShortcut>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QScopeGuard>
 #include <QStandardPaths>
+#include <QTextList>
 #include <QtTest/QtTest>
 
 // Records what the panel asks of the provider; nothing goes on the network
@@ -138,6 +141,110 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript.contains("An earlier reply"));
         QVERIFY(transcript.contains("Run a sample wait"));
         QVERIFY(transcript.contains("Stopped"));
+    }
+
+    void inputHistoryRestoresDraftsAndPreservesMultilineEditing() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        const auto send = [&](const QString &message) {
+            input->setPlainText(message);
+            QTest::keyClick(input, Qt::Key_Return);
+            QVERIFY(!input->isEnabled());
+            emit provider.responseReceived("OK");
+        };
+        send("first");
+        send("second\nline");
+        send("second\nline");
+        findButton(panel, "Clear")->click();
+
+        input->setPlainText("unfinished draft");
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QString("second\nline"));
+        QVERIFY(input->textCursor().atEnd());
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QString("second\nline"));
+        QCOMPARE(input->textCursor().blockNumber(), 0);
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QString("first"));
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QString("first"));
+        QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(input->toPlainText(), QString("second\nline"));
+        QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(input->toPlainText(), QString("unfinished draft"));
+    }
+
+    void escapeStopsOnlyWhileFocusIsInThePanel() {
+        QWidget window;
+        QVBoxLayout layout(&window);
+        QLineEdit terminal;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        layout.addWidget(&terminal);
+        layout.addWidget(&panel);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        input->setFocus();
+        QTRY_VERIFY(input->hasFocus());
+        input->setPlainText("A sample request");
+        QTest::keyClick(input, Qt::Key_Return);
+        auto *stop = findButton(panel, "Stop");
+        QVERIFY(stop && stop->hasFocus());
+
+        terminal.setFocus();
+        QTest::keyClick(&terminal, Qt::Key_Escape);
+        QCOMPARE(provider.cancels, 0);
+        QVERIFY(!input->isEnabled());
+
+        stop->setFocus();
+        QTest::keyClick(stop, Qt::Key_Escape);
+        QCOMPARE(provider.cancels, 1);
+        QVERIFY(input->isEnabled() && input->hasFocus());
+        QVERIFY(panel.findChild<QTextBrowser *>()->toPlainText().contains("Stopped"));
+        QTest::keyClick(input, Qt::Key_Escape);
+        QCOMPARE(provider.cancels, 1);
+    }
+
+    void editShortcutsUseTheFocusedTranscript() {
+        QWidget window;
+        QVBoxLayout layout(&window);
+        QWidget terminal;
+        terminal.setFocusPolicy(Qt::StrongFocus);
+        ui::widgets::QAgentPanelWidget panel;
+        layout.addWidget(&terminal);
+        layout.addWidget(&panel);
+        panel.appendAssistantMessage("Select this transcript.");
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+
+        const QKeySequence copy(QKeySequence::Copy);
+        const QKeySequence selectAll(QKeySequence::SelectAll);
+        QShortcut windowCopy(copy, &window);
+        QShortcut windowSelectAll(selectAll, &window);
+        QSignalSpy copiedFromWindow(&windowCopy, &QShortcut::activated);
+        QSignalSpy selectedInWindow(&windowSelectAll, &QShortcut::activated);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        transcript->setFocus();
+        QTRY_VERIFY(transcript->hasFocus());
+
+        QTest::keySequence(transcript, selectAll);
+        QVERIFY(transcript->textCursor().hasSelection());
+        QCOMPARE(selectedInWindow.size(), 0);
+        QTest::keySequence(transcript, copy);
+        QCOMPARE(QApplication::clipboard()->text(), transcript->toPlainText());
+        QCOMPARE(copiedFromWindow.size(), 0);
+
+        terminal.setFocus();
+        QTest::keySequence(&terminal, copy);
+        QCOMPARE(copiedFromWindow.size(), 1);
     }
 
     void streamedTextIsReplacedByOneCompleteReply() {
@@ -339,6 +446,128 @@ class TestAgentClear : public QObject {
         QCOMPARE(scrollBar->value(), scrollBar->maximum());
     }
 
+    void scriptBoxTracksApprovalAndCompletion() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        const QString script = "WAIT 80\n# Keep exact clipboard text";
+        const QJsonObject args{{"script", script}};
+        agent::ToolCall call;
+        call.name = agent::kToolRunScript;
+        call.id = "script-box";
+        call.arguments = QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact));
+        emit provider.toolCallReceived(call);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+        QVERIFY(transcript->toHtml().contains("agent-icon:/copy.svg"));
+
+        QUrl copyUrl;
+        for (auto block = transcript->document()->begin(); block.isValid(); block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const auto format = it.fragment().charFormat();
+                if (format.anchorHref().startsWith("agent-copy:")) {
+                    copyUrl = QUrl(format.anchorHref());
+                    QVERIFY(format.isImageFormat());
+                    const auto src = QUrl(format.toImageFormat().name());
+                    const auto resource = transcript->document()->resource(QTextDocument::ImageResource, src);
+                    QVERIFY(!resource.value<QImage>().isNull());
+                }
+            }
+        }
+        QVERIFY(copyUrl.isValid());
+        emit transcript->anchorClicked(copyUrl);
+        QCOMPARE(QApplication::clipboard()->text(), script);
+
+        auto *run = findButton(panel, "Run Script");
+        QVERIFY(run);
+        run->click();
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+        QTRY_COMPARE(provider.results.size(), 1);
+        QVERIFY(provider.results.first().success);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
+        QVERIFY(!transcript->toHtml().contains("agent-icon:/copy.svg"));
+        emit transcript->anchorClicked(QUrl("toggle:0"));
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+        QVERIFY(transcript->toPlainText().contains("Keep exact clipboard text"));
+    }
+
+    void scriptBoxCollapsesWhenApprovalEndsOnDisconnect() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        agent::ToolCall call;
+        call.name = agent::kToolRunScript;
+        call.id = "pending";
+        call.arguments = R"({"script":"WAIT 80"})";
+        emit provider.toolCallReceived(call);
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
+
+        panel.setTerminalConnected(false);
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(!provider.results.first().success);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
+    }
+
+    void terminalToolsKeepArgumentsScriptAndOutcomeInOneBox() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        auto *doc = panel.findChild<QTextBrowser *>()->document();
+        agent::ToolCall sendKeys;
+        sendKeys.name = agent::kToolSendKeys;
+        sendKeys.id = "keys";
+        sendKeys.arguments = R"({"keys":"TAB TAB"})";
+        sendKeys.textBefore = "Here is my next step.";
+        emit provider.toolCallReceived(sendKeys);
+
+        auto header = doc->find("Sending keys: TAB TAB");
+        QVERIFY(header.currentTable());
+        QVERIFY(!doc->find("Here is my next step.").currentTable());
+        QCOMPARE(doc->find("PRESS TAB").currentTable(), header.currentTable());
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(cancel);
+        cancel->click();
+
+        header = doc->find("Sending keys: TAB TAB");
+        QCOMPARE(doc->find("User cancelled script execution.").currentTable(), header.currentTable());
+        agent::ToolCall move;
+        move.name = agent::kToolMoveCursor;
+        move.id = "invalid-move";
+        move.arguments = "{}";
+        emit provider.toolCallReceived(move);
+        const auto invalid = doc->find("Moving cursor: rows=0, cols=0");
+        QVERIFY(invalid.currentTable());
+        QCOMPARE(doc->find("No movement specified.").currentTable(), invalid.currentTable());
+        QVERIFY(invalid.currentTable() != doc->find("Sending keys: TAB TAB").currentTable());
+        QCOMPARE(provider.results.size(), 2);
+    }
+
     void runningScriptCanBeCancelledAndReportsFailureOnce() {
         ui::widgets::Q5250ScreenWidget screen;
         ui::widgets::QAgentPanelWidget panel;
@@ -392,6 +621,42 @@ class TestAgentClear : public QObject {
         QCOMPARE(provider.results.size(), 2);
         QVERIFY(!provider.results.last().success);
         QVERIFY(provider.results.last().output.contains("keyboard is in an error state"));
+    }
+
+    void transcriptListsUseTwentyPixelIndentAndFitWideMarkers() {
+        ui::widgets::QAgentPanelWidget panel;
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto font = transcript->font();
+        font.setPointSize(20);
+        transcript->setFont(font);
+        QString reply = "Tasks\n\n- Item\n  - Nested\n\n";
+        for (int i = 1; i <= 12; ++i)
+            reply += QStringLiteral("%1. Action %1\n").arg(i);
+        panel.appendAssistantMessage(reply);
+
+        auto *doc = transcript->document();
+        QCOMPARE(doc->indentWidth(), qreal(20));
+        const auto bullet = doc->find("Item").block();
+        const auto nested = doc->find("Nested").block();
+        QVERIFY(bullet.textList() && nested.textList());
+        QCOMPARE(bullet.textList()->format().indent(), 1);
+        QCOMPARE(nested.textList()->format().indent(), 2);
+
+        const auto first = doc->find("Action 1").block();
+        const auto tenth = doc->find("Action 10").block();
+        QVERIFY(tenth.textList());
+        const auto margin = tenth.blockFormat().leftMargin();
+        QVERIFY(margin > 0);
+        QCOMPARE(first.blockFormat().leftMargin(), margin);
+
+        auto &theme = ui::themes::ThemeManager::instance();
+        theme.loadBuiltinThemes();
+        const auto previous = theme.currentThemeName();
+        const auto restore = qScopeGuard([&] { theme.setCurrentTheme(previous); });
+        QVERIFY(theme.setCurrentTheme(previous == "dark" ? "light" : "dark"));
+        QCOMPARE(doc->indentWidth(), qreal(20));
+        QCOMPARE(doc->find("Action 10").block().blockFormat().leftMargin(), margin);
     }
 
     void themeChangesRecolorExistingTranscript() {

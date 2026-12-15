@@ -1,5 +1,8 @@
 <RCC>
     <qresource prefix="/">
         <file alias="icons/5250ng.png">icons/5250ng.png</file>
+        <file>icons/agent-copy.svg</file>
+        <file>icons/agent-collapse.svg</file>
+        <file>icons/agent-expand.svg</file>
     </qresource>
 </RCC>

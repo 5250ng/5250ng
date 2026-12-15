@@ -34,5 +34,6 @@ void MainWindow::onRenameTabRequested(int index) {
     const int currentIndex = tab ? m_tabWidget->indexOf(tab) : -1;
     if (ok && !label.isEmpty() && currentIndex >= 0) {
         m_tabWidget->setTabText(currentIndex, label);
+        updateDetachedAgentTitle(m_sessions.value(currentIndex));
     }
 }

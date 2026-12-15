@@ -57,17 +57,22 @@ bool Provider::completeChatStream(QNetworkReply *reply, const ChatSse *stream, b
 }
 
 void Provider::watchChatReply(QNetworkReply *reply, ChatSse::Format format,
-                              const std::function<void(QNetworkReply *, const ChatSse *, bool)> &done) {
+                              const std::function<void(QNetworkReply *, const ChatSse *, bool)> &done,
+                              std::function<QString(const QString &)> preview) {
     struct StreamState {
         ChatSse stream;
+        std::function<QString(const QString &)> preview;
         bool closedAtTerminalEvent = false;
     };
-    const auto state = std::make_shared<StreamState>(StreamState{ChatSse(format)});
+    const auto state = std::make_shared<StreamState>(StreamState{ChatSse(format), std::move(preview)});
     const auto consume = [this, reply, state] {
         if (state->stream.error().isEmpty() && !state->stream.isFinished() && isChatEventStream(reply)) {
             const auto chunks = state->stream.feed(reply->readAll());
-            for (const auto &chunk : chunks)
-                emit streamingChunk(chunk);
+            for (const auto &chunk : chunks) {
+                const auto visible = state->preview ? state->preview(chunk) : chunk;
+                if (!visible.isEmpty())
+                    emit streamingChunk(visible);
+            }
         }
     };
     connect(reply, &QNetworkReply::readyRead, this, [reply, state, consume] {

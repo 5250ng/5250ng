@@ -55,11 +55,15 @@ void MainWindow::onReconnect() {
     if (auto *panel = s->agentPanel) {
         reopen.agentPanel = panel;
         reopen.agentPanelVisible = !panel->isHidden();
+        reopen.agentPanelDetached = s->agentPanelDetached;
         if (s->displayWidget)
             QObject::disconnect(s->displayWidget->screenBuffer(), nullptr, panel, nullptr);
         panel->prepareForReconnect();
-        panel->hide();
-        panel->setParent(this);
+        if (!reopen.agentPanelDetached) {
+            panel->hide();
+            panel->setParent(this);
+        }
+        s->agentPanel = nullptr;
     }
     const QString mcpSessionId = s->mcpControlled ? s->mcpSessionId : QString();
     m_closingForReconnect = s;
@@ -69,6 +73,8 @@ void MainWindow::onReconnect() {
     m_inheritProfileSnapshotOnce = snapshot;
     m_reopenTabOnce = reopen;
     connectToServer(config, mcpSessionId);
-    if (reopen.agentPanel && reopen.agentPanel->parentWidget() == this)
+    if (reopen.agentPanel && !sessionForAgentPanel(reopen.agentPanel)) {
+        reopen.agentPanel->hide();
         reopen.agentPanel->deleteLater();
+    }
 }

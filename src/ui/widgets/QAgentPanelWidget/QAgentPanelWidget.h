@@ -31,6 +31,8 @@
 #include <functional>
 #include <optional>
 
+class QShortcut;
+
 namespace agent {
 class AgentScriptRunner;
 class ScriptGeneratorSubagent;
@@ -52,18 +54,24 @@ class QAgentPanelWidget : public QWidget {
     void setTerminalConnected(bool connected);
     void prepareForReconnect();
     void setScreenContext(const QString &screenText);
+    void setDetached(bool detached);
+    void focusPanel();
     void appendUserMessage(const QString &text);
     void appendAssistantMessage(const QString &text);
     void appendError(const QString &text);
 
   signals:
+    void detachRequested(bool detached);
+    void showSessionRequested();
     void messageSubmitted(const QString &text);
 
   protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
 
   private:
     void setInputEnabled(bool enabled);
+    void updateInputControls(bool enabled);
     void cancelActiveWork();
     void applyProviderSettings();
     void submitMessage();
@@ -85,6 +93,7 @@ class QAgentPanelWidget : public QWidget {
     void appendTranscript(std::function<QString()> render);
     void appendToolStatus(const QString &label, const QString &detailHtml = {});
     void rebuildTranscript();
+    void updateOrderedListMargins();
     void onReadFileToolCall(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
     void requestFileReadOrList(const agent::ToolCall &call, bool directory);
@@ -111,11 +120,18 @@ class QAgentPanelWidget : public QWidget {
     void onReadRegionToolCall(const agent::ToolCall &call);
 
     QLabel *m_headerLabel;
+    QPushButton *m_detachButton;
+    QPushButton *m_showSessionButton;
+    bool m_detached = false;
     QPushButton *m_stopButton;
+    QShortcut *m_stopShortcut;
     QPushButton *m_clearButton;
     QTextBrowser *m_chatHistory;
     QList<std::function<QString()>> m_transcriptEntries;
     QPlainTextEdit *m_inputField;
+    QStringList m_inputHistory;
+    qsizetype m_inputHistoryIndex = 0;
+    QString m_inputDraft;
 
     // Tool call action bar (visible only during pending tool calls)
     QWidget *m_toolCallBar;
@@ -158,11 +174,22 @@ class QAgentPanelWidget : public QWidget {
         QString copyUrl;
         bool collapsed;
         bool highlightScript;
+        QString outcome;
+        bool failed = false;
     };
     QMap<int, CollapsibleBlock> m_collapsibleBlocks;
     QMap<QString, QString> m_copyableContent;
     int m_nextBlockId = 0;
-    void appendCollapsibleBlock(const QString &title, const QString &content, bool highlightScript = false);
+    struct ActiveToolBox {
+        QString callId;
+        int blockId;
+    };
+    std::optional<ActiveToolBox> m_activeToolBox;
+    int appendCollapsibleBlock(const QString &title, const QString &content,
+                               bool highlightScript = false, bool collapsed = true);
+    bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome);
+    void cancelToolBox(const QString &reason);
+    QString transcriptIcon(const QString &name, const QString &color, const QString &description) const;
     QString registerCopyLink(const QString &text);
     void onAnchorClicked(const QUrl &url);
     void replaceCollapsibleBlock(int blockId);

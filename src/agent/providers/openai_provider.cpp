@@ -22,8 +22,44 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 
 namespace agent {
+
+static const auto dsmlPrefix = QStringLiteral("<\uFF5CDSML\uFF5C");
+
+static bool hasRawDsmlToolCall(const QString &content) {
+    // DeepSeek-compatible servers can return unparsed DSML as assistant prose.
+    static const QRegularExpression marker(QStringLiteral(
+        R"((?:^|\n)[ \t]*<\x{FF5C}DSML\x{FF5C}[ \t]*(?:tool_calls|calls|invoke|parameter)\b)"));
+    return marker.match(content).hasMatch();
+}
+
+static std::function<QString(const QString &)> localChatPreview() {
+    return [tail = QString(), blocked = false](const QString &chunk) mutable -> QString {
+        if (blocked)
+            return {};
+        tail += chunk;
+        const auto marker = tail.indexOf(dsmlPrefix);
+        if (marker >= 0) {
+            blocked = true;
+            return tail.left(marker);
+        }
+
+        // A server can split the marker across separate SSE events.
+        auto held = qMin(tail.size(), dsmlPrefix.size() - 1);
+        while (held > 0 && !tail.endsWith(QStringView(dsmlPrefix).first(held)))
+            --held;
+        const QString visible = tail.chopped(held);
+        tail = tail.right(held);
+        return visible;
+    };
+}
+
+static const auto rawToolCallError = QStringLiteral(
+    "The local model returned a tool call that could not be parsed or was cut off. "
+    "The tool call was not run.");
+
 
 OpenAiProvider::OpenAiProvider(QObject *parent)
     : Provider(parent), m_endpoint(defaultChatEndpoint()) {}
@@ -179,13 +215,19 @@ void OpenAiProvider::sendRequest(bool includeTools) {
                    [this](QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent) {
         if (reply == m_activeReply)
             handleResponse(reply, stream, closedAtTerminalEvent);
-    });
+    }, m_local ? localChatPreview() : std::function<QString(const QString &)>{});
 }
 
 void OpenAiProvider::handleResponse(QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent) {
     m_activeReply = nullptr;
     if (!reply) return;
     reply->deleteLater();
+    if (m_local && stream && hasRawDsmlToolCall(stream->visibleText()) &&
+        (!stream->isFinished() || (!closedAtTerminalEvent && reply->error() != QNetworkReply::NoError) ||
+         stream->responseBody().isEmpty())) {
+        emit responseError(rawToolCallError);
+        return;
+    }
     if (completeChatStream(reply, stream, closedAtTerminalEvent,
                            [this](const QByteArray &body) { processResponseBody(body); }))
         return;
@@ -226,6 +268,12 @@ void OpenAiProvider::processResponseBody(const QByteArray &responseData) {
 
     // Check for tool calls
     QJsonArray toolCalls = message["tool_calls"].toArray();
+    const QString content = message["content"].toString();
+    if (m_local && (toolCalls.isEmpty() || finishReason != "tool_calls") &&
+        hasRawDsmlToolCall(content)) {
+        emit responseError(rawToolCallError);
+        return;
+    }
     if (!toolCalls.isEmpty() && finishReason == "tool_calls") {
         // Save the full assistant message for continuation
         m_pendingAssistantMessage = message;
@@ -251,7 +299,6 @@ void OpenAiProvider::processResponseBody(const QByteArray &responseData) {
         const bool cutOffToolCall = !toolCalls.isEmpty();
         QJsonObject stored = message;
         stored.remove("tool_calls");
-        QString content = message["content"].toString();
         // An assistant message without content or tool calls is invalid in
         // history too (content_filter gives one)
         if (!content.isEmpty())
