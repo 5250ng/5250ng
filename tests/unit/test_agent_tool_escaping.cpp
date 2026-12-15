@@ -70,6 +70,9 @@ class TestAgentToolEscaping : public QObject {
     void typeTextIsTypedLiterally();
     void inputBecomingErrorLockedFailsTheScript_data();
     void inputBecomingErrorLockedFailsTheScript();
+    void recoversFromOperatorError_data();
+    void recoversFromOperatorError();
+    void sendsAttentionAndHelpOnAnErrorLockedKeyboard();
     void sendKeysQuotedTextAndArrowKeys();
     void writeFileIsByteExact();
     void fileApprovalShowsAbsoluteTargetAndFullContent();
@@ -207,6 +210,69 @@ void TestAgentToolEscaping::inputBecomingErrorLockedFailsTheScript() {
     QVERIFY(result.output.contains("keyboard is in an error state"));
     QVERIFY(fieldText().isEmpty());
     QCOMPARE(sent.count(), 0);
+}
+
+void TestAgentToolEscaping::recoversFromOperatorError_data() {
+    QTest::addColumn<QString>("tool");
+    QTest::addColumn<QJsonObject>("arguments");
+    QTest::newRow("send_keys ESCAPE") << agent::kToolSendKeys << QJsonObject{{"keys", "ESCAPE"}};
+    QTest::newRow("script PRESS ESC") << agent::kToolRunScript << QJsonObject{{"script", "PRESS ESC"}};
+}
+
+void TestAgentToolEscaping::recoversFromOperatorError() {
+    QFETCH(QString, tool);
+    QFETCH(QJsonObject, arguments);
+    m_screen->moveCursor(0, 0);
+    QTest::keyClick(m_screen, Qt::Key_A);
+    QCOMPARE(m_screen->operatorErrorCode(), 5);
+    QCOMPARE(m_screen->keyboardState(), KeyboardState::ErrorLocked);
+
+    const auto rejected = runTool(agent::kToolSendKeys, {{"keys", "ENTER"}});
+    QVERIFY(!rejected.success);
+    QVERIFY(rejected.output.contains("keyboard is in an error state"));
+    const auto cursor = m_screen->screenBuffer()->cursorPosition();
+    const auto move = runTool(agent::kToolSendKeys, {{"keys", "RIGHT"}});
+    QVERIFY(!move.success);
+    QCOMPARE(m_screen->screenBuffer()->cursorPosition(), cursor);
+
+    const auto reset = runTool(tool, arguments);
+    QVERIFY2(reset.success, qPrintable(reset.output));
+    QCOMPARE(m_screen->keyboardState(), KeyboardState::Unlocked);
+    QCOMPARE(m_screen->operatorErrorCode(), 0);
+    m_screen->moveCursor(5, 2);
+    const auto typed = runTool(agent::kToolTypeText, {{"text", "after reset"}});
+    QVERIFY2(typed.success, qPrintable(typed.output));
+    QCOMPARE(fieldText(), QString("after reset"));
+}
+
+void TestAgentToolEscaping::sendsAttentionAndHelpOnAnErrorLockedKeyboard() {
+    m_screen->moveCursor(0, 0);
+    QTest::keyClick(m_screen, Qt::Key_A);
+    QCOMPARE(m_screen->operatorErrorCode(), 5);
+
+    QSignalSpy help(m_screen, &ui::widgets::Q5250ScreenWidget::operatorHelpRequested);
+    QSignalSpy attention(m_screen, &ui::widgets::Q5250ScreenWidget::attentionRequested);
+    const auto hostUnlock = [this] {
+        QTimer::singleShot(0, m_screen, [this] { m_screen->setKeyboardState(KeyboardState::Unlocked); });
+    };
+    connect(m_screen, &ui::widgets::Q5250ScreenWidget::attentionRequested, m_screen, hostUnlock);
+
+    auto result = runTool(agent::kToolSendKeys, {{"keys", "HELP"}});
+    QVERIFY2(result.success, qPrintable(result.output));
+    QCOMPARE(help.size(), 1);
+    QCOMPARE(help.first().first().toByteArray(), QByteArray::fromHex("0005"));
+    QCOMPARE(m_screen->keyboardState(), KeyboardState::ErrorLocked);
+    QVERIFY(!runTool(agent::kToolSendKeys, {{"keys", "ENTER"}}).success);
+
+    result = runTool(agent::kToolRunScript, {{"script", "PRESS HELP\nPRESS ESC"}});
+    QVERIFY2(result.success, qPrintable(result.output));
+    QCOMPARE(m_screen->keyboardState(), KeyboardState::Unlocked);
+
+    QTest::keyClick(m_screen, Qt::Key_A);
+    QCOMPARE(m_screen->keyboardState(), KeyboardState::ErrorLocked);
+    result = runTool(agent::kToolSendKeys, {{"keys", "ATTN"}});
+    QVERIFY2(result.success, qPrintable(result.output));
+    QCOMPARE(attention.size(), 1);
 }
 
 void TestAgentToolEscaping::sendKeysQuotedTextAndArrowKeys() {

@@ -23,6 +23,7 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QPointer>
+#include <QScopeGuard>
 
 namespace agent {
 
@@ -69,29 +70,43 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
 
     QPointer<ui::widgets::Q5250ScreenWidget> displayGuard = m_display;
 
-    // Key injection (bypasses read-only via mcpInjecting flag)
+    // Script input is authorized by the Agent Panel, including on read-only tabs.
+    const auto inject = [displayGuard](int key, Qt::KeyboardModifiers mods, const QString &text,
+                                       core::MappedAction recovery) {
+        if (!displayGuard)
+            return;
+        const bool wasInjecting = displayGuard->isMcpInjecting();
+        displayGuard->setMcpInjecting(true);
+        const auto restore = qScopeGuard([displayGuard, wasInjecting] {
+            if (displayGuard)
+                displayGuard->setMcpInjecting(wasInjecting);
+        });
+        if (recovery != core::MappedAction::None &&
+            displayGuard->keyboardState() == ui::widgets::KeyboardState::ErrorLocked) {
+            // Use the logical recovery action even if the user's physical key is remapped.
+            displayGuard->dispatchMappedAction(recovery);
+        } else {
+            QKeyEvent event(QEvent::KeyPress, key, mods, text);
+            QApplication::sendEvent(displayGuard.data(), &event);
+        }
+    };
     m_connections.append(
         connect(m_executor, &core::scripting::ScriptExecutor::injectKeyPress, this,
-            [displayGuard](int key, Qt::KeyboardModifiers mods, const QString &text) {
-                if (displayGuard.isNull()) return;
-                displayGuard->setMcpInjecting(true);
-                QKeyEvent ev(QEvent::KeyPress, key, mods, text);
-                QApplication::sendEvent(displayGuard.data(), &ev);
-                displayGuard->setMcpInjecting(false);
+            [inject](int key, Qt::KeyboardModifiers mods, const QString &text) {
+                const auto recovery = key == Qt::Key_Escape && mods == Qt::NoModifier
+                    ? core::MappedAction::Reset : core::MappedAction::None;
+                inject(key, mods, text, recovery);
             }));
-
-    // AID key injection (bypasses read-only via mcpInjecting flag)
     m_connections.append(
         connect(m_executor, &core::scripting::ScriptExecutor::injectAIDKey, this,
-            [displayGuard](uint8_t aid) {
-                if (displayGuard.isNull()) return;
+            [inject](uint8_t aid) {
                 int qtKey = 0;
                 Qt::KeyboardModifiers mods = Qt::NoModifier;
-                if (!core::aidToQtKey(aid, qtKey, mods)) return;
-                displayGuard->setMcpInjecting(true);
-                QKeyEvent ev(QEvent::KeyPress, qtKey, mods, QString());
-                QApplication::sendEvent(displayGuard.data(), &ev);
-                displayGuard->setMcpInjecting(false);
+                if (!core::aidToQtKey(aid, qtKey, mods))
+                    return;
+                const auto recovery = aid == 0x70 ? core::MappedAction::Attn
+                    : aid == 0xF3 ? core::MappedAction::Help : core::MappedAction::None;
+                inject(qtKey, mods, {}, recovery);
             }));
 
     // Cursor movement

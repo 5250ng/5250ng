@@ -1065,12 +1065,6 @@ void QAgentPanelWidget::onRunScriptClicked() {
         onScriptFinished(false, "The terminal session is not connected.");
         return;
     }
-    if (m_pendingToolCall->call.name != agent::kToolWaitForText &&
-        m_displayWidget->keyboardState() == KeyboardState::ErrorLocked) {
-        onScriptFinished(false, "The terminal keyboard is in an error state. Reset it and try again.");
-        return;
-    }
-
     m_acceptButton->setEnabled(false);
     m_acceptButton->setText("Running...");
     QObject::disconnect(m_cancelButton, &QAbstractButton::clicked, nullptr, nullptr);
