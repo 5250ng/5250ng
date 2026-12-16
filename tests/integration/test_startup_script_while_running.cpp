@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "agent/agent_script_runner.h"
 #include "session/config.h"
 #include "ui/main_window.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
@@ -37,10 +38,11 @@ class TestStartupScriptWhileRunning : public QObject {
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
 
     void startupScriptWaitsForRunningScript() { runScenario(false); }
+    void startupScriptWaitsForRunningAgentScript() { runScenario(false, true); }
     void stopCancelsQueuedStartupScript() { runScenario(true); }
 
   private:
-    void runScenario(bool stopManualScript) {
+    void runScenario(bool stopManualScript, bool useAgent = false) {
         QTcpServer host;
         int connections = 0;
         QVERIFY(host.listen(QHostAddress::LocalHost, 0));
@@ -98,7 +100,19 @@ class TestStartupScriptWhileRunning : public QObject {
 
         // Started as soon as the tab exists, normally before the session is
         // even connected, so the startup trigger lands inside its WAIT
-        QVERIFY(QMetaObject::invokeMethod(&window, "onRunScript", Q_ARG(QString, manualPath)));
+        agent::AgentScriptRunner runner(display);
+        if (useAgent) {
+            display->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+            runner.runScript(QStringLiteral("TYPE \"a\"\nWAIT 1500\nTYPE \"b\""));
+            QVERIFY(runner.isRunning());
+        } else {
+            QVERIFY(QMetaObject::invokeMethod(&window, "onRunScript", Q_ARG(QString, manualPath)));
+            QSignalSpy result(&runner, &agent::AgentScriptRunner::finished);
+            runner.runScript(QStringLiteral("TYPE \"X\""));
+            QCOMPARE(result.size(), 1);
+            QVERIFY(!result.first().first().toBool());
+            QVERIFY(result.first().at(1).toString().contains("Another script"));
+        }
         QTRY_COMPARE_WITH_TIMEOUT(connections, 1, 15000);
         if (stopManualScript) {
             // Stop during the WAIT, once the startup trigger has queued

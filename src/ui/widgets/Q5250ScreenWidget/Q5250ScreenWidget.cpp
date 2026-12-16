@@ -33,6 +33,20 @@
 
 namespace ui::widgets {
 
+bool Q5250ScreenWidget::acquireScript(QObject *owner) {
+    if (!owner || m_scriptOwner)
+        return false;
+    m_scriptOwner = owner;
+    return true;
+}
+
+void Q5250ScreenWidget::releaseScript(const QObject *owner) {
+    if (!owner || m_scriptOwner.data() != owner)
+        return;
+    m_scriptOwner.clear();
+    emit scriptAvailable();
+}
+
 /**
  * @brief Constructs the 5250 screen widget with default 24×80 screen and theme.
  * @param parent Optional parent widget.

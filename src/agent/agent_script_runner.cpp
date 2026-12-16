@@ -66,6 +66,11 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
         return;
     }
 
+    if (!m_display->acquireScript(this)) {
+        emit finished(false, QStringLiteral("Another script is already running on this terminal session."));
+        return;
+    }
+
     m_logMessages.clear();
     m_running = true;
 
@@ -226,12 +231,7 @@ void AgentScriptRunner::stop(const QString &reason) {
 
     QStringList log = m_logMessages;
     log.append(reason);
-    auto *executor = m_executor;
-    // Disconnect before stopping: the executor's finished signal represents
-    // both normal completion and cancellation.
     cleanup();
-    if (executor)
-        executor->stop();
     emit finished(false, log.join("\n"));
 }
 
@@ -258,8 +258,13 @@ void AgentScriptRunner::cleanup() {
     m_executor = nullptr;
 
     // Reparent the executor so deleting the runner doesn't double-free it.
-    if (executor)
+    if (executor) {
         executor->setParent(nullptr);
+        if (executor->isRunning())
+            executor->stop();
+    }
+    if (m_display)
+        m_display->releaseScript(this);
 
     // Defer deletion to after the current signal chain unwinds.
     QTimer::singleShot(0, qApp, [adapter, executor]() {

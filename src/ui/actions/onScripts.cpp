@@ -283,6 +283,11 @@ void MainWindow::onRunScript(const QString &path) {
     if (!s->scriptExecutor) {
         s->scriptExecutor = new core::scripting::ScriptExecutor(s->container);
     }
+    if (!s->displayWidget || !s->displayWidget->acquireScript(s->scriptExecutor)) {
+        qt_ui_style::StyledMessageBox::information(this, "Run Script",
+            "Another script is already running on this terminal session.");
+        return;
+    }
     auto *screenAdapter = new core::scripting::ScreenBufferAdapter(s->displayWidget);
     s->scriptExecutor->setScreen(screenAdapter);
 
@@ -388,6 +393,8 @@ void MainWindow::onRunScript(const QString &path) {
             QObject::disconnect(*connPause);
             QObject::disconnect(*connInput);
             delete screenAdapter;
+            if (displayGuard)
+                displayGuard->releaseScript(execGuard.data());
             if (!macroLabelGuard.isNull()) macroLabelGuard->setText("");
             if (!stopActionGuard.isNull()) stopActionGuard->setEnabled(false);
         });
@@ -615,17 +622,12 @@ void MainWindow::scheduleStartupScript(Session *s) {
 void MainWindow::runStartupScript(Session *s) {
     if (!s || !s->displayWidget) return;
 
-    // Another script is running on this session (a manual run during the
-    // first-screen wait, or across a reconnect). Wiring the executor again
-    // would deliver its keys twice and execute() would refuse to start, so
-    // run the startup script once that one has finished.
-    if (s->scriptExecutor && s->scriptExecutor->isRunning()) {
+    if (s->displayWidget->hasActiveScript()) {
         if (s->startupScriptQueued) return;
         LOG_INFO("Startup script: another script is running, starting after it");
-        s->startupScriptQueued = connect(s->scriptExecutor,
-            &core::scripting::ScriptExecutor::executionFinished, this, [this, s]() {
+        s->startupScriptQueued = connect(s->displayWidget,
+            &ui::widgets::Q5250ScreenWidget::scriptAvailable, this, [this, s]() {
                 s->startupScriptQueued = {};
-                // Let the finished script's own handlers tear down first
                 QTimer::singleShot(0, this, [this, s]() {
                     if (m_sessions.contains(s)) runStartupScript(s);
                 });
@@ -683,6 +685,10 @@ void MainWindow::runStartupScript(Session *s) {
     // Create executor
     if (!s->scriptExecutor) {
         s->scriptExecutor = new core::scripting::ScriptExecutor(s->container);
+    }
+    if (!s->displayWidget->acquireScript(s->scriptExecutor)) {
+        LOG_WARNING("Startup script: another script is already running on this terminal session");
+        return;
     }
     auto *startupScreenAdapter = new core::scripting::ScreenBufferAdapter(s->displayWidget);
     s->scriptExecutor->setScreen(startupScreenAdapter);
@@ -782,6 +788,8 @@ void MainWindow::runStartupScript(Session *s) {
             QObject::disconnect(*connPause);
             QObject::disconnect(*connInput);
             delete startupScreenAdapter;
+            if (displayGuard)
+                displayGuard->releaseScript(execGuard.data());
             if (!macroLabelGuard.isNull()) macroLabelGuard->setText("");
             if (!stopActionGuard.isNull() && isActive()) stopActionGuard->setEnabled(false);
         });
