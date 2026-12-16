@@ -374,8 +374,8 @@ inline const QString kToolLoginDescription = QStringLiteral(
     "type it itself; the password is then never sent to or returned by this "
     "tool. On a session opened from a saved session (create_session with "
     "profile), omit username and password to sign on with its saved "
-    "credentials. Requires an active terminal connection (use the connect "
-    "tool first).");
+    "credentials. Pass the session_id from create_session or list_sessions. "
+    "Wait until the terminal is ready before calling login.");
 
 inline QJsonObject toolLoginSchema() {
     QJsonObject userProp;

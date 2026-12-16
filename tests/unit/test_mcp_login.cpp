@@ -39,6 +39,7 @@ class TestMcpLogin : public QObject {
     void initTestCase();
     void init();
     void cleanup();
+    void testLoginCatalogDescribesTheSessionLifecycle();
     void testMissingPasswordWithoutPromptFails();
     void testCancelledPromptTypesNothing();
     void testPromptedPasswordIsTypedButNotReturned();
@@ -150,6 +151,20 @@ QJsonObject TestMcpLogin::login(const QJsonObject &extra) {
 
 QString TestMcpLogin::resultText(const QJsonObject &result) {
     return result.value("content").toArray().at(0).toObject().value("text").toString();
+}
+
+void TestMcpLogin::testLoginCatalogDescribesTheSessionLifecycle() {
+    const auto tools = m_handler->listTools();
+    for (const auto &value : tools) {
+        const auto entry = value.toObject();
+        if (entry.value("name") == QStringLiteral("login")) {
+            const auto description = entry.value("description").toString();
+            QVERIFY(description.contains("session_id from create_session or list_sessions"));
+            QVERIFY(!description.contains("connect tool"));
+            return;
+        }
+    }
+    QFAIL("The MCP catalog has no login tool.");
 }
 
 void TestMcpLogin::testMissingPasswordWithoutPromptFails() {
