@@ -34,6 +34,10 @@ struct ToolCall {
         return obj.value("script").toString();
     }
 
+    QString scriptName() const {
+        return QJsonDocument::fromJson(arguments.toUtf8()).object().value("name").toString();
+    }
+
     /// Parse the arguments JSON and return the "task" field.
     QString taskText() const {
         QJsonObject obj = QJsonDocument::fromJson(arguments.toUtf8()).object();

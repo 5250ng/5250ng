@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "QAgentPanelWidget.h"
+#include <5250script/script_compiler.h>
 #include "mcp/script_escape.h"
 #include "collapsible_preview.h"
 #include "agent/agent_script_runner.h"
@@ -34,6 +35,7 @@
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include "ui/widgets/QScriptEditorWidget/ScriptSyntaxHighlighter.h"
 #include <algorithm>
+#include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -51,6 +53,7 @@
 #include <QScopeGuard>
 #include <QSaveFile>
 #include <QRegularExpression>
+#include <QResizeEvent>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStyle>
@@ -198,6 +201,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     m_chatHistory->setReadOnly(true);
     m_chatHistory->document()->setIndentWidth(20);
     m_chatHistory->installEventFilter(this);
+    m_chatHistory->viewport()->installEventFilter(this);
     m_chatHistory->setOpenLinks(false);
     m_chatHistory->setOpenExternalLinks(false);
     m_chatHistory->setAccessibleName("Agent transcript");
@@ -315,6 +319,12 @@ void QAgentPanelWidget::focusPanel() {
 // ---------------------------------------------------------------------------
 
 bool QAgentPanelWidget::eventFilter(QObject *obj, QEvent *event) {
+    if (m_chatHistory && obj == m_chatHistory->viewport() && event->type() == QEvent::Resize) {
+        const auto *resize = static_cast<QResizeEvent *>(event);
+        if (resize->oldSize().width() != resize->size().width())
+            scheduleCompactTitleLayout();
+    }
+
     if (obj == m_chatHistory &&
         (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
         auto *key = static_cast<QKeyEvent *>(event);
@@ -687,6 +697,48 @@ void QAgentPanelWidget::appendTranscript(std::function<QString()> render) {
     appendHtml(m_chatHistory, m_transcriptEntries.last()());
 }
 
+void QAgentPanelWidget::scheduleCompactTitleLayout() {
+    if (m_compactTitleLayoutQueued ||
+        std::none_of(m_collapsibleBlocks.cbegin(), m_collapsibleBlocks.cend(),
+                     [](const auto &block) { return block.compactTitle; }))
+        return;
+
+    m_compactTitleLayoutQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        m_compactTitleLayoutQueued = false;
+        const auto scroll = preserveTranscriptScroll(m_chatHistory);
+        auto *doc = m_chatHistory->document();
+        const QFontMetrics metrics(doc->defaultFont());
+        const int iconWidth = 19 + metrics.horizontalAdvance(QStringLiteral("  "));
+        for (auto it = m_collapsibleBlocks.cbegin(); it != m_collapsibleBlocks.cend(); ++it) {
+            if (!it->compactTitle)
+                continue;
+            auto *table = findCollapsibleTable(it.key());
+            if (!table)
+                continue;
+
+            const auto cell = table->cellAt(0, 0);
+            const auto block = cell.firstCursorPosition().block();
+            const auto anchor = QStringLiteral("agent-caption-%1").arg(it.key());
+            for (auto fragment = block.begin(); !fragment.atEnd(); ++fragment) {
+                if (!fragment.fragment().charFormat().anchorNames().contains(anchor))
+                    continue;
+
+                const int width = qFloor(doc->documentLayout()->blockBoundingRect(block).width());
+                const auto caption = metrics.elidedText(it->title, Qt::ElideRight, qMax(0, width - iconWidth));
+                auto cursor = cell.lastCursorPosition();
+                cursor.setPosition(fragment.fragment().position() + 1, QTextCursor::KeepAnchor);
+                if (cursor.selectedText() != caption) {
+                    QTextCharFormat format;
+                    format.setForeground(m_chatHistory->palette().color(QPalette::Text));
+                    cursor.insertText(caption, format);
+                }
+                break;
+            }
+        }
+    });
+}
+
 void QAgentPanelWidget::rebuildTranscript() {
     if (m_transcriptEntries.isEmpty())
         return;
@@ -972,6 +1024,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         const bool pendingFilePreview = block.state == ToolBoxState::Pending
             && !block.details.isEmpty() && !block.content.isEmpty();
         QString headerControls;
+        int controlsWidth = 0;
         int columns = 1;
         QString detail;
         if (block.runTimer.isValid()) {
@@ -1004,32 +1057,50 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
             headerControls = QStringLiteral(
                 "<td width='1' align='right' valign='middle'%1><nobr><span style='color:%2; font-size:11px;'>%3</span></nobr></td>")
                 .arg(noWrap, themes::readableTextColor(muted, background).name(), detail.toHtmlEscaped());
+            QFont detailFont(m_chatHistory->document()->defaultFont());
+            detailFont.setPixelSize(11);
+            const auto reserved = block.runTimer.isValid() ? toolDurationText(5999) : detail;
+            const QFontMetrics metrics(detailFont);
+            controlsWidth += qMax(metrics.horizontalAdvance(detail), metrics.horizontalAdvance(reserved)) + 12;
             ++columns;
         }
         if (expandable) {
             if (!block.collapsed && !block.copyUrl.isEmpty()) {
                 headerControls += QStringLiteral("<td width='28' align='right' valign='middle'><a href='%1'>%2</a></td>")
                     .arg(block.copyUrl, transcriptIcon("copy", transcriptText, block.highlightScript ? tr("Copy script") : tr("Copy file content")));
+                controlsWidth += 28;
                 ++columns;
             }
             headerControls += QStringLiteral("<td width='28' align='right' valign='middle'><a href='toggle:%1'>%2</a></td>")
                 .arg(QString::number(blockId), toggle);
+            controlsWidth += 28;
             ++columns;
         }
-        QString title = block.title.isEmpty() ? QString()
-            : QStringLiteral("<span style='white-space:pre-wrap;'>%1</span>").arg(block.title.toHtmlEscaped());
+        QString caption = block.title;
+        if (block.compactTitle) {
+            const auto *document = m_chatHistory->document();
+            const QFontMetrics metrics(document->defaultFont());
+            const int viewportWidth = isVisible() ? m_chatHistory->viewport()->width() : width();
+            // The title cell reserves space for its padding, state bar, and action icon.
+            const int titleWidth = viewportWidth - qCeil(2 * document->documentMargin())
+                - controlsWidth - 36 - metrics.horizontalAdvance(QStringLiteral("  "));
+            caption = metrics.elidedText(caption, Qt::ElideRight, qMax(0, titleWidth));
+        }
+        QString title = caption.isEmpty() ? QString()
+            : QStringLiteral("<span style='white-space:pre-wrap;'>%1</span>").arg(caption.toHtmlEscaped());
         if (!block.header.chips.isEmpty())
             title = toolChipsHtml(block.header.chips, QColor(codeBg), QColor(codeText));
+        if (block.compactTitle)
+            title.prepend(QStringLiteral("<a name='agent-caption-%1'>&#8203;</a>").arg(blockId));
         if (!block.header.icon.isEmpty()) {
-            // Qt attaches named anchors to text fragments, including in an icon-only header.
-            const auto icon = QStringLiteral("&#8203;")
-                + transcriptIcon(block.header.icon, transcriptText, block.header.label);
+            const auto icon = transcriptIcon(block.header.icon, transcriptText, block.header.label);
             title = title.isEmpty() ? icon : icon + QStringLiteral("&nbsp; ") + title;
         }
+        // Qt attaches named anchors to text fragments, including in an icon-only header.
         const QString header = QStringLiteral(
             "<table width='100%' cellpadding='6' cellspacing='0' bgcolor='%1'>"
-            "<tr><td style='border-left:3px solid %2;'>"
-            "<a name='agent-block-%3' style='color:%4;'>%5</a></td>%6</tr>")
+            "<tr><td style='border-left:3px solid %2; color:%4;'>"
+            "<a name='agent-block-%3'>&#8203;</a>%5</td>%6</tr>")
             .arg(codeBg, bar, QString::number(blockId), transcriptText, title, headerControls);
         const QString row = QStringLiteral("<tr><td colspan='%1' style='border-left:3px solid %2;'>%3</td></tr>");
         const bool showDetails = !block.collapsed || pendingFilePreview;
@@ -1165,6 +1236,10 @@ static QString displayedFilePath(QString path) {
                .replace('\t', QStringLiteral("\\t"));
 }
 
+static QString metadataScriptName(const QString &script) {
+    return core::scripting::ScriptCompiler::extractMetadata(script).name().simplified();
+}
+
 void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
     const auto scroll = preserveTranscriptScroll(m_chatHistory);
     removeThinkingIndicator();
@@ -1178,9 +1253,20 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
     box.highlightScript = true;
     if (call.name == agent::kToolRunScript) {
         box.header = {QStringLiteral("script"), tr("Executing 5250script"), {}};
+        box.compactTitle = true;
+        box.title = call.scriptName().simplified();
+        if (box.title.isEmpty())
+            box.title = metadataScriptName(call.scriptText());
+        if (box.title.isEmpty())
+            box.title = tr("5250script");
     } else if (call.name == agent::kToolGenerateScript) {
         box.header = {QStringLiteral("generate"), tr("Generating script"), {}};
-        box.title = call.taskText();
+        box.compactTitle = true;
+        box.title = call.scriptName().simplified();
+        if (box.title.isEmpty()) {
+            box.title = tr("Generated script");
+            box.nameFromGeneratedScript = true;
+        }
     } else if (call.name == agent::kToolSendKeys) {
         box.header = {QStringLiteral("keyboard"), tr("Sending keys"), {}};
         auto items = sendKeyItems(call.keysText());
@@ -1554,8 +1640,15 @@ void QAgentPanelWidget::disconnectScriptGeneration() {
 
 void QAgentPanelWidget::onScriptGenerated(const QString &toolCallId,
                                           const QString &script) {
-    if (m_activeToolBox && m_activeToolBox->callId == toolCallId)
+    if (m_activeToolBox && m_activeToolBox->callId == toolCallId) {
+        auto &box = m_collapsibleBlocks[m_activeToolBox->blockId];
+        if (box.nameFromGeneratedScript) {
+            const auto name = metadataScriptName(script);
+            if (!name.isEmpty())
+                box.title = name;
+        }
         setToolBoxContent(script);
+    }
     sendToolResult({toolCallId, true, script});
 }
 
@@ -2470,6 +2563,7 @@ void QAgentPanelWidget::adjustFontSize(int delta) {
     m_chatHistory->setFont(f);
     m_inputField->setFont(f);
     updateOrderedListMargins();
+    scheduleCompactTitleLayout();
 }
 
 } // namespace ui::widgets
