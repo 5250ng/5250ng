@@ -905,7 +905,8 @@ void QAgentPanelWidget::setToolBoxContent(const QString &content, const QString 
     replaceCollapsibleBlock(m_activeToolBox->blockId);
 }
 
-bool QAgentPanelWidget::finishToolBox(const QString &toolCallId, bool success, const QString &outcome) {
+bool QAgentPanelWidget::finishToolBox(const QString &toolCallId, bool success, const QString &outcome,
+                                     const QString &resultText) {
     if (!m_activeToolBox || m_activeToolBox->callId != toolCallId)
         return false;
     const auto active = std::exchange(m_activeToolBox, std::nullopt);
@@ -915,6 +916,11 @@ bool QAgentPanelWidget::finishToolBox(const QString &toolCallId, bool success, c
         if (block->runTimer.isValid()) {
             block->durationSeconds = block->runTimer.elapsed() / 1000;
             block->runTimer.invalidate();
+        }
+        if (success && block->showResult) {
+            block->content = resultText.isEmpty() ? tr("(empty result)") : resultText;
+            if (!resultText.isEmpty())
+                block->copyUrl = registerCopyLink(resultText);
         }
         block->outcome = outcome;
         block->state = success ? ToolBoxState::Succeeded : ToolBoxState::Failed;
@@ -960,6 +966,51 @@ QString QAgentPanelWidget::toolDisplayName(const QString &toolName) {
             return tr(label);
     }
     return tr("Unknown tool");
+}
+
+std::optional<QString> QAgentPanelWidget::screenToolCaption(const agent::ToolCall &call) {
+    if (call.name == agent::kToolReadScreen || call.name == agent::kToolGetScreenSize ||
+        call.name == agent::kToolGetCursorPosition) {
+        return QString();
+    }
+
+    if (call.name != agent::kToolReadLine && call.name != agent::kToolGetFieldAt &&
+        call.name != agent::kToolReadRegion && call.name != agent::kToolReadScreenHistory &&
+        call.name != agent::kToolListScreenHistory) {
+        return std::nullopt;
+    }
+
+    const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    if (call.name == agent::kToolReadScreenHistory) {
+        const int index = args.value("index").toInt(-1);
+        return index >= 0 ? tr("entry %1").arg(index) : QString();
+    }
+    if (call.name == agent::kToolListScreenHistory) {
+        const auto search = args.value("search").toString().simplified();
+        const qint64 limit = args.value("limit").toInteger();
+        if (!search.isEmpty() && limit > 0)
+            return tr("search “%1”, limit %2").arg(search, QString::number(limit));
+        if (!search.isEmpty())
+            return tr("search “%1”").arg(search);
+        return limit > 0 ? tr("limit %1").arg(limit) : QString();
+    }
+
+    const int row = args.value("row").toInt(-1);
+    if (call.name == agent::kToolReadLine)
+        return row >= 0 ? tr("row %1").arg(row) : QString();
+
+    const int col = args.value("col").toInt(-1);
+    if (row < 0 || col < 0)
+        return QString();
+    if (call.name == agent::kToolGetFieldAt)
+        return tr("row %1, col %2").arg(row).arg(col);
+
+    const int rows = args.value("numRows").toInt();
+    const int cols = args.value("numCols").toInt();
+    if (rows <= 0 || cols <= 0)
+        return QString();
+    return tr("rows %1–%2, cols %3–%4")
+        .arg(row).arg(qint64(row) + rows - 1).arg(col).arg(qint64(col) + cols - 1);
 }
 
 void QAgentPanelWidget::appendFailedToolBox(const QString &toolName, const QString &error) {
@@ -1078,7 +1129,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
             detail = toolDurationText(block.runTimer.elapsed() / 1000);
         } else if (block.durationSeconds) {
             detail = toolDurationText(*block.durationSeconds);
-        } else if (expandable && block.collapsed) {
+        } else if (expandable && block.collapsed && !block.showResult) {
             QString normalized = pendingFilePreview ? QString() : block.details;
             if (!block.content.isEmpty()) {
                 if (!normalized.isEmpty())
@@ -1113,8 +1164,10 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         }
         if (expandable) {
             if (!block.collapsed && !block.copyUrl.isEmpty()) {
+                const auto copyLabel = block.highlightScript ? tr("Copy script")
+                    : block.showResult ? tr("Copy tool output") : tr("Copy file content");
                 headerControls += QStringLiteral("<td width='28' align='right' valign='middle'><a href='%1'>%2</a></td>")
-                    .arg(block.copyUrl, transcriptIcon("copy", transcriptText, block.highlightScript ? tr("Copy script") : tr("Copy file content")));
+                    .arg(block.copyUrl, transcriptIcon("copy", transcriptText, copyLabel));
                 controlsWidth += 28;
                 ++columns;
             }
@@ -1298,7 +1351,13 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
 
     CollapsibleBlock box;
     box.highlightScript = true;
-    if (call.name == agent::kToolRunScript) {
+    if (const auto caption = screenToolCaption(call)) {
+        box.highlightScript = false;
+        box.header = {QStringLiteral("screen"), toolDisplayName(call.name), {}};
+        box.title = *caption;
+        box.compactTitle = !box.title.isEmpty();
+        box.showResult = true;
+    } else if (call.name == agent::kToolRunScript) {
         box.header = {QStringLiteral("script"), tr("Executing 5250script"), {}};
         box.compactTitle = true;
         box.title = call.scriptName().simplified();
@@ -1875,7 +1934,8 @@ void QAgentPanelWidget::onCancelFileToolClicked() {
 
 void QAgentPanelWidget::sendToolResult(const agent::ToolResult &result, const QString &toolName) {
     const bool boxed = finishToolBox(result.toolCallId, result.success,
-                                     result.success ? QString{} : result.output);
+                                     result.success ? QString{} : result.output,
+                                     result.success ? result.output : QString{});
     if (!result.success && !boxed)
         appendFailedToolBox(toolName, result.output);
     if (m_provider) {
