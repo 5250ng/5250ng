@@ -1379,7 +1379,9 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
             box.argumentChips.append(text);
     } else if (call.name == agent::kToolSetCursorPosition) {
         box.header = {QStringLiteral("mouse"), tr("Moving cursor to")};
-        box.argumentText = tr("row=%1, col=%2").arg(call.row()).arg(call.col());
+        const auto row = call.row(), col = call.col();
+        if (row && col)
+            box.argumentText = tr("row=%1, col=%2").arg(*row).arg(*col);
     } else if (call.name == agent::kToolMoveCursor || call.name == agent::kToolWaitForText) {
         const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
         if (call.name == agent::kToolMoveCursor) {
@@ -2198,8 +2200,12 @@ void QAgentPanelWidget::onGetCursorPositionToolCall(const agent::ToolCall &call)
 }
 
 void QAgentPanelWidget::onGetFieldAtToolCall(const agent::ToolCall &call) {
-    int row = call.row();
-    int col = call.col();
+    const auto rowArgument = call.row(), colArgument = call.col();
+    if (!rowArgument || !colArgument) {
+        sendToolResult({call.id, false, QStringLiteral("Both row and col must be integers.")}, call.name);
+        return;
+    }
+    const int row = *rowArgument, col = *colArgument;
 
     agent::ToolResult result;
     result.toolCallId = call.id;
@@ -2238,8 +2244,12 @@ void QAgentPanelWidget::onGetFieldAtToolCall(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::onSetCursorPositionToolCall(const agent::ToolCall &call) {
-    int row = call.row();
-    int col = call.col();
+    const auto rowArgument = call.row(), colArgument = call.col();
+    if (!rowArgument || !colArgument) {
+        sendToolResult({call.id, false, QStringLiteral("Both row and col must be integers.")}, call.name);
+        return;
+    }
+    const int row = *rowArgument, col = *colArgument;
 
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
         sendToolResult({call.id, false, "No terminal session available."});
@@ -2448,7 +2458,12 @@ void QAgentPanelWidget::onFindTextToolCall(const agent::ToolCall &call) {
 }
 
 void QAgentPanelWidget::onReadLineToolCall(const agent::ToolCall &call) {
-    int row = call.row();
+    const auto rowArgument = call.row();
+    if (!rowArgument) {
+        sendToolResult({call.id, false, QStringLiteral("The row must be an integer.")}, call.name);
+        return;
+    }
+    const int row = *rowArgument;
 
     agent::ToolResult result;
     result.toolCallId = call.id;

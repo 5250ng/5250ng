@@ -19,6 +19,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
+#include <limits>
+#include <optional>
 
 namespace agent {
 
@@ -64,16 +66,16 @@ struct ToolCall {
         return obj.value("keys").toString();
     }
 
-    /// Parse the arguments JSON and return the "row" field.
-    int row() const {
-        QJsonObject obj = QJsonDocument::fromJson(arguments.toUtf8()).object();
-        return obj.value("row").toInt();
-    }
+    std::optional<int> row() const { return coordinate(QStringLiteral("row")); }
+    std::optional<int> col() const { return coordinate(QStringLiteral("col")); }
 
-    /// Parse the arguments JSON and return the "col" field.
-    int col() const {
-        QJsonObject obj = QJsonDocument::fromJson(arguments.toUtf8()).object();
-        return obj.value("col").toInt();
+  private:
+    std::optional<int> coordinate(const QString &key) const {
+        const auto args = QJsonDocument::fromJson(arguments.toUtf8()).object();
+        const auto value = args.value(key).toInteger(std::numeric_limits<qint64>::min());
+        if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
+            return std::nullopt;
+        return static_cast<int>(value);
     }
 };
 
