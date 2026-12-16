@@ -19,8 +19,6 @@
 #include <QColor>
 #include <QTextBlock>
 #include <QTextCursor>
-#include <QAbstractTextDocumentLayout>
-#include <QPainter>
 #include <QTextDocument>
 #include <QTextLayout>
 #include <QTextList>
@@ -67,8 +65,10 @@ class TestAgentMarkdown : public QObject {
             rendered.setHtml(html);
             const auto *box = rendered.find("Options").currentTable();
             QVERIFY(box);
-            QCOMPARE(box->rows(), 1);
-            QVERIFY(rendered.toPlainText().contains(code));
+            const auto lines = code.split('\n');
+            QCOMPARE(box->rows(), lines.size());
+            for (int row = 0; row < box->rows(); ++row)
+                QCOMPARE(box->cellAt(row, 1).firstCursorPosition().block().text(), lines.at(row));
             QCOMPARE(copied, QStringList{code});
         }
     }
@@ -113,7 +113,7 @@ class TestAgentMarkdown : public QObject {
         QVERIFY(normal.charFormat().background().style() == Qt::NoBrush);
     }
 
-    void fencedCodeHasPaddingAndAnExactCopyLink() {
+    void fencedCodeHasLineNumbersAndAnExactCopyLink() {
         const QString firstLine = QStringLiteral("  a  b ") + QStringLiteral("wrapped code ").repeated(5).trimmed();
         const QString snippet = firstLine + QStringLiteral("\n\n<c>");
         QTextImageFormat icon;
@@ -121,6 +121,7 @@ class TestAgentMarkdown : public QObject {
         icon.setWidth(16);
         icon.setHeight(16);
         icon.setProperty(QTextFormat::ImageTitle, QStringLiteral("Copy code"));
+        icon.setProperty(QTextFormat::ImageAltText, QStringLiteral("Copy code"));
 
         QStringList copied;
         const QString html = agent::markdownToHtml(
@@ -133,47 +134,63 @@ class TestAgentMarkdown : public QObject {
         QTextDocument rendered;
         rendered.setHtml(html);
         rendered.setTextWidth(220);
-        QVERIFY(rendered.toPlainText().contains(snippet));
         QVERIFY(!rendered.toPlainText().contains("Copy"));
         const auto code = rendered.find("a  b");
         auto *box = code.currentTable();
         QVERIFY(box);
         QCOMPARE(box->format().background().color(), QColor(testColors.codeBackground));
-        QCOMPARE(box->format().cellPadding(), qreal(8));
+        QCOMPARE(box->format().border(), qreal(1));
+        QCOMPARE(box->format().borderBrush().color(), QColor(testColors.border));
+        QCOMPARE(box->rows(), 3);
+        const auto lines = snippet.split('\n');
+        for (int row = 0; row < box->rows(); ++row) {
+            const auto gutter = box->cellAt(row, 0).firstCursorPosition().block();
+            QCOMPARE(gutter.text(), QString::number(row + 1));
+            QVERIFY(gutter.blockFormat().alignment().testFlag(Qt::AlignRight));
+            QCOMPARE(box->cellAt(row, 1).firstCursorPosition().block().text(), lines.at(row));
+        }
         QCOMPARE(code.charFormat().foreground().color(), QColor(testColors.codeText));
         QCOMPARE(rendered.find("<c>").currentTable(), box);
 
-        // Qt's table frame bounds start at the first cell's text origin.
-        // Measure the actual background edge in the painted document.
-        QImage painted(rendered.size().toSize(), QImage::Format_RGB32);
-        painted.fill(Qt::white);
-        QPainter painter(&painted);
-        rendered.drawContents(&painter);
-        painter.end();
-        const int boxLeft = qRound(rendered.documentMargin());
-        int boxTop = 0;
-        while (boxTop < painted.height() && painted.pixelColor(boxLeft, boxTop) != QColor(testColors.codeBackground))
-            ++boxTop;
-        QVERIFY(boxTop < painted.height());
-        int boxEnd = boxTop;
-        while (boxEnd < painted.height() && painted.pixelColor(boxLeft, boxEnd) == QColor(testColors.codeBackground))
-            ++boxEnd;
-
-        const auto lineBounds = rendered.documentLayout()->blockBoundingRect(code.block());
+        QVERIFY(rendered.size().width() <= 220);
         const auto *layout = code.block().layout();
         QVERIFY(layout->lineCount() > 1);
-        for (int line = 0; line < layout->lineCount(); ++line)
-            QVERIFY(lineBounds.left() + layout->lineAt(line).x() - boxLeft >= 8);
-        QCOMPARE(qRound(lineBounds.top()) - boxTop, 8);
-        const auto lastLine = rendered.documentLayout()->blockBoundingRect(rendered.find("<c>").block());
-        QCOMPARE(boxEnd - qRound(lastLine.bottom()), 8);
+        for (int line = 1; line < layout->lineCount(); ++line)
+            QCOMPARE(layout->lineAt(line).x(), layout->lineAt(0).x());
 
-        const auto copy = box->cellAt(0, 1).firstCursorPosition().block().begin().fragment().charFormat();
+        const auto copy = box->cellAt(0, 2).firstCursorPosition().block().begin().fragment().charFormat();
         QCOMPARE(copy.anchorHref(), QStringLiteral("agent-copy:test"));
         QVERIFY(copy.isImageFormat());
         QCOMPARE(copy.toImageFormat().name(), QStringLiteral("agent-icon:/copy.svg"));
         QCOMPARE(copy.toImageFormat().width(), qreal(16));
         QCOMPARE(copy.stringProperty(QTextFormat::ImageTitle), QStringLiteral("Copy code"));
+        QCOMPARE(copy.stringProperty(QTextFormat::ImageAltText), QStringLiteral("Copy code"));
+    }
+
+    void quotedCodeStaysWithinTheDocumentAtLargeZoom() {
+        QTextImageFormat icon;
+        icon.setName(QStringLiteral("agent-icon:/copy.svg"));
+        icon.setWidth(16);
+        icon.setHeight(16);
+        const QString longWord = QStringLiteral("A").repeated(135);
+        const QString quote = QStringLiteral("> ").repeated(8);
+        const QString reply = quote + QStringLiteral("```\n")
+            + (quote + QStringLiteral("  \"<a> &  \t PREFIX") + longWord + QLatin1Char('\n')).repeated(105)
+            + quote + QStringLiteral("```");
+        const QString html = agent::markdownToHtml(reply, testColors, [](const QString &) {
+            return QStringLiteral("agent-copy:test");
+        }, icon);
+        QTextDocument rendered;
+        auto font = rendered.defaultFont();
+        font.setPointSize(32);
+        rendered.setDefaultFont(font);
+        rendered.setHtml(html);
+        rendered.setTextWidth(152);
+        QVERIFY(rendered.size().width() <= 152);
+        const auto *box = rendered.find(longWord).currentTable();
+        QVERIFY(box);
+        QCOMPARE(box->rows(), 105);
+        QCOMPARE(box->cellAt(104, 0).firstCursorPosition().block().text(), QStringLiteral("105"));
     }
 
     void tableHeaderUsesTheCodeSurface() {

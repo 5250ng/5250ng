@@ -23,11 +23,13 @@ namespace agent {
 
 // Each item is an already escaped or syntax-highlighted source line.
 inline QString transcriptCodeArea(const QStringList &lines, const QColor &background,
-                                  const QColor &text, const QColor &border) {
+                                  const QColor &text, const QColor &border,
+                                  const QString &copyControl = {}, int leftMargin = 0) {
     const auto gutterColor = ui::themes::readableTextColor(border, background).name();
+    const QString margin = leftMargin ? QStringLiteral(" margin-left:%1px;").arg(leftMargin) : QString();
     QString html = QStringLiteral(
         "<table width='100%' border='1' cellspacing='0' cellpadding='0' bgcolor='%1' "
-        "style='border-color:%2; border-style:solid;'>").arg(background.name(), border.name());
+        "style='border-color:%2; border-style:solid;%3'>").arg(background.name(), border.name(), margin);
     const QString codeCell = QStringLiteral(
         "<td valign='top' style='padding-left:6px; padding-right:6px;'>"
         "<span style='color:%1; font-family:monospace; white-space:pre-wrap;'>%2</span></td>");
@@ -36,9 +38,14 @@ inline QString transcriptCodeArea(const QStringList &lines, const QColor &backgr
         html += QStringLiteral(
             "<td width='1' align='right' valign='top' "
             "style='padding-left:6px; white-space:nowrap;'>"
-            "<span style='color:%1; font-family:monospace;'>%2</span></td>")
+            "<span style='color:%1; font-family:monospace; font-size:11px;'>%2</span></td>")
             .arg(gutterColor, QString::number(i + 1));
-        html += codeCell.arg(text.name(), lines.at(i)) + QStringLiteral("</tr>");
+        html += codeCell.arg(text.name(), lines.at(i));
+        if (i == 0 && !copyControl.isEmpty()) {
+            html += QStringLiteral("<td width='28' rowspan='%1' align='right' valign='top'>%2</td>")
+                .arg(QString::number(lines.size()), copyControl);
+        }
+        html += QStringLiteral("</tr>");
     }
     return html + QStringLiteral("</table>");
 }

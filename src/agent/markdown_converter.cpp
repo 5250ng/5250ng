@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "markdown_converter.h"
+#include "transcript_code_area.h"
 #include <QColor>
 #include <QRegularExpression>
 #include <QSet>
@@ -222,11 +223,6 @@ static void formatCodeBlocks(QTextDocument &doc, const QTextDocument &fenceMetad
     // Work backwards to keep the earlier code ranges intact as frames are inserted.
     for (auto it = codeBlocks.crbegin(); it != codeBlocks.crend(); ++it) {
         const auto &block = *it;
-        QTextCharFormat literal;
-        literal.setFontFamilies({QStringLiteral("monospace")});
-        literal.setFontFixedPitch(true);
-        literal.setForeground(QColor(colors.codeText));
-
         auto original = block.firstLine.blockFormat();
         const bool listItem = block.firstLine.textList() && original.topMargin() == 0;
         QTextCursor cursor(block.firstLine);
@@ -244,38 +240,26 @@ static void formatCodeBlocks(QTextDocument &doc, const QTextDocument &fenceMetad
             cursor.setBlockFormat(QTextBlockFormat{});
         }
 
-        const bool hasCopy = !block.copyUrl.isEmpty() && !copyIcon.name().isEmpty();
-        QTextTableFormat box;
-        box.setWidth(QTextLength(QTextLength::PercentageLength, 100));
-        box.setBorder(0);
-        box.setCellSpacing(0);
-        box.setCellPadding(8);
-        box.setBackground(QColor(colors.codeBackground));
-        // Qt applies the list's indent when it imports a table inside the list.
-        box.setLeftMargin(original.intProperty(QTextFormat::BlockQuoteLevel) * 12);
-        if (hasCopy) {
-            box.setColumnWidthConstraints({QTextLength(QTextLength::VariableLength, 0),
-                                           QTextLength(QTextLength::FixedLength, copyIcon.width() + 16)});
-        }
-        auto *table = cursor.insertTable(1, hasCopy ? 2 : 1, box);
+        QStringList escapedLines;
+        escapedLines.reserve(block.lines.size());
+        for (const auto &line : block.lines)
+            escapedLines.append(line.toHtmlEscaped());
 
-        cursor = table->cellAt(0, 0).firstCursorPosition();
-        cursor.setBlockCharFormat(literal);
-        cursor.insertText(block.lines.constFirst(), literal);
-        for (qsizetype i = 1; i < block.lines.size(); ++i) {
-            cursor.insertBlock(QTextBlockFormat{}, literal);
-            cursor.insertText(block.lines.at(i), literal);
+        QString copyControl;
+        if (!block.copyUrl.isEmpty() && !copyIcon.name().isEmpty()) {
+            copyControl = QStringLiteral(
+                "<a href=\"%1\"><img src=\"%2\" width=\"%3\" height=\"%4\" alt=\"%5\" title=\"%6\"/></a>")
+                .arg(block.copyUrl.toHtmlEscaped(), copyIcon.name().toHtmlEscaped(),
+                     QString::number(copyIcon.width()), QString::number(copyIcon.height()),
+                     copyIcon.stringProperty(QTextFormat::ImageAltText).toHtmlEscaped(),
+                     copyIcon.stringProperty(QTextFormat::ImageTitle).toHtmlEscaped());
         }
-        if (hasCopy) {
-            cursor = table->cellAt(0, 1).firstCursorPosition();
-            QTextBlockFormat position;
-            position.setAlignment(Qt::AlignRight);
-            cursor.setBlockFormat(position);
-            QTextImageFormat icon = copyIcon;
-            icon.setAnchor(true);
-            icon.setAnchorHref(block.copyUrl);
-            cursor.insertImage(icon);
-        }
+        const auto text = QColor(colors.codeText);
+        const auto border = QColor(colors.border);
+        // Keep deeply nested quotes from consuming the code column at narrow widths.
+        const int quoteIndent = qMin(original.intProperty(QTextFormat::BlockQuoteLevel), 2) * 12;
+        cursor.insertHtml(transcriptCodeArea(escapedLines, QColor(colors.codeBackground), text,
+                                             border.isValid() ? border : text, copyControl, quoteIndent));
     }
 }
 
