@@ -107,6 +107,7 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
     form->addRow(m_tls);
 
     m_device = new QLineEdit(m_fields);
+    m_device->setObjectName(QStringLiteral("printerDeviceName"));
     m_device->setMaxLength(10);
     m_device->setPlaceholderText(tr("Assigned by the host"));
     form->addRow(tr("De&vice name"), m_device);
@@ -176,8 +177,10 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
     m_startupTimer.setSingleShot(true);
     m_startupTimer.setInterval(30000);
     connect(&m_startupTimer, &QTimer::timeout, this, [this] {
+        const auto error = m_startupRejection.isEmpty()
+            ? tr("The host did not confirm a printer session.") : m_startupRejection;
         stop();
-        m_status->setText(tr("The host did not confirm a printer session."));
+        m_status->setText(error);
     });
     connect(&m_client, &tn5250::client::TN5250Client::stateChanged, this, [this](State state) {
         if (state == State::Connected)
@@ -185,7 +188,9 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
         else if (state == State::Error || state == State::Disconnected)
             stop();
     });
-    connect(&m_client, &tn5250::client::TN5250Client::errorOccurred, m_status, &QLabel::setText);
+    connect(&m_client, &tn5250::client::TN5250Client::errorOccurred, m_status, [this](const QString &error) {
+        m_status->setText(m_startupRejection.isEmpty() ? error : m_startupRejection);
+    });
     // Both live in the GUI thread. Complete a delivered record before a
     // following disconnect can discard the job or a new connection starts.
     connect(&m_client, &tn5250::client::TN5250Client::dataReceived, this,
@@ -230,6 +235,7 @@ void PrinterSessionDialog::start() {
     const auto codePage = static_cast<core::CodePage::ID>(m_codePage->currentData().toInt());
     m_job = std::make_unique<core::printing::ScsPrinter>(codePage, encoding);
     m_jobsPrinted = 0;
+    m_startupRejection.clear();
     m_start->setText(tr("Disconnect"));
     m_fields->setEnabled(false);
     m_status->setText(tr("Connecting to print device…"));
@@ -248,7 +254,7 @@ void PrinterSessionDialog::stop() {
     m_printer.reset();
     m_confirmed = false;
     m_startupTimer.stop();
-    m_status->setText(tr("Disconnected"));
+    m_status->setText(m_startupRejection.isEmpty() ? tr("Disconnected") : m_startupRejection);
     m_fields->setEnabled(true);
     m_start->setText(tr("Connect"));
     m_client.disconnectFromHost();
@@ -268,11 +274,17 @@ void PrinterSessionDialog::receive(const QByteArray &record) {
         if (!reduced && startupCode != QByteArray::fromHex("c9f9f0f2")) {
             const core::CodePage codePage(core::CodePage::ID::CP037);
             const auto reason = codePage.toUnicode(startupCode);
+            m_startupRejection = tr("The host declined the printer session (%1).").arg(reason);
+            // RFC 4777 allows a new DEVNAME exchange after the host reports 8902.
+            if (reason == QStringLiteral("8902")) {
+                m_status->setText(tr("Printer device unavailable (%1). Waiting for a retry.").arg(reason));
+                return;
+            }
             stop();
-            m_status->setText(tr("The host declined the printer session (%1).").arg(reason));
             return;
         }
         m_confirmed = true;
+        m_startupRejection.clear();
         m_startupTimer.stop();
         const core::CodePage codePage(core::CodePage::ID::CP037);
         QString device = codePage.toUnicode(record.mid(28, 10)).trimmed();
