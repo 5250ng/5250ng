@@ -1391,6 +1391,80 @@ class TestAgentClear : public QObject {
         QCOMPARE(gap(), before);
     }
 
+    void toolHeaderMouseTargetsKeepSelectionCopyAndScroll() {
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.resize(480, 360);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *viewport = transcript->viewport();
+        auto *document = transcript->document();
+        panel.appendAssistantMessage(QStringLiteral("Before the tool call.\n\n").repeated(15));
+        emit provider.toolCallReceived({"size", agent::kToolReadScreen, "{}", {}});
+        panel.appendAssistantMessage(QStringLiteral("After the tool call.\n\n").repeated(20));
+        const auto header = [&] { return toolHeaderIcon(document, "Read screen"); };
+        auto *scroll = transcript->verticalScrollBar();
+        scroll->setValue(scroll->value() + transcript->cursorRect(header()).top() - 40);
+        const QRect caption = transcript->cursorRect(header());
+        const QPoint blank(viewport->width() / 2, caption.center().y() - 9);
+        QVERIFY(viewport->rect().contains(blank));
+        QVERIFY(transcript->anchorAt(blank).isEmpty());
+        QTest::mouseMove(viewport, blank);
+        QCOMPARE(viewport->cursor().shape(), Qt::PointingHandCursor);
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, blank);
+        QCOMPARE(transcript->cursorRect(header()).top(), caption.top());
+        QVERIFY(document->toPlainText().contains("(no screen content available)"));
+
+        const auto copy = toolHeaderIcon(document, "Copy tool output");
+        QVERIFY(!copy.isNull());
+        const auto copyBounds = transcript->cursorRect(copy);
+        const QPoint copyIcon = copyBounds.center() - QPoint(8, 0);
+        QVERIFY(transcript->anchorAt(copyIcon).startsWith("agent-copy:"));
+        QTest::mouseMove(viewport, copyIcon);
+        QCOMPARE(viewport->cursor().shape(), Qt::PointingHandCursor);
+        const QPoint spot = copyBounds.topLeft() + QPoint(-19, -2);
+        QVERIFY(transcript->anchorAt(spot).isEmpty());
+        QCOMPARE(copy.currentTable()->cellAt(transcript->cursorForPosition(spot)).column(), 1);
+        auto *clipboard = QApplication::clipboard();
+        const auto saved = clipboard->text();
+        const auto restore = qScopeGuard([&] { clipboard->setText(saved); });
+        clipboard->clear();
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, spot);
+        QCOMPARE(clipboard->text(), QStringLiteral("(no screen content available)"));
+        QVERIFY(document->toPlainText().contains("(no screen content available)"));
+
+        const auto output = document->find("no screen content available");
+        const QPoint body = transcript->cursorRect(output).center() - QPoint(14, 0);
+        QTest::mouseMove(viewport, body);
+        QCOMPARE(viewport->cursor().shape(), Qt::IBeamCursor);
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, body);
+        QVERIFY(document->toPlainText().contains("(no screen content available)"));
+
+        const auto toggle = toolHeaderIcon(document, "Collapse tool details");
+        QVERIFY(!toggle.isNull());
+        const QPoint toggleIcon = transcript->cursorRect(toggle).center() - QPoint(8, 0);
+        QVERIFY(transcript->anchorAt(toggleIcon).startsWith("toggle:"));
+        for (const auto modifiers : {Qt::NoModifier, Qt::ShiftModifier}) {
+            QTest::mousePress(viewport, Qt::LeftButton, modifiers, toggleIcon);
+            QTest::mouseMove(viewport, toggleIcon + QPoint(0, QApplication::startDragDistance() + 2));
+            QTest::mouseMove(viewport, toggleIcon);
+            QTest::mouseRelease(viewport, Qt::LeftButton, modifiers, toggleIcon);
+            QVERIFY(document->toPlainText().contains("(no screen content available)"));
+        }
+
+        const QPoint icon = transcript->cursorRect(header()).center() - QPoint(8, 0);
+        QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, icon);
+        QTest::mouseMove(viewport, body);
+        QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, body);
+        QVERIFY(document->toPlainText().contains("(no screen content available)"));
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, icon);
+        QVERIFY(!document->toPlainText().contains("(no screen content available)"));
+        QCOMPARE(transcript->cursorRect(header()).top(), caption.top());
+    }
+
     void screenReadingToolsShowCollapsedResults() {
         using ui::widgets::Q5250ScreenWidget;
         Q5250ScreenWidget terminal;

@@ -49,6 +49,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QScopeGuard>
 #include <QSaveFile>
@@ -56,6 +57,7 @@
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QStyle>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -113,6 +115,88 @@ static void appendHtml(QTextBrowser *browser, const QString &html) {
     }
     cursor.insertHtml(html);
 }
+
+class AgentTranscriptBrowser : public QTextBrowser {
+  public:
+    explicit AgentTranscriptBrowser(QWidget *parent) : QTextBrowser(parent) {
+        connect(this, &QTextBrowser::anchorClicked, this, [this] { m_anchorActivated = true; });
+    }
+
+  protected:
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) {
+            m_pressPosition = event->pos();
+            m_pressedLink = headerLinkAt(m_pressPosition);
+            m_plainPress = event->modifiers() == Qt::NoModifier;
+            m_headerDragged = false;
+        }
+        QTextBrowser::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override {
+        QTextBrowser::mouseMoveEvent(event);
+        if (!m_pressedLink.isEmpty() && event->pos() != m_pressPosition
+            && (movedFromPress(event->pos()) || textCursor().hasSelection())) {
+            m_headerDragged = true;
+        }
+        if (!headerLinkAt(event->pos()).isEmpty())
+            viewport()->setCursor(Qt::PointingHandCursor);
+        else if (anchorAt(event->pos()).isEmpty())
+            viewport()->setCursor(Qt::IBeamCursor);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        const auto pressed = event->button() == Qt::LeftButton ? std::exchange(m_pressedLink, QUrl()) : QUrl();
+        if (!pressed.isEmpty() && (m_headerDragged || movedFromPress(event->pos()))) {
+            // Qt can activate a link after a drag returns to the original anchor.
+            const QSignalBlocker blockLinks(this);
+            QTextBrowser::mouseReleaseEvent(event);
+            return;
+        }
+        const bool headerClick = m_plainPress && !pressed.isEmpty()
+            && pressed == headerLinkAt(event->pos()) && event->modifiers() == Qt::NoModifier;
+        m_anchorActivated = false;
+        QTextBrowser::mouseReleaseEvent(event);
+        if (headerClick && !m_anchorActivated && !textCursor().hasSelection())
+            emit anchorClicked(pressed);
+    }
+
+  private:
+    static QUrl cellLink(const QTextTableCell &cell) {
+        for (auto fragment = cell.firstCursorPosition().block().begin(); !fragment.atEnd(); ++fragment) {
+            const auto href = fragment.fragment().charFormat().anchorHref();
+            if (!href.isEmpty())
+                return QUrl(href);
+        }
+        return {};
+    }
+
+    QUrl headerLinkAt(const QPoint &point) const {
+        const auto cursor = cursorForPosition(point);
+        const auto *table = cursor.currentTable();
+        if (!table || table->cellAt(cursor).row() != 0)
+            return {};
+        const int lastColumn = table->columns() - 1;
+        const auto toggle = cellLink(table->cellAt(0, lastColumn));
+        if (toggle.scheme() != QStringLiteral("toggle"))
+            return {};
+        const auto first = table->cellAt(0, 0).firstCursorPosition().block().begin().fragment();
+        if (!first.charFormat().anchorNames().contains(QStringLiteral("agent-block-") + toggle.path()))
+            return {};
+        const auto cell = cellLink(table->cellAt(cursor));
+        return cell.scheme() == QStringLiteral("agent-copy") ? cell : toggle;
+    }
+
+    bool movedFromPress(const QPoint &point) const {
+        return (point - m_pressPosition).manhattanLength() >= QApplication::startDragDistance();
+    }
+
+    QPoint m_pressPosition;
+    QUrl m_pressedLink;
+    bool m_anchorActivated = false;
+    bool m_headerDragged = false;
+    bool m_plainPress = false;
+};
 
 // ---------------------------------------------------------------------------
 // Construction
@@ -197,7 +281,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     layout->addWidget(headerWidget);
 
     // --- Chat history ---
-    m_chatHistory = new QTextBrowser(this);
+    m_chatHistory = new AgentTranscriptBrowser(this);
     m_chatHistory->setReadOnly(true);
     m_chatHistory->document()->setIndentWidth(20);
     m_chatHistory->installEventFilter(this);
@@ -1317,8 +1401,16 @@ void QAgentPanelWidget::onAnchorClicked(const QUrl &url) {
         auto block = m_collapsibleBlocks.find(blockId);
         if (ok && block != m_collapsibleBlocks.end() && block->approvalSummary.isEmpty()
             && (!block->content.isEmpty() || !block->details.isEmpty())) {
+            const auto headerY = [this, blockId] {
+                if (auto *table = findCollapsibleTable(blockId))
+                    return m_chatHistory->cursorRect(table->firstCursorPosition()).top();
+                return 0;
+            };
+            const int before = headerY();
             block->collapsed = !block->collapsed;
             replaceCollapsibleBlock(blockId);
+            auto *scrollBar = m_chatHistory->verticalScrollBar();
+            scrollBar->setValue(scrollBar->value() + headerY() - before);
         }
         return;
     }
