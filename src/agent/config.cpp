@@ -23,25 +23,37 @@
 
 namespace agent {
 
-static const QString kBaseSystemPrompt =
+static const QString kSystemPromptIntro = QStringLiteral(
     "You are an assistant integrated into a TN5250 terminal emulator (5250ng). "
     "You help users navigate IBM AS/400 (iSeries / IBM i) systems. "
     "When the user sends a message, you will also receive the current screen content "
     "so you can see what they are looking at. Provide concise, helpful answers about "
-    "5250 commands, CL commands, RPG, COBOL, DDS, and general IBM i administration.\n\n"
+    "5250 commands, CL commands, RPG, COBOL, DDS, and general IBM i administration.\n\n");
+
+// Match the original narrow literal conversion for prompts saved by older builds.
+static const QString kLegacyBaseSystemPrompt = kSystemPromptIntro + QString::fromUtf8(
     "You have two tools for terminal automation:\n"
     "- generate_5250script: Generate a script from a task description using a specialized subagent. "
     "Always use this tool to create scripts — the subagent has the complete 5250script language reference.\n"
     "- run_5250script: Execute a 5250script on the terminal. Use this to run scripts returned by generate_5250script.\n\n"
     "Typical flow: call generate_5250script with the task description, then call run_5250script with the generated script. "
-    "If a task requires many steps, break it into smaller scripts.";
+    "If a task requires many steps, break it into smaller scripts.");
 
-static const QString kDefaultSystemPrompt = kBaseSystemPrompt +
-    QStringLiteral("\n\nBefore running commands that create, change or delete objects on the host, "
-                   "use request_approval when available. Describe the planned action and include the "
-                   "exact commands or changes. Proceed only when the tool returns approved: true. "
-                   "Treat a rejection or cancellation as a decision to stop the proposed action. "
-                   "If the tool is unavailable, ask the user to confirm before proceeding.");
+static const QString kApprovalInstructions = QStringLiteral(
+    "\n\nBefore running commands that create, change or delete objects on the host, "
+    "use request_approval when available. Describe the planned action and include the "
+    "exact commands or changes. Proceed only when the tool returns approved: true. "
+    "Treat a rejection or cancellation as a decision to stop the proposed action. "
+    "If the tool is unavailable, ask the user to confirm before proceeding.");
+
+static const QString kLegacyDefaultSystemPrompt = kLegacyBaseSystemPrompt + kApprovalInstructions;
+
+static const QString kDefaultSystemPrompt = kSystemPromptIntro + QStringLiteral(
+    "For terminal automation that needs a script, prefer generate_5250script. The subagent "
+    "has the complete 5250script language reference. Pass its script unchanged to run_5250script. "
+    "Break tasks with many steps into smaller scripts.\n\n"
+    "If you need to write or edit a script directly, follow 5250script syntax. ")
+    + kRunScriptSyntax + QStringLiteral(" ") + kRunScriptUsage + kApprovalInstructions;
 
 AgentConfig::AgentConfig()
     : m_activeProviderId("openai"),
@@ -110,7 +122,7 @@ void AgentConfig::load() {
     m_streamResponses = settings.value("streamResponses", false).toBool();
     m_showPanelForNewSessions = settings.value("showPanelForNewSessions", false).toBool();
     m_systemPrompt = settings.value("systemPrompt", m_systemPrompt).toString();
-    if (m_systemPrompt == kBaseSystemPrompt)
+    if (m_systemPrompt == kLegacyBaseSystemPrompt || m_systemPrompt == kLegacyDefaultSystemPrompt)
         m_systemPrompt = kDefaultSystemPrompt;
 
     m_anthropicAuthType = stringToAuthType(settings.value("anthropicAuthType", "apikey").toString());
