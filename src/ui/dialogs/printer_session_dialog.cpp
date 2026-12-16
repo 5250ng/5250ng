@@ -325,8 +325,8 @@ QString PrinterSessionDialog::writeJob(const QString &text) {
         const auto utf8 = text.toUtf8();
         written = file.write(utf8) == utf8.size();
     }
-    if (!written || !file.commit())
-        return tr("Could not save the print output file.");
+    if (!written || !file.flush() || file.error() != QFileDevice::NoError || !file.commit())
+        return tr("Could not save the print output file: %1").arg(file.errorString());
     return {};
 }
 
