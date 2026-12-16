@@ -435,7 +435,11 @@ void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
     const auto code = doc->find("ABORT");
     auto *area = code.currentTable();
     QVERIFY(area);
-    QCOMPARE(area->format().border(), qreal(1));
+    QCOMPARE(area->cellAt(0, 0).format().toTableCellFormat().topBorder(), qreal(1));
+    QCOMPARE(area->cellAt(0, 0).format().toTableCellFormat().rightBorder(), qreal(1));
+    const auto *box = qobject_cast<QTextTable *>(area->parentFrame());
+    QVERIFY(box);
+    QVERIFY(area->format().background().color().value() < box->format().background().color().value());
     QCOMPARE(area->columns(), 2);
     QCOMPARE(area->rows(), lines.size());
     for (int line = 0; line < lines.size(); ++line) {

@@ -27,6 +27,7 @@ struct MarkdownColors {
     QString codeText;
     QString link;
     QString border;
+    QString transcriptBackground = {};
 };
 
 /// Convert markdown text to an HTML fragment suitable for insertion into a

@@ -901,6 +901,7 @@ void QAgentPanelWidget::appendAssistantMessage(const QString &text) {
             theme.color("agent.code.text", "#d4d4d4"),
             theme.color("agent.accent", palette().color(QPalette::Link).name()),
             theme.color("agent.border", palette().color(QPalette::Mid).name()),
+            m_chatHistory->palette().color(QPalette::Base).name(),
         };
         QTextImageFormat icon;
         icon.setName(transcriptIconResource("copy", colors.link).toString());
@@ -1297,7 +1298,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         if ((approval || !block.collapsed) && !block.content.isEmpty()) {
             QString content;
             if (block.highlightScript) {
-                const QColor background(codeBg);
+                const auto background = agent::transcriptCodeBackground(QColor(codeBg));
                 const QColor border(tm.color("agent.border", m_chatHistory->palette().color(QPalette::Mid).name()));
                 content = agent::transcriptCodeArea(
                     ScriptSyntaxHighlighter::scriptHtmlLines(block.content, background),

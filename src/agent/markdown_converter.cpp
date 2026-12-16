@@ -258,7 +258,9 @@ static void formatCodeBlocks(QTextDocument &doc, const QTextDocument &fenceMetad
         const auto border = QColor(colors.border);
         // Keep deeply nested quotes from consuming the code column at narrow widths.
         const int quoteIndent = qMin(original.intProperty(QTextFormat::BlockQuoteLevel), 2) * 12;
-        cursor.insertHtml(transcriptCodeArea(escapedLines, QColor(colors.codeBackground), text,
+        const QColor surface(colors.transcriptBackground);
+        const auto background = transcriptCodeBackground(surface.isValid() ? surface : QColor(colors.codeBackground));
+        cursor.insertHtml(transcriptCodeArea(escapedLines, background, text,
                                              border.isValid() ? border : text, copyControl, quoteIndent));
     }
 }
