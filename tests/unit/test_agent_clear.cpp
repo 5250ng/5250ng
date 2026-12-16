@@ -1580,6 +1580,48 @@ class TestAgentClear : public QObject {
         }
     }
 
+    void requiredCoordinatesRejectMalformedArgumentsAndAcceptZero() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(true);
+        ui::widgets::Q5250ScreenWidget terminal;
+        terminal.setScreenSize(24, 80);
+        terminal.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        terminal.screenBuffer()->setField(0, 0, 10, false);
+        terminal.moveCursor(3, 5);
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&terminal);
+        panel.setTerminalConnected(true);
+
+        for (const auto &tool : {agent::kToolReadLine, agent::kToolGetFieldAt, agent::kToolSetCursorPosition}) {
+            for (const QString &row : {QString("null"), QString("true"), QString(R"("0")"),
+                                       QString("0.5"), QString("2147483648")}) {
+                const auto args = QStringLiteral(R"({"row":%1,"col":0})").arg(row);
+                emit provider.toolCallReceived({tool, tool, args, {}});
+                QVERIFY(!provider.results.constLast().success);
+                QVERIFY(provider.results.constLast().output.contains("integer"));
+                QCOMPARE(terminal.screenBuffer()->cursorPosition(), QPoint(5, 3));
+            }
+            emit provider.toolCallReceived({tool, tool, "{}", {}});
+            QVERIFY(!provider.results.constLast().success);
+            QVERIFY(provider.results.constLast().output.contains("integer"));
+        }
+        emit provider.toolCallReceived({"missing-col", agent::kToolSetCursorPosition, R"({"row":4})", {}});
+        QVERIFY(!provider.results.constLast().success);
+        QCOMPARE(terminal.screenBuffer()->cursorPosition(), QPoint(5, 3));
+        emit provider.toolCallReceived({"row-zero", agent::kToolReadLine, R"({"row":0})", {}});
+        QVERIFY(provider.results.constLast().success);
+        emit provider.toolCallReceived({"field-zero", agent::kToolGetFieldAt, R"({"row":0,"col":0})", {}});
+        QVERIFY(provider.results.constLast().success);
+        emit provider.toolCallReceived({"move-zero", agent::kToolSetCursorPosition, R"({"row":0,"col":0})", {}});
+        QTRY_COMPARE(provider.results.constLast().toolCallId, QStringLiteral("move-zero"));
+        QVERIFY(provider.results.constLast().success);
+        QCOMPARE(terminal.screenBuffer()->cursorPosition(), QPoint(0, 0));
+    }
+
     void failedToolCallsKeepTheirNamesAndErrorsTogether() {
         auto &theme = ui::themes::ThemeManager::instance();
         theme.loadBuiltinThemes();
