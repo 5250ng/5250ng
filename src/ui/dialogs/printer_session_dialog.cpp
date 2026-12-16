@@ -263,9 +263,11 @@ void PrinterSessionDialog::receive(const QByteArray &record) {
         if (record.size() != 73 || !record.startsWith(header) ||
             record.mid(12, 4) != QByteArray::fromHex("003d0000"))
             return;
-        if (record.mid(16, 4) != QByteArray::fromHex("c9f9f0f2")) {
+        const QByteArray startupCode = record.mid(16, 4);
+        const bool reduced = startupCode == QByteArray::fromHex("c9f9f0f1");
+        if (!reduced && startupCode != QByteArray::fromHex("c9f9f0f2")) {
             const core::CodePage codePage(core::CodePage::ID::CP037);
-            const auto reason = codePage.toUnicode(record.mid(16, 4));
+            const auto reason = codePage.toUnicode(startupCode);
             stop();
             m_status->setText(tr("The host declined the printer session (%1).").arg(reason));
             return;
@@ -275,7 +277,8 @@ void PrinterSessionDialog::receive(const QByteArray &record) {
         const core::CodePage codePage(core::CodePage::ID::CP037);
         QString device = codePage.toUnicode(record.mid(28, 10)).trimmed();
         device.remove(QChar(0));
-        m_status->setText(device.isEmpty() ? tr("Ready") : tr("Ready — %1").arg(device));
+        const auto ready = reduced ? tr("Ready (reduced printer function)") : tr("Ready");
+        m_status->setText(device.isEmpty() ? ready : tr("%1 — %2").arg(ready, device));
         return;
     }
 
