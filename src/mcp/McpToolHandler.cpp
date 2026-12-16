@@ -1180,7 +1180,9 @@ QJsonObject McpToolHandler::handleWaitForText(const QJsonObject &args, const Req
     if (text.isEmpty())
         return makeResult("Missing required parameter: text", true);
 
-    int timeout = args.value("timeout").toInt(30000);
+    const int timeout = agent::waitForTextTimeout(args.value("timeout"));
+    if (timeout < 0)
+        return makeResult(agent::waitForTextTimeoutError(), true);
 
     // Escape for 5250script (quotes, backslashes, newlines). EXPECT TEXT
     // matches its literal verbatim, but the ABORT message is interpolated.

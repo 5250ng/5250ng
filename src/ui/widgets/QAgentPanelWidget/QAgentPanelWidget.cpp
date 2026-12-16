@@ -1389,10 +1389,9 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
             box.argumentText = tr("rows=%1, cols=%2").arg(args.value("rows").toInt()).arg(args.value("cols").toInt());
         } else {
             box.header = {QStringLiteral("wait"), tr("Waiting for text")};
-            const auto timeout = args.value("timeout");
-            const int milliseconds = timeout.isUndefined() ? 30000 : timeout.toInt();
-            box.argumentText = tr("\"%1\" (timeout: %2ms)")
-                .arg(args.value("text").toString(), QString::number(milliseconds));
+            const auto text = args.value("text").toString();
+            const int timeout = agent::waitForTextTimeout(args.value("timeout"));
+            box.argumentText = timeout < 0 ? text : tr("\"%1\" (timeout: %2ms)").arg(text, QString::number(timeout));
         }
     }
     if (call.name == agent::kToolReadFile || call.name == agent::kToolListFiles || call.name == agent::kToolWriteFile) {
@@ -2363,18 +2362,16 @@ void QAgentPanelWidget::onMoveCursorToolCall(const agent::ToolCall &call) {
 void QAgentPanelWidget::onWaitForTextToolCall(const agent::ToolCall &call) {
     const QJsonObject args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
     const QString text = args.value("text").toString();
-    const QJsonValue timeoutValue = args.value("timeout");
-    const int timeout = timeoutValue.isUndefined() ? 30000 : timeoutValue.toInt();
+    const int timeout = agent::waitForTextTimeout(args.value("timeout"));
 
     if (text.isEmpty()) {
         sendToolResult({call.id, false, "No text provided."});
         return;
     }
 
-    if (!m_displayWidget || timeout < 1 || timeout > core::ScriptConfig::kMaxExpectTimeoutMs) {
+    if (!m_displayWidget || timeout < 0) {
         sendToolResult({call.id, false, !m_displayWidget ? QStringLiteral("No terminal session available.")
-                : QStringLiteral("Timeout must be an integer from 1 to %1 milliseconds.")
-                      .arg(core::ScriptConfig::kMaxExpectTimeoutMs)});
+                                                       : agent::waitForTextTimeoutError()});
         return;
     }
 
