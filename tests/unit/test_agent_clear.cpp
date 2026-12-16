@@ -21,6 +21,7 @@
 #include "ui/themes/color_contrast.h"
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include <QAbstractTextDocumentLayout>
 #include <QClipboard>
@@ -33,6 +34,7 @@
 #include <QScrollBar>
 #include <QScopeGuard>
 #include <QStandardPaths>
+#include <QTextLayout>
 #include <QTextList>
 #include <QtTest/QtTest>
 #include <algorithm>
@@ -900,6 +902,84 @@ class TestAgentClear : public QObject {
             const auto context = QString("Panel width %1").arg(width);
             QVERIFY2(transcript->horizontalScrollBar()->maximum() == 0, qPrintable(context));
         }
+    }
+
+    void toolDurationStaysOnTheHeaderLineAcrossZoomAndResize() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(true);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        screen.setScreenSize(24, 80);
+        screen.screenBuffer()->setField(0, 0, 80, false);
+        screen.moveCursor(0, 0);
+        screen.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        panel.resize(420, 400);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *doc = transcript->document();
+        const QJsonObject args{{"keys", QStringLiteral("\"STRSEU SRCFILE(TEST/QCLSRC) SRCMBR(HELLO) TYPE(CLP)\" TAB")}};
+        emit provider.toolCallReceived({"long-title", agent::kToolSendKeys,
+            QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)), {}});
+        QTRY_COMPARE(provider.results.size(), 1);
+        QVERIFY(provider.results.first().success);
+
+        QShortcut *zoomIn = nullptr;
+        QShortcut *zoomOut = nullptr;
+        for (auto *shortcut : panel.findChildren<QShortcut *>()) {
+            if (shortcut->whatsThis() == "Agent Panel Zoom In")
+                zoomIn = shortcut;
+            else if (shortcut->whatsThis() == "Agent Panel Zoom Out")
+                zoomOut = shortcut;
+        }
+        QVERIFY(zoomIn && zoomOut);
+
+        const auto verifyLayout = [&] {
+            auto *table = doc->find("Sending keys:").currentTable();
+            QVERIFY(table);
+            QCOMPARE(table->columns(), 3);
+            const auto title = table->cellAt(0, 0).firstCursorPosition().block();
+            const auto duration = table->cellAt(0, 1).firstCursorPosition().block();
+            const auto toggle = table->cellAt(0, 2).firstCursorPosition().block();
+            QVERIFY(duration.text().simplified().endsWith(" s"));
+            auto *layout = doc->documentLayout();
+            const auto durationBounds = layout->blockBoundingRect(duration);
+            QCOMPARE(duration.layout()->lineCount(), 1);
+            QCOMPARE(durationBounds.top(), layout->blockBoundingRect(title).top());
+            QCOMPARE(durationBounds.top(), layout->blockBoundingRect(toggle).top());
+            QCOMPARE(transcript->horizontalScrollBar()->maximum(), 0);
+        };
+        for (int step = 0; step < 26; ++step)
+            emit zoomOut->activated();
+        QCOMPARE(transcript->font().pointSize(), 6);
+
+        for (int size = 6; size <= 32; ++size) {
+            for (const int width : {215, 260, 340, 420, 501}) {
+                panel.resize(width, 400);
+                QCoreApplication::processEvents();
+                verifyLayout();
+                if (QTest::currentTestFailed())
+                    return;
+            }
+            if (size < 32)
+                emit zoomIn->activated();
+        }
+        QCOMPARE(transcript->font().pointSize(), 32);
+
+        emit zoomOut->activated();
+        QCoreApplication::processEvents();
+        QCOMPARE(transcript->font().pointSize(), 31);
+        verifyLayout();
     }
 
     void scriptBoxCollapsesWhenApprovalEndsOnDisconnect() {
