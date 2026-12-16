@@ -383,9 +383,9 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, const R
             if (timer->property("finished").toBool())
                 return;
             const auto info = m_registry->session(sessionId);
-            if (!expired && !cancelled && !info.sessionId.isEmpty() &&
-                (!info.displayWidget ||
-                 (info.state != McpConnectionState::Ready && info.connectionError.isEmpty())))
+            const bool ended = info.state == McpConnectionState::Failed || info.state == McpConnectionState::Disconnected;
+            if (!expired && !cancelled && !ended && !info.sessionId.isEmpty() &&
+                (!info.displayWidget || (info.state != McpConnectionState::Ready && info.connectionError.isEmpty())))
                 return;
 
             timer->setProperty("finished", true);
@@ -393,7 +393,7 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, const R
             timer->deleteLater();
             const auto result = cancelled ? makeResult("Connection readiness wait cancelled.", true)
                                           : createSessionResult(sessionId, info, true, expired);
-            if ((expired || cancelled) && !info.displayWidget)
+            if ((expired || cancelled || ended) && !info.displayWidget)
                 m_registry->removeSession(sessionId);
             // The caller records the pending response after returning from
             // this method. Queue completion even when the host is ready now.
@@ -407,7 +407,8 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, const R
             if (changedSessionId == sessionId)
                 finish(false, false);
         };
-        connect(m_registry, &McpSessionRegistry::sessionChanged, timer, sessionChanged);
+        // The socket can publish its terminal state just before its error text.
+        connect(m_registry, &McpSessionRegistry::sessionChanged, timer, sessionChanged, Qt::QueuedConnection);
         connect(m_registry, &McpSessionRegistry::sessionRemoved, timer, sessionChanged);
         connect(timer, &QTimer::timeout, timer, [finish] { finish(true, false); });
         connect(request.cancellation, &McpRequestCancellation::cancelled, timer,
@@ -473,8 +474,16 @@ QJsonObject McpToolHandler::createSessionResult(const QString &sessionId, const 
         details = {{"session_id", sessionId}, {"ready", false}, {"error", "Session tab was closed."}};
         text += details.value("error").toString();
         isError = true;
+    } else if (info.state == McpConnectionState::Failed || info.state == McpConnectionState::Disconnected) {
+        status = connectionStateName(info.state);
+        const QString error = info.connectionError.isEmpty()
+            ? QStringLiteral("The connection ended before becoming ready.") : info.connectionError;
+        details["error"] = error;
+        text += error;
+        isError = waitRequested || !info.displayWidget;
     } else if (!info.displayWidget) {
         status = "failed";
+        details["ready"] = false;
         details["error"] = "Session creation timed out.";
         text += details.value("error").toString();
         isError = true;
@@ -482,13 +491,6 @@ QJsonObject McpToolHandler::createSessionResult(const QString &sessionId, const 
         status = "ready";
         text += QString("Connected to %1:%2. TN5250 negotiation finished.")
                     .arg(info.hostname).arg(info.port);
-    } else if (info.state == McpConnectionState::Failed || info.state == McpConnectionState::Disconnected) {
-        status = connectionStateName(info.state);
-        const QString error = info.connectionError.isEmpty()
-            ? QStringLiteral("The connection ended before becoming ready.") : info.connectionError;
-        details["error"] = error;
-        text += error;
-        isError = waitRequested;
     } else if (expired) {
         status = "timeout";
         text += "The connection is still opening. Check list_sessions for its current state.";

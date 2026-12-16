@@ -22,6 +22,7 @@
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QLineEdit>
@@ -50,6 +51,8 @@ class TestMcpLogin : public QObject {
     void testCreateSessionRejectsUnavailableProfile();
     void testCreateSessionFromProfileUsesSavedSettings();
     void testCreateSessionDoesNotClaimConnection();
+    void testReadinessWaitFinishesOnTerminalState_data();
+    void testReadinessWaitFinishesOnTerminalState();
     void testCreateSessionRejectsInvalidWait_data();
     void testCreateSessionRejectsInvalidWait();
     void testLoginUsesSavedCredentials();
@@ -334,6 +337,44 @@ void TestMcpLogin::testCreateSessionDoesNotClaimConnection() {
     QVERIFY(!zeroWait.value("isError").toBool());
     QCOMPARE(zeroWait.value("_meta").toObject().value("5250ng/connection").toObject()
                  .value("status").toString(), QStringLiteral("connecting"));
+}
+
+void TestMcpLogin::testReadinessWaitFinishesOnTerminalState_data() {
+    QTest::addColumn<QString>("status");
+    QTest::addColumn<bool>("attachDisplay");
+    QTest::addColumn<QString>("detail");
+    QTest::newRow("disconnected") << QStringLiteral("disconnected") << true << QString();
+    QTest::newRow("failed") << QStringLiteral("failed") << true << QString();
+    QTest::newRow("failed-before-display") << QStringLiteral("failed") << false << QString();
+    QTest::newRow("failed-with-detail") << QStringLiteral("failed") << true << QStringLiteral("The socket was refused.");
+}
+
+void TestMcpLogin::testReadinessWaitFinishesOnTerminalState() {
+    QFETCH(QString, status);
+    QFETCH(bool, attachDisplay);
+    QFETCH(QString, detail);
+    const auto connection = connect(m_handler, &mcp::McpToolHandler::createSessionRequested, this,
+        [&](const QString &id, const session::SessionConfig &) {
+            if (attachDisplay)
+                m_handler->onSessionCreated(id, m_widget);
+            const auto state = status == "disconnected" ? mcp::McpConnectionState::Disconnected
+                                                         : mcp::McpConnectionState::Failed;
+            QTimer::singleShot(20, this, [this, id, state, detail] {
+                m_registry->setConnectionState(id, state);
+                if (!detail.isEmpty())
+                    m_registry->setConnectionState(id, state, detail);
+            });
+        });
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto result = m_handler->callTool("create_session", {{"hostname", "127.0.0.1"}, {"await_ready_seconds", 5}});
+    disconnect(connection);
+    QVERIFY(elapsed.elapsed() < 2000);
+    QVERIFY(result.value("isError").toBool());
+    const auto meta = result.value("_meta").toObject().value("5250ng/connection").toObject();
+    QCOMPARE(meta.value("status").toString(), status);
+    QCOMPARE(meta.value("error").toString(), detail.isEmpty()
+        ? QStringLiteral("The connection ended before becoming ready.") : detail);
 }
 
 void TestMcpLogin::testCreateSessionRejectsInvalidWait_data() {
