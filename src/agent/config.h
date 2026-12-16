@@ -72,8 +72,8 @@ class AgentConfig {
     bool showPanelForNewSessions() const { return m_showPanelForNewSessions; }
     void setShowPanelForNewSessions(bool show) { m_showPanelForNewSessions = show; }
 
-    QString systemPrompt() const { return m_systemPrompt; }
-    void setSystemPrompt(const QString &prompt) { m_systemPrompt = prompt; }
+    QString systemPrompt() const;
+    void setSystemPrompt(const QString &prompt);
 
     // Auth type per provider (defaults to ApiKey)
     AuthType anthropicAuthType() const { return m_anthropicAuthType; }
@@ -131,7 +131,7 @@ class AgentConfig {
     LocalProviderConfig m_localProvider;
     int m_responseTokenLimit = 0;
     bool m_streamResponses = false;
-    QString m_systemPrompt;
+    QString m_customSystemPrompt;
     bool m_showPanelForNewSessions = false;
 
     AuthType m_anthropicAuthType = AuthType::ApiKey;

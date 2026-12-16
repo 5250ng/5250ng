@@ -73,7 +73,7 @@ class TestSettingsSaveAllPages : public QObject {
         ui::themes::ThemeManager::instance().loadBuiltinThemes();
     }
 
-    void agentScriptGuidanceUpgradesOnlyLegacyDefaults() {
+    void agentPromptLoadRemovesDefaultsAndPreservesCustomText() {
         // Match the exact prompts persisted by previous releases.
         const QString legacyBase = QString::fromUtf8(
             "You are an assistant integrated into a TN5250 terminal emulator (5250ng). "
@@ -101,7 +101,7 @@ class TestSettingsSaveAllPages : public QObject {
         const auto currentDefault = config.systemPrompt();
         const auto restore = qScopeGuard([&] {
             settings.remove(key);
-            config.setSystemPrompt(currentDefault);
+            config.load();
         });
         QVERIFY(currentDefault.contains("Line comments start with #"));
         QVERIFY(currentDefault.contains("// and /* */"));
@@ -111,16 +111,23 @@ class TestSettingsSaveAllPages : public QObject {
         QVERIFY(currentDefault.contains("EXPECT KEYBOARD UNLOCKED"));
         QVERIFY(currentDefault.contains("Proceed only when the tool returns approved: true"));
 
-        for (const auto &legacy : {legacyBase, legacyDefault}) {
-            settings.setValue(key, legacy);
+        for (const auto &stored : {legacyBase, legacyDefault, currentDefault,
+                                   QStringLiteral(""), QStringLiteral(" \n\t")}) {
+            settings.setValue(key, stored);
             config.load();
             QCOMPARE(config.systemPrompt(), currentDefault);
+            QVERIFY(!settings.contains(key));
         }
 
         const auto custom = legacyDefault + QStringLiteral("\nExplain each terminal action.");
         settings.setValue(key, custom);
         config.load();
         QCOMPARE(config.systemPrompt(), custom);
+        QCOMPARE(settings.value(key).toString(), custom);
+
+        settings.remove(key);
+        config.load();
+        QCOMPARE(config.systemPrompt(), currentDefault);
     }
 
     void runScriptToolAdvertisesSourceRequirements() {
@@ -263,6 +270,62 @@ class TestSettingsSaveAllPages : public QObject {
     }
 #endif
 
+    void savingAgentPanelSettingsLeavesBuiltInPromptUnstored() {
+        QSettings settings;
+        const QString key = QStringLiteral("AI/systemPrompt");
+        QVERIFY(!settings.contains(key));
+        auto &config = agent::AgentConfig::instance();
+        config.load();
+        const auto builtIn = config.systemPrompt();
+
+        SettingsDialog dialog;
+        QVERIFY(select(dialog, "AI", "Agent Panel"));
+        auto *showPanel = currentPage(dialog)->findChild<QCheckBox *>();
+        QVERIFY(showPanel);
+        const bool previous = showPanel->isChecked();
+        const auto restore = qScopeGuard([&] {
+            settings.setValue("AI/showPanelForNewSessions", previous);
+            config.load();
+        });
+        showPanel->setChecked(!previous);
+        QVERIFY(save(dialog));
+        QCOMPARE(settings.value("AI/showPanelForNewSessions").toBool(), !previous);
+        QVERIFY(!settings.contains(key));
+        QCOMPARE(config.systemPrompt(), builtIn);
+    }
+
+    void instructionsPageCanReturnToBuiltInPrompt() {
+        QSettings settings;
+        const QString key = QStringLiteral("AI/systemPrompt");
+        auto &config = agent::AgentConfig::instance();
+        config.load();
+        const auto builtIn = config.systemPrompt();
+        const auto restore = qScopeGuard([&] {
+            settings.remove(key);
+            config.load();
+        });
+        const QString custom = QStringLiteral("  Explain each terminal action.\n");
+        for (const auto &replacement : {builtIn, QStringLiteral(""), QStringLiteral(" \n\t")}) {
+            settings.setValue(key, custom);
+            config.load();
+            SettingsDialog dialog;
+            QVERIFY(select(dialog, "AI", "Instructions"));
+            auto *editor = currentPage(dialog)->findChild<QTextEdit *>();
+            QVERIFY(editor);
+            QCOMPARE(editor->toPlainText(), custom);
+            editor->setPlainText(replacement);
+            QVERIFY(save(dialog));
+            QVERIFY(!settings.contains(key));
+            QCOMPARE(config.systemPrompt(), builtIn);
+
+            SettingsDialog reopened;
+            QVERIFY(select(reopened, "AI", "Instructions"));
+            auto *reopenedEditor = currentPage(reopened)->findChild<QTextEdit *>();
+            QVERIFY(reopenedEditor);
+            QCOMPARE(reopenedEditor->toPlainText(), builtIn);
+        }
+    }
+
     void panelInstructionsApprovalsAndMcpSettingsSaveTogether() {
         QSettings settings;
         settings.setValue("AI/autoAcceptFileEdits", true);
@@ -295,6 +358,7 @@ class TestSettingsSaveAllPages : public QObject {
         cfg.load();
         QVERIFY(cfg.showPanelForNewSessions());
         QCOMPARE(cfg.systemPrompt(), QString("Explain each terminal action."));
+        QCOMPARE(settings.value("AI/systemPrompt").toString(), cfg.systemPrompt());
         QCOMPARE(cfg.allowedFileFolders(), QStringList{allowed});
         QVERIFY(!settings.contains("AI/autoAcceptFileEdits"));
         QCOMPARE(cfg.mcpServerPort(), quint16(19250));
