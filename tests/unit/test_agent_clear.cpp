@@ -820,7 +820,7 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
         QVERIFY(!transcript->toHtml().contains("agent-icon:/copy.svg"));
         QVERIFY(!transcript->toPlainText().contains("Keep exact clipboard text"));
-        QVERIFY(transcript->toPlainText().contains("Completed."));
+        QVERIFY(!transcript->toPlainText().contains("Completed."));
         const auto count = transcript->document()->find("... 2 more lines");
         QVERIFY(!count.isNull());
         QVERIFY(count.charFormat().anchorHref().isEmpty());
@@ -1043,8 +1043,9 @@ class TestAgentClear : public QObject {
         for (const QString &themeName : {QString("dark"), QString("light"), QString("highcontrast")}) {
             QVERIFY(theme.setCurrentTheme(themeName));
             QCOMPARE(barColor(title), QColor(theme.color("agent.tool.success")));
-            QCOMPARE(barColor("Completed."), barColor(title));
-            QCOMPARE(textColor("Completed."), transcript->palette().color(QPalette::Text));
+            const auto *table = doc->find(title).currentTable();
+            QVERIFY(table);
+            QCOMPARE(table->rows(), 1);
         }
 
         emit provider.toolCallReceived({"cancel", agent::kToolSendKeys, R"({"keys":"TAB"})", {}});
