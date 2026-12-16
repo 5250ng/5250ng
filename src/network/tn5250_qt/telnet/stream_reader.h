@@ -38,6 +38,7 @@ class StreamReader {
     // Inside an EOR-framed record only IAC IAC and IAC EOR are special.
     std::optional<Token> next(bool midRecord);
     void reset();
+    qsizetype pendingSubnegotiationBytes() const { return m_subnegotiationPayload.size(); }
 
   private:
     QByteArray m_buffer;
