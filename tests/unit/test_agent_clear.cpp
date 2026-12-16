@@ -1162,6 +1162,41 @@ class TestAgentClear : public QObject {
         QCOMPARE(gap(), before);
     }
 
+    void unboxedToolFailuresGetTheirOwnBoxes() {
+        auto &theme = ui::themes::ThemeManager::instance();
+        theme.loadBuiltinThemes();
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *doc = transcript->document();
+        const QString invalidTool = QStringLiteral("unavailable_test_tool");
+        emit provider.toolCallReceived({"unknown", invalidTool, "{}", {}});
+        emit provider.toolCallReceived({"history", agent::kToolReadScreenHistory, "{}", {}});
+        emit provider.toolCallReceived({"cursor", agent::kToolGetCursorPosition, "{}", {}});
+        QCOMPARE(provider.results.size(), 3);
+        const QStringList tools{invalidTool, agent::kToolReadScreenHistory, agent::kToolGetCursorPosition};
+        for (int i = 0; i < tools.size(); ++i) {
+            const auto &result = provider.results.at(i);
+            QVERIFY(!result.success);
+            const auto heading = doc->find(tools.at(i));
+            const auto error = doc->find(result.output);
+            auto *table = heading.currentTable();
+            QVERIFY(table);
+            QCOMPARE(error.currentTable(), table);
+            QCOMPARE(error.charFormat().foreground().color(), QColor(theme.color("agent.error.text")));
+            QCOMPARE(table->cellAt(heading).format().toTableCellFormat().leftBorderBrush().color(),
+                     QColor(theme.color("agent.tool.failed")));
+        }
+
+        emit provider.responseError("Provider connection failed.");
+        const auto providerError = doc->find("Provider connection failed.");
+        QVERIFY(!providerError.isNull());
+        QVERIFY(!providerError.currentTable());
+    }
+
     void toolBoxBarTracksStateAndKeepsTranscriptTextColors() {
         auto &theme = ui::themes::ThemeManager::instance();
         theme.loadBuiltinThemes();

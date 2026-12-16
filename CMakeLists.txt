@@ -1380,6 +1380,7 @@ if(BUILD_TESTS)
     # Agent panel tool escaping, arrow keys and file I/O (issue #262)
     add_executable(test_agent_tool_escaping
         tests/unit/test_agent_tool_escaping.cpp
+        resources/resources.qrc
         ${UI_SOURCES}
         ${AGENT_SOURCES_NO_QRC}
     )

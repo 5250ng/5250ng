@@ -298,6 +298,8 @@ void TestAgentToolEscaping::writeFileIsByteExact() {
     QCOMPARE(f.readAll(), content.toUtf8()); // no CRLF translation on Windows
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
+    QVERIFY(!transcript->toPlainText().contains(content.chopped(1)));
+    emit transcript->anchorClicked(QUrl("toggle:0"));
     QVERIFY(transcript->toPlainText().contains(content.chopped(1)));
 }
 
@@ -349,11 +351,17 @@ void TestAgentToolEscaping::fileApprovalShowsAbsoluteTargetAndFullContent() {
     emit m_provider->toolCallReceived(call);
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
-    QVERIFY(transcript->toPlainText().contains(approvedDirectory.filePath("existing  notes.txt")));
-    QVERIFY(transcript->toPlainText().contains("Overwrite existing file (8 bytes)."));
+    auto *doc = transcript->document();
+    const QString shownPath = approvedDirectory.filePath("existing  notes.txt");
+    QVERIFY(transcript->toPlainText().contains(shownPath));
+    const auto *pendingBox = doc->find(shownPath).currentTable();
+    QVERIFY(pendingBox);
+    QCOMPARE(doc->find("Overwrite existing file (8 bytes).").currentTable(), pendingBox);
     QVERIFY(!transcript->toPlainText().contains("full-content-marker"));
     emit transcript->anchorClicked(QUrl("toggle:0"));
     QVERIFY(transcript->toPlainText().contains(content));
+    QCOMPARE(doc->find("full-content-marker").currentTable(), doc->find(shownPath).currentTable());
+    QVERIFY(transcript->toHtml().contains("agent-icon:/copy.svg"));
     QVERIFY(m_provider->results.isEmpty());
     QTemporaryDir other;
     QVERIFY(other.isValid() && QDir::setCurrent(other.path()));
@@ -367,15 +375,17 @@ void TestAgentToolEscaping::fileApprovalShowsAbsoluteTargetAndFullContent() {
     QFile written(approvedDirectory.filePath("existing  notes.txt"));
     QVERIFY(written.open(QIODevice::ReadOnly));
     QCOMPARE(written.readAll(), content.toUtf8());
+    QVERIFY(!transcript->toPlainText().contains("File written:"));
+    QVERIFY(!transcript->toPlainText().contains("full-content-marker"));
     QVERIFY(QDir::setCurrent(approvedDirectory.path()));
 
     call.arguments = QString::fromUtf8(QJsonDocument(
-        QJsonObject{{"path", "new/nested/file.txt"}, {"content", "new"}}).toJson());
+        QJsonObject{{"path", "new  parent/nested/file.txt"}, {"content", "new"}}).toJson());
     emit m_provider->toolCallReceived(call);
     const QString preview = transcript->toPlainText();
-    QVERIFY(preview.contains("Create directory: " + approvedDirectory.filePath("new")));
-    QVERIFY(preview.contains("Create directory: " + approvedDirectory.filePath("new/nested")));
-    QVERIFY(!QFileInfo::exists(approvedDirectory.filePath("new")));
+    QVERIFY(preview.contains("Create directory: " + approvedDirectory.filePath("new  parent")));
+    QVERIFY(preview.contains("Create directory: " + approvedDirectory.filePath("new  parent/nested")));
+    QVERIFY(!QFileInfo::exists(approvedDirectory.filePath("new  parent")));
 }
 
 void TestAgentToolEscaping::danglingFileDestinationIsRefused() {
@@ -569,6 +579,13 @@ void TestAgentToolEscaping::fileReadsAndListingsAskBeforeSendingData() {
         emit m_provider->toolCallReceived(call);
     };
     send("cancel-read", agent::kToolReadFile, file.fileName());
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    auto *doc = transcript->document();
+    const auto *readBox = doc->find(file.fileName()).currentTable();
+    QVERIFY(readBox);
+    QCOMPARE(doc->find("Share the contents of this file").currentTable(), readBox);
+    m_panel->setTerminalConnected(false);
     QVERIFY(m_provider->results.isEmpty());
     QVERIFY(findButton("Read File"));
     auto *cancel = findButton("Cancel");
@@ -577,6 +594,8 @@ void TestAgentToolEscaping::fileReadsAndListingsAskBeforeSendingData() {
     QCOMPARE(m_provider->results.size(), 1);
     QVERIFY(!m_provider->results.last().success);
     QVERIFY(!m_provider->results.last().output.contains("sample private file"));
+    QCOMPARE(doc->find(m_provider->results.last().output).currentTable(),
+             doc->find(file.fileName()).currentTable());
 
     send("read", agent::kToolReadFile, file.fileName());
     QCOMPARE(m_provider->results.size(), 1);
@@ -594,6 +613,8 @@ void TestAgentToolEscaping::fileReadsAndListingsAskBeforeSendingData() {
     QCOMPARE(m_provider->results.size(), 3);
     QVERIFY(m_provider->results.last().success);
     QVERIFY(m_provider->results.last().output.contains("file.txt"));
+    QVERIFY(transcript->toHtml().contains("agent-icon:/file-list.svg"));
+    QVERIFY(!transcript->toPlainText().contains("sample private file"));
 }
 
 void TestAgentToolEscaping::allowedFoldersAreCheckedBeforeAndAfterApproval() {
@@ -612,6 +633,12 @@ void TestAgentToolEscaping::allowedFoldersAreCheckedBeforeAndAfterApproval() {
     QVERIFY(!denied.success);
     QVERIFY(denied.output.contains("outside the allowed folders"));
     QVERIFY(!QFileInfo::exists(directory.filePath("allowed-other/file.txt")));
+    auto *transcript = m_panel->findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    auto *doc = transcript->document();
+    auto *deniedBox = doc->find(denied.output).currentTable();
+    QVERIFY(deniedBox);
+    QCOMPARE(doc->find(directory.filePath("allowed-other/file.txt")).currentTable(), deniedBox);
 
     agent::ToolCall call;
     call.id = "pending-write";
