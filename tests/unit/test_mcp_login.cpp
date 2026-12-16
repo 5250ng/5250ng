@@ -42,6 +42,7 @@ class TestMcpLogin : public QObject {
     void testCancelledPromptTypesNothing();
     void testPromptedPasswordIsTypedButNotReturned();
     void testExplicitPasswordSkipsPrompt();
+    void testRejectedLoginRemainsOnSignOnScreen();
     void testPromptDialogMasksAndReturnsPassword();
     void testPromptDialogTimesOut();
     void testListSavedSessionsShowsOnlyMcpAllowed();
@@ -77,6 +78,7 @@ class TestMcpLogin : public QObject {
     mcp::McpSessionRegistry *m_registry = nullptr;
     mcp::McpToolHandler *m_handler = nullptr;
     QByteArray m_sentToHost;
+    bool m_rejectSignOn = false;
 };
 
 static const QString kSessionId = QStringLiteral("test-session");
@@ -97,11 +99,16 @@ void TestMcpLogin::init() {
     m_registry->addSession(info);
     m_registry->setDisplayWidget(kSessionId, m_widget);
     m_sentToHost.clear();
-    // Stand in for the host: record the AID response, then unlock the
-    // keyboard on the same (non-sign-on) screen so the login script ends.
+    m_rejectSignOn = false;
+    // Stand in for the host: record Enter, update the displayed response and unlock.
     connect(m_widget, &Q5250ScreenWidget::inputReady, this, [this](const QByteArray &data) {
         m_sentToHost += data;
-        QTimer::singleShot(0, this, [this]() {
+        QTimer::singleShot(0, this, [this] {
+            const QString text = m_rejectSignOn ? QStringLiteral("Password rejected") : QStringLiteral("Previous Sign On");
+            const int row = m_rejectSignOn ? 23 : 0;
+            const int column = m_rejectSignOn ? 0 : 35;
+            for (int i = 0; i < text.size(); ++i)
+                m_widget->screenBuffer()->writeChar(row, column + i, core::EBCDIC::charToEBCDIC(text[i]));
             m_widget->setKeyboardState(KeyboardState::Unlocked);
         });
     });
@@ -204,6 +211,18 @@ void TestMcpLogin::testExplicitPasswordSkipsPrompt() {
     QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
     QCOMPARE(prompts, 0);
     QVERIFY(m_sentToHost.contains(core::EBCDIC::stringToEBCDIC("GIVENPW")));
+}
+
+void TestMcpLogin::testRejectedLoginRemainsOnSignOnScreen() {
+    showSignOnScreen();
+    m_rejectSignOn = true;
+    const QString password = QStringLiteral("INVALIDPW");
+    const auto result = login({{"username", "TESTUSER"}, {"password", password}});
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY(resultText(result).contains("Sign-on failed: the host stayed on the Sign On screen."));
+    QVERIFY(!resultText(result).contains(password));
+    QVERIFY(!resultText(result).contains("TESTUSER"));
+    QVERIFY(m_sentToHost.contains(core::EBCDIC::stringToEBCDIC(password)));
 }
 
 void TestMcpLogin::testPromptDialogMasksAndReturnsPassword() {
