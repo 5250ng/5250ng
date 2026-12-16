@@ -86,6 +86,23 @@ class TestPrinterSession : public QObject {
         QCOMPARE(result.underlines.first().length, 2);
     }
 
+    void malformedRecordDiscardsAnInterruptedJob() {
+        ScsPrinter printer(core::CodePage::ID::CP037);
+        const auto malformed = QByteArray::fromHex("000612a20101");
+        QVERIFY(!printer.receive(malformed).error.isEmpty());
+        QVERIFY(printer.receive(printRecord(QByteArray::fromHex("c1"))).error.isEmpty());
+        QVERIFY(!printer.receive(malformed).error.isEmpty());
+        const auto discarded = printer.receive(printRecord({}));
+        QVERIFY(!discarded.complete);
+        QVERIFY(discarded.text.isEmpty());
+        QCOMPARE(discarded.opcode, 1);
+        QVERIFY(discarded.error.contains("discarded"));
+        QVERIFY(printer.receive(printRecord(QByteArray::fromHex("c2"))).error.isEmpty());
+        const auto recovered = printer.receive(printRecord({}));
+        QVERIFY(recovered.complete);
+        QCOMPARE(recovered.text, QStringLiteral("B"));
+    }
+
     void unsupportedOrClearedJobDoesNotBecomeOutput() {
         ScsPrinter printer(core::CodePage::ID::CP037);
         printer.receive(printRecord(QByteArray::fromHex("c103021b45")));
