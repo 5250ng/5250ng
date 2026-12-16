@@ -203,6 +203,26 @@ class TestMcpSessionCodePage : public QObject {
         QCOMPARE(widget.screenBuffer()->cursorPosition(), QPoint(2, 2));
     }
 
+    void scriptedInputReportsHostLockAtDispatch() {
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        widget.screenBuffer()->setField(0, 0, 8, false);
+        widget.moveCursor(0, 0);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+        QTimer::singleShot(10, &widget, [&widget] { widget.setKeyboardState(ui::widgets::KeyboardState::Locked); });
+        const auto result = handler.callTool(agent::kToolRunScript,
+            {{"session_id", info.sessionId}, {"script", QStringLiteral("WAIT 50\nTYPE \"READY\"")}});
+        QVERIFY(result.value("isError").toBool());
+        QVERIFY(text(result).contains("locked by the host"));
+        QCOMPARE(widget.screenBuffer()->character(0, 0), uint8_t(0x40));
+    }
+
     void readsUseTheSessionsCodePage() {
         // The active tab is on CP037; this session is on CP273, where bytes
         // 4A 5A C0 are A, U and a with umlaut (CP037: cent, !, left brace;

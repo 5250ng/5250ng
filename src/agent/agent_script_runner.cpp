@@ -77,20 +77,27 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
     QPointer<ui::widgets::Q5250ScreenWidget> displayGuard = m_display;
 
     // Script input is authorized by the Agent Panel, including on read-only tabs.
-    const auto inject = [displayGuard](int key, Qt::KeyboardModifiers mods, const QString &text) {
+    const auto inject = [this, displayGuard](int key, Qt::KeyboardModifiers mods, const QString &text) {
         if (!displayGuard)
             return;
         const bool wasInjecting = displayGuard->isMcpInjecting();
         displayGuard->setMcpInjecting(true);
-        const auto restore = qScopeGuard([displayGuard, wasInjecting] {
+        auto restore = qScopeGuard([displayGuard, wasInjecting] {
             if (displayGuard)
                 displayGuard->setMcpInjecting(wasInjecting);
         });
         // ScriptExecutor emits the standard chords for logical terminal keys.
         static const core::KeyboardMapping standardBindings;
         const auto action = standardBindings.lookup(key, mods);
-        if (!displayGuard->acceptsInput(action))
+        if (!displayGuard->acceptsInput(action)) {
+            if (displayGuard->keyboardState() == ui::widgets::KeyboardState::Locked) {
+                displayGuard->setMcpInjecting(wasInjecting);
+                restore.dismiss();
+                stop(QStringLiteral("The terminal keyboard is locked by the host. Input was not sent. "
+                                    "Wait for the keyboard to unlock and try again."));
+            }
             return;
+        }
         if (action != core::MappedAction::None) {
             // AIDs are recorded from the terminal response itself.
             if (action > core::MappedAction::SysReq)
