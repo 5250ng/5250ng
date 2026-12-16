@@ -99,7 +99,11 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
     const qreal verticalScale = tallestHostPage > area.height() ? area.height() / tallestHostPage : 1;
     for (const QString &page : pages) {
         const bool hostPage = hasHostPageLength(offset + page.size());
-        const auto lines = page.split(QLatin1Char('\n'));
+        const auto nextPageOffset = offset + page.size() + 1;
+        auto lines = page.split(QLatin1Char('\n'));
+        // A final line separator does not add an extra printable row.
+        if (lines.size() > 1 && lines.last().isEmpty())
+            lines.removeLast();
         qreal y = 0;
         for (qsizetype i = 0; i < lines.size(); ++i) {
             applyDensity(offset, densityIndex, lineSpacing);
@@ -126,6 +130,7 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
             y += lineSpacing;
             painter.restore();
         }
+        offset = nextPageOffset;
     }
     return painter.end();
 }
