@@ -1371,7 +1371,9 @@ class TestAgentClear : public QObject {
         emit provider.toolCallReceived({"history", agent::kToolReadScreenHistory, "{}", {}});
         emit provider.toolCallReceived({"cursor", agent::kToolGetCursorPosition, "{}", {}});
         QCOMPARE(provider.results.size(), 3);
-        const QStringList tools{invalidTool, agent::kToolReadScreenHistory, agent::kToolGetCursorPosition};
+        const QStringList tools{"Unknown tool", "Read screen history", "Get cursor position"};
+        QVERIFY(!transcript->toPlainText().contains(invalidTool));
+        QVERIFY(!transcript->toPlainText().contains(agent::kToolReadScreenHistory));
         for (int i = 0; i < tools.size(); ++i) {
             const auto &result = provider.results.at(i);
             QVERIFY(!result.success);

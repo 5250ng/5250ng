@@ -915,9 +915,39 @@ void QAgentPanelWidget::cancelToolBox(const QString &reason) {
     }
 }
 
+QString QAgentPanelWidget::toolDisplayName(const QString &toolName) {
+    static const std::pair<QString, const char *> labels[] = {
+        {agent::kToolFindText, QT_TR_NOOP("Find text")},
+        {agent::kToolGenerateScript, QT_TR_NOOP("Generate script")},
+        {agent::kToolGetCursorPosition, QT_TR_NOOP("Get cursor position")},
+        {agent::kToolGetFieldAt, QT_TR_NOOP("Get field")},
+        {agent::kToolGetScreenSize, QT_TR_NOOP("Get screen size")},
+        {agent::kToolListFiles, QT_TR_NOOP("List folder")},
+        {agent::kToolListScreenHistory, QT_TR_NOOP("List screen history")},
+        {agent::kToolMoveCursor, QT_TR_NOOP("Move cursor")},
+        {agent::kToolReadFile, QT_TR_NOOP("Read file")},
+        {agent::kToolReadLine, QT_TR_NOOP("Read line")},
+        {agent::kToolReadRegion, QT_TR_NOOP("Read region")},
+        {agent::kToolReadScreen, QT_TR_NOOP("Read screen")},
+        {agent::kToolReadScreenHistory, QT_TR_NOOP("Read screen history")},
+        {agent::kToolRequestApproval, QT_TR_NOOP("Request approval")},
+        {agent::kToolRunScript, QT_TR_NOOP("Run 5250script")},
+        {agent::kToolSendKeys, QT_TR_NOOP("Send keys")},
+        {agent::kToolSetCursorPosition, QT_TR_NOOP("Set cursor position")},
+        {agent::kToolTypeText, QT_TR_NOOP("Type text")},
+        {agent::kToolWaitForText, QT_TR_NOOP("Wait for text")},
+        {agent::kToolWriteFile, QT_TR_NOOP("Write file")},
+    };
+    for (const auto &[name, label] : labels) {
+        if (name == toolName)
+            return tr(label);
+    }
+    return tr("Unknown tool");
+}
+
 void QAgentPanelWidget::appendFailedToolBox(const QString &toolName, const QString &error) {
     CollapsibleBlock box;
-    box.title = toolName;
+    box.title = toolDisplayName(toolName);
     box.header = {QStringLiteral("error"), tr("Tool call failed"), {}};
     box.state = ToolBoxState::Failed;
     box.outcome = error;
