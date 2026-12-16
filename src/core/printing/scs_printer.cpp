@@ -72,8 +72,13 @@ void ScsPrinter::reset() {
 
 ScsPrinter::Result ScsPrinter::receive(const QByteArray &record) {
     if (record.size() < 6 || record.size() != qFromBigEndian<quint16>(record.constData()) ||
-        record[2] != '\x12' || record[3] != '\xa0')
+        record[2] != '\x12' || record[3] != '\xa0') {
+        if (!m_data.isEmpty()) {
+            m_data.clear();
+            m_discardingJob = true;
+        }
         return {0, {}, QStringLiteral("Invalid printer record length or type.")};
+    }
 
     const auto byte = [&](qsizetype offset) { return static_cast<uint8_t>(record[offset]); };
     if (byte(4) & 0x40) {
@@ -115,7 +120,9 @@ ScsPrinter::Result ScsPrinter::receive(const QByteArray &record) {
         return result;
     }
 
-    if (m_discardingJob || payload.size() > maxJobBytes - m_data.size()) {
+    if (m_discardingJob)
+        return {opcode, {}, QStringLiteral("The printer job was discarded.")};
+    if (payload.size() > maxJobBytes - m_data.size()) {
         m_data.clear();
         m_discardingJob = true;
         return {opcode, {}, QStringLiteral("The printer job exceeds the supported size.")};
