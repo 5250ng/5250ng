@@ -75,6 +75,20 @@ class FakeProvider : public agent::Provider {
     QString model() const override { return currentModel; }
 };
 
+static QTextCursor toolHeaderIcon(QTextDocument *document, const QString &label) {
+    for (auto block = document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto format = it.fragment().charFormat();
+            if (format.isImageFormat() && format.stringProperty(QTextFormat::ImageTitle) == label) {
+                QTextCursor cursor(document);
+                cursor.setPosition(it.fragment().position() + 1);
+                return cursor;
+            }
+        }
+    }
+    return {};
+}
+
 // Regression test for issue #261: Clear did not cancel the provider's
 // request in flight, and stopping a running script sent its tool result
 // into the cleared conversation, because the pending call was reset only
@@ -864,6 +878,46 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript->toPlainText().contains("Run this:\n  WRKACTJOB\n  DSPJOB\n  <END> & done"));
     }
 
+    void sendKeysHeaderShowsEachItemAsAnEscapedCodeChip() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        const QJsonObject args{{"keys", QStringLiteral("\"CALL <x&'y>\" ENTER TAB")}};
+        emit provider.toolCallReceived({"chips", agent::kToolSendKeys,
+            QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)), {}});
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *doc = transcript->document();
+        const auto icon = toolHeaderIcon(doc, "Sending keys");
+        QVERIFY(!icon.isNull());
+        const auto iconFormat = icon.charFormat().toImageFormat();
+        QVERIFY(iconFormat.name().startsWith("agent-icon:/keyboard.svg"));
+        QCOMPARE(iconFormat.stringProperty(QTextFormat::ImageAltText), QString("Sending keys"));
+        auto *table = icon.currentTable();
+        QVERIFY(table);
+        const auto header = table->cellAt(0, 0).firstCursorPosition().block();
+        QVERIFY(!header.text().contains("Sending keys"));
+        QVERIFY(!header.text().contains('"'));
+        for (const QString &item : {QString("CALL <x&'y>"), QString("ENTER"), QString("TAB")}) {
+            const auto token = doc->find(item, header.position());
+            QVERIFY(!token.isNull());
+            QCOMPARE(token.block(), header);
+            const auto format = token.charFormat();
+            QVERIFY(format.fontFamilies().toStringList().contains("monospace"));
+            QVERIFY(format.fontWeight() < QFont::Bold);
+            QVERIFY(format.background().style() != Qt::NoBrush);
+            QVERIFY(format.background().color() != table->format().background().color());
+        }
+    }
+
     void collapsedScriptBoxFitsTranscriptWidth() {
         auto &config = agent::AgentConfig::instance();
         const bool previous = config.autoAcceptToolCalls();
@@ -945,7 +999,7 @@ class TestAgentClear : public QObject {
         QVERIFY(zoomIn && zoomOut);
 
         const auto verifyLayout = [&] {
-            auto *table = doc->find("Sending keys:").currentTable();
+            auto *table = toolHeaderIcon(doc, "Sending keys").currentTable();
             QVERIFY(table);
             QCOMPARE(table->columns(), 3);
             const auto title = table->cellAt(0, 0).firstCursorPosition().block();
@@ -1028,7 +1082,7 @@ class TestAgentClear : public QObject {
         sendKeys.textBefore = "Here is my next step.";
         emit provider.toolCallReceived(sendKeys);
 
-        auto header = doc->find("Sending keys: TAB TAB");
+        auto header = toolHeaderIcon(doc, "Sending keys");
         QVERIFY(header.currentTable());
         QVERIFY(!doc->find("Here is my next step.").currentTable());
         QCOMPARE(doc->find("PRESS TAB").currentTable(), header.currentTable());
@@ -1036,17 +1090,17 @@ class TestAgentClear : public QObject {
         QVERIFY(cancel);
         cancel->click();
 
-        header = doc->find("Sending keys: TAB TAB");
+        header = toolHeaderIcon(doc, "Sending keys");
         QCOMPARE(doc->find("User cancelled script execution.").currentTable(), header.currentTable());
         agent::ToolCall move;
         move.name = agent::kToolMoveCursor;
         move.id = "invalid-move";
         move.arguments = "{}";
         emit provider.toolCallReceived(move);
-        const auto invalid = doc->find("Moving cursor: rows=0, cols=0");
+        const auto invalid = doc->find("rows=0, cols=0");
         QVERIFY(invalid.currentTable());
         QCOMPARE(doc->find("No movement specified.").currentTable(), invalid.currentTable());
-        QVERIFY(invalid.currentTable() != doc->find("Sending keys: TAB TAB").currentTable());
+        QVERIFY(invalid.currentTable() != toolHeaderIcon(doc, "Sending keys").currentTable());
         QCOMPARE(provider.results.size(), 2);
     }
 
@@ -1068,8 +1122,8 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript);
         auto *doc = transcript->document();
         const auto gap = [&] {
-            auto *first = doc->find("Executing 5250script").currentTable();
-            auto *second = doc->find("Sending keys: TAB").currentTable();
+            auto *first = toolHeaderIcon(doc, "Executing 5250script").currentTable();
+            auto *second = toolHeaderIcon(doc, "Sending keys").currentTable();
             if (!first || !second)
                 return -1;
             const auto upper = doc->documentLayout()->frameBoundingRect(first);
@@ -1100,7 +1154,7 @@ class TestAgentClear : public QObject {
         QVERIFY(laterTable.currentTable());
         QCOMPARE(laterTable.charFormat().anchorHref(), QString("toggle:1"));
         emit transcript->anchorClicked(QUrl("toggle:1"));
-        QCOMPARE(doc->find("PRESS TAB").currentTable(), doc->find("Sending keys: TAB").currentTable());
+        QCOMPARE(doc->find("PRESS TAB").currentTable(), toolHeaderIcon(doc, "Sending keys").currentTable());
         QVERIFY(!doc->find("Later table").isNull());
         QCOMPARE(gap(), before);
         emit transcript->anchorClicked(QUrl("toggle:1"));
@@ -1129,7 +1183,8 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript);
         auto *doc = transcript->document();
         const auto barColor = [doc](const QString &text) {
-            const auto cursor = doc->find(text);
+            const auto icon = toolHeaderIcon(doc, text);
+            const auto cursor = icon.isNull() ? doc->find(text) : icon;
             const auto *table = cursor.currentTable();
             return table ? table->cellAt(cursor).format().toTableCellFormat().leftBorderBrush().color()
                          : QColor();
@@ -1142,7 +1197,6 @@ class TestAgentClear : public QObject {
         emit provider.toolCallReceived({"running", agent::kToolRunScript,
                                         R"({"script":"WAIT 100"})", {}});
         QCOMPARE(barColor(title), QColor(theme.color("agent.tool.pending")));
-        QCOMPARE(textColor(title), transcript->palette().color(QPalette::Text));
         QCOMPARE(barColor("WAIT"), barColor(title));
         QCOMPARE(textColor("WAIT"), QColor("#4CAF50"));
         auto plain = doc->find("WAIT");
@@ -1159,7 +1213,7 @@ class TestAgentClear : public QObject {
         for (const QString &themeName : {QString("dark"), QString("light"), QString("highcontrast")}) {
             QVERIFY(theme.setCurrentTheme(themeName));
             QCOMPARE(barColor(title), QColor(theme.color("agent.tool.success")));
-            const auto *table = doc->find(title).currentTable();
+            const auto *table = toolHeaderIcon(doc, title).currentTable();
             QVERIFY(table);
             QCOMPARE(table->rows(), 1);
             const auto timer = table->cellAt(0, 1).lastCursorPosition();
@@ -1172,8 +1226,8 @@ class TestAgentClear : public QObject {
         auto *cancel = findButton(panel, "Cancel");
         QVERIFY(cancel);
         cancel->click();
-        QCOMPARE(barColor("Sending keys: TAB"), QColor(theme.color("agent.tool.failed")));
-        QCOMPARE(barColor("User cancelled script execution."), barColor("Sending keys: TAB"));
+        QCOMPARE(barColor("Sending keys"), QColor(theme.color("agent.tool.failed")));
+        QCOMPARE(barColor("User cancelled script execution."), barColor("Sending keys"));
         QCOMPARE(textColor("User cancelled script execution."), QColor(theme.color("agent.error.text")));
     }
 
@@ -1231,7 +1285,7 @@ class TestAgentClear : public QObject {
         emit provider.toolCallReceived({"timed", agent::kToolRunScript,
                                         R"({"script":"WAIT 30000"})", {}});
         const auto toolTable = [doc] {
-            return doc->find("Executing 5250script").currentTable();
+            return toolHeaderIcon(doc, "Executing 5250script").currentTable();
         };
         const auto durationText = [&] {
             const auto *table = toolTable();

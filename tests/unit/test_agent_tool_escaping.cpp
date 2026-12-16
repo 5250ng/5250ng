@@ -542,7 +542,7 @@ void TestAgentToolEscaping::waitForTextMatchesLiterally() {
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
     QVERIFY(transcript->toPlainText().contains(
-        QStringLiteral("Waiting for text: \"%1\" (timeout: 2000ms)").arg(shown)));
+        QStringLiteral("\"%1\" (timeout: 2000ms)").arg(shown)));
 }
 
 void TestAgentToolEscaping::fileReadsAndListingsAskBeforeSendingData() {

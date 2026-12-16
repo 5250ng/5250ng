@@ -67,6 +67,25 @@ namespace ui::widgets {
 // Helpers
 // ---------------------------------------------------------------------------
 
+static QRegularExpressionMatchIterator sendKeyItems(const QString &keys) {
+    static const QRegularExpression tokenPattern(QStringLiteral(R"keys("([^"]*)"|\S+)keys"));
+    return tokenPattern.globalMatch(keys);
+}
+
+static QString sendKeyChipsHtml(const QStringList &items, const QColor &background, const QColor &text) {
+    const int endpoint = background.lightness() < 128 ? 255 : 0;
+    const auto channel = [endpoint](int value) { return qRound(value + (endpoint - value) * 0.22); };
+    const QColor chipBackground(channel(background.red()), channel(background.green()), channel(background.blue()));
+    const auto chipText = themes::readableTextColor(text, chipBackground).name();
+    QStringList chips;
+    for (const auto &item : items) {
+        chips.append(QStringLiteral(
+            "<span style='font-family:monospace; white-space:pre-wrap; background-color:%1; color:%2;'>"
+            "&nbsp;%3&nbsp;</span>").arg(chipBackground.name(), chipText, item.toHtmlEscaped()));
+    }
+    return chips.join(QLatin1Char(' '));
+}
+
 static auto preserveTranscriptScroll(QTextBrowser *browser) {
     QPointer<QScrollBar> scrollBar(browser->verticalScrollBar());
     const int position = scrollBar->value();
@@ -963,12 +982,20 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
                 .arg(QString::number(blockId), toggle);
             ++columns;
         }
+        QString title = block.title.toHtmlEscaped();
+        if (!block.header.chips.isEmpty())
+            title = sendKeyChipsHtml(block.header.chips, QColor(codeBg), QColor(codeText));
+        if (!block.header.icon.isEmpty()) {
+            // Qt attaches named anchors to text fragments, including in an icon-only header.
+            const auto icon = QStringLiteral("&#8203;")
+                + transcriptIcon(block.header.icon, transcriptText, block.header.label);
+            title = title.isEmpty() ? icon : icon + QStringLiteral("&nbsp; ") + title;
+        }
         const QString header = QStringLiteral(
             "<table width='100%' cellpadding='6' cellspacing='0' bgcolor='%1'>"
             "<tr><td style='border-left:3px solid %2;'>"
-            "<a name='agent-block-%3' style='color:%4;'><b>%5</b></a></td>%6</tr>")
-            .arg(codeBg, bar, QString::number(blockId), transcriptText, block.title.toHtmlEscaped(),
-                 headerControls);
+            "<a name='agent-block-%3' style='color:%4;'>%5</a></td>%6</tr>")
+            .arg(codeBg, bar, QString::number(blockId), transcriptText, title, headerControls);
         const QString row = QStringLiteral("<tr><td colspan='%1' style='border-left:3px solid %2;'>%3</td></tr>");
         const QString summary = approval
             ? row.arg(QString::number(columns), bar,
@@ -1001,7 +1028,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
     return QStringLiteral(
         "<table width='100%' cellpadding='6' cellspacing='0'>"
         "<tr><td style='background-color:%1; border-left: 3px solid %2;'>"
-        "<a name='agent-block-%3' href='toggle:%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
+        "<a name='agent-block-%3' href='toggle:%3' style='color:%2; text-decoration:none;'>"
         "%4 %5</a> &nbsp; <a href='%8' style='color:%2;'>Copy</a><br/>"
         "<span style='color:%6; font-family:monospace; font-size:12px; white-space:pre-wrap;'>%7</span>"
         "</td></tr></table>")
@@ -1015,18 +1042,10 @@ QString QAgentPanelWidget::registerCopyLink(const QString &text) {
     return QStringLiteral("agent-copy:") + id;
 }
 
-int QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QString &content,
-                                              bool highlightScript, bool collapsed,
-                                              const QString &approvalSummary) {
-    int blockId = m_nextBlockId++;
-    CollapsibleBlock block;
-    block.title = title;
-    block.content = content;
-    block.highlightScript = highlightScript;
-    block.approvalSummary = approvalSummary;
-    if (!content.isEmpty() && approvalSummary.isEmpty())
-        block.copyUrl = registerCopyLink(content);
-    block.collapsed = collapsed;
+int QAgentPanelWidget::appendCollapsibleBlock(CollapsibleBlock block) {
+    const int blockId = m_nextBlockId++;
+    if (!block.content.isEmpty() && block.approvalSummary.isEmpty())
+        block.copyUrl = registerCopyLink(block.content);
     m_collapsibleBlocks.insert(blockId, block);
 
     appendTranscript([this, blockId] { return buildCollapsibleHtml(blockId); });
@@ -1103,32 +1122,43 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         appendAssistantMessage(call.textBefore);
     }
 
-    QString title;
+    CollapsibleBlock box;
+    box.highlightScript = true;
     if (call.name == agent::kToolRunScript) {
-        title = tr("Executing 5250script");
+        box.header = {QStringLiteral("script"), tr("Executing 5250script"), {}};
     } else if (call.name == agent::kToolGenerateScript) {
-        title = tr("Generating script for: %1").arg(call.taskText());
+        box.header = {QStringLiteral("generate"), tr("Generating script"), {}};
+        box.title = call.taskText();
     } else if (call.name == agent::kToolSendKeys) {
-        title = tr("Sending keys: %1").arg(call.keysText());
+        box.header = {QStringLiteral("keyboard"), tr("Sending keys"), {}};
+        auto items = sendKeyItems(call.keysText());
+        while (items.hasNext()) {
+            const auto match = items.next();
+            const auto quoted = match.captured(1);
+            box.header.chips.append(quoted.isNull() ? match.captured(0) : quoted);
+        }
     } else if (call.name == agent::kToolTypeText) {
-        title = tr("Typing: \"%1\"").arg(call.typeText());
+        box.header = {QStringLiteral("keyboard"), tr("Typing"), {}};
+        box.title = tr("\"%1\"").arg(call.typeText());
     } else if (call.name == agent::kToolSetCursorPosition) {
-        title = tr("Moving cursor to: row=%1, col=%2").arg(call.row()).arg(call.col());
+        box.header = {QStringLiteral("mouse"), tr("Moving cursor to"), {}};
+        box.title = tr("row=%1, col=%2").arg(call.row()).arg(call.col());
     } else if (call.name == agent::kToolMoveCursor || call.name == agent::kToolWaitForText) {
         const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
         if (call.name == agent::kToolMoveCursor) {
-            title = tr("Moving cursor: rows=%1, cols=%2")
-                .arg(args.value("rows").toInt()).arg(args.value("cols").toInt());
+            box.header = {QStringLiteral("mouse"), tr("Moving cursor"), {}};
+            box.title = tr("rows=%1, cols=%2").arg(args.value("rows").toInt()).arg(args.value("cols").toInt());
         } else {
+            box.header = {QStringLiteral("wait"), tr("Waiting for text"), {}};
             const auto timeout = args.value("timeout");
             const int milliseconds = timeout.isUndefined() ? 30000 : timeout.toInt();
-            title = tr("Waiting for text: \"%1\" (timeout: %2ms)")
+            box.title = tr("\"%1\" (timeout: %2ms)")
                 .arg(args.value("text").toString(), QString::number(milliseconds));
         }
     }
-    if (!title.isEmpty()) {
+    if (!box.header.icon.isEmpty()) {
         cancelToolBox(tr("Interrupted by a new tool call."));
-        m_activeToolBox = ActiveToolBox{call.id, appendCollapsibleBlock(title, {}, true)};
+        m_activeToolBox = ActiveToolBox{call.id, appendCollapsibleBlock(std::move(box))};
     }
 
     const auto &tools = agent::providerToolDefinitions();
@@ -1266,8 +1296,12 @@ void QAgentPanelWidget::onRequestApprovalToolCall(const agent::ToolCall &call) {
     details.replace('\r', '\n');
 
     m_pendingToolCall = PendingToolCall{call};
-    m_activeToolBox = ActiveToolBox{
-        call.id, appendCollapsibleBlock(tr("Approval requested"), details, false, false, summary)};
+    CollapsibleBlock box;
+    box.title = tr("Approval requested");
+    box.content = details;
+    box.collapsed = false;
+    box.approvalSummary = summary;
+    m_activeToolBox = ActiveToolBox{call.id, appendCollapsibleBlock(std::move(box))};
 
     QObject::disconnect(m_acceptButton, &QAbstractButton::clicked, nullptr, nullptr);
     QObject::disconnect(m_cancelButton, &QAbstractButton::clicked, nullptr, nullptr);
@@ -1572,7 +1606,10 @@ void QAgentPanelWidget::onWriteFileToolCall(const agent::ToolCall &call) {
     appendTranscript(
         QStringLiteral("<span style='white-space:pre-wrap;'><b>Write file:</b> %1<br/>%2</span>")
             .arg(filePathForTranscript(requestedPath), details.join(QStringLiteral("<br/>"))));
-    appendCollapsibleBlock("File content", call.fileContent());
+    CollapsibleBlock box;
+    box.title = tr("File content");
+    box.content = call.fileContent();
+    appendCollapsibleBlock(std::move(box));
     queueFileApproval(call, destination, QStringLiteral("Write File"), fileExisted);
 }
 
@@ -1810,8 +1847,7 @@ void QAgentPanelWidget::onSendKeysToolCall(const agent::ToolCall &call) {
     // Build a minimal 5250script from the key names and run it
     // Parse the keys string: quoted strings become TYPE commands, bare words become KEY commands
     QStringList scriptLines;
-    QRegularExpression tokenRe("\"([^\"]*)\"|\\S+");
-    auto it = tokenRe.globalMatch(keys);
+    auto it = sendKeyItems(keys);
     while (it.hasNext()) {
         auto match = it.next();
         if (!match.captured(1).isNull()) {
