@@ -28,6 +28,7 @@
 #include <QImage>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QTimer>
 #include <QWidget>
 #include <functional>
@@ -238,6 +239,10 @@ class Q5250ScreenWidget : public QWidget {
     // MappedAction::None stands for character input.
     bool acceptsInput(core::MappedAction action) const;
 
+    bool hasActiveScript() const { return !m_scriptOwner.isNull(); }
+    bool acquireScript(QObject *owner);
+    void releaseScript(const QObject *owner);
+
     // Inject a single character as if typed into the active field (used by
     // the virtual keyboard widget). Respects read-only/keyboard-lock state.
     void dispatchCharacter(QChar ch);
@@ -258,6 +263,7 @@ class Q5250ScreenWidget : public QWidget {
     void attentionRequested();
     void systemRequestRequested();
     void terminalStateChanged();
+    void scriptAvailable();
     // Host changes are published at completion of their presentation record.
     void screenContentsChanged();
     void hostPresentationChanged();
@@ -430,6 +436,7 @@ class Q5250ScreenWidget : public QWidget {
     bool m_selectionEnabled = true;
     bool m_readOnly = false;
     bool m_mcpInjecting = false;
+    QPointer<QObject> m_scriptOwner;
 
     // Overlay
     bool m_showCursorRules;
