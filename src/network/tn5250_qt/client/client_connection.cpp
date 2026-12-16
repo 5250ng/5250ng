@@ -65,6 +65,8 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
     if (useTLS) {
         m_sslSocket = new QSslSocket(this);
         m_socket = m_sslSocket;
+        if (isPrinterTerminal())
+            m_socket->setReadBufferSize(printerSocketReadBufferBytes);
 
         connect(m_sslSocket, &QSslSocket::connected, this, &TN5250Client::onSocketConnected);
         // QSslSocket emits connected() at TCP establishment, before the TLS
@@ -115,6 +117,8 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
 #endif
         m_tcpSocket = new QTcpSocket(this);
         m_socket = m_tcpSocket;
+        if (isPrinterTerminal())
+            m_socket->setReadBufferSize(printerSocketReadBufferBytes);
 
         connect(m_tcpSocket, &QTcpSocket::connected, this, &TN5250Client::onSocketConnected);
         connect(m_tcpSocket, &QTcpSocket::disconnected, this, &TN5250Client::onSocketDisconnected);

@@ -220,6 +220,56 @@ class TestPrinterSession : public QObject {
         QVERIFY(reloaded.associatedPrinter().isEmpty());
     }
 
+    void printerRejectsAnOversizedUnterminatedRecord_data() {
+        QTest::addColumn<bool>("subnegotiation");
+        QTest::newRow("application-record") << false;
+        QTest::newRow("telnet-subnegotiation") << true;
+    }
+
+    void printerRejectsAnOversizedUnterminatedRecord() {
+        QFETCH(bool, subnegotiation);
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        tn5250::client::TN5250Client client;
+        client.setTerminalType(QStringLiteral("IBM-3812-1"));
+        QSignalSpy errors(&client, &tn5250::client::TN5250Client::errorOccurred);
+        QSignalSpy received(&client, &tn5250::client::TN5250Client::dataReceived);
+        client.connectToHost("127.0.0.1", host.serverPort(), false);
+        QTRY_VERIFY(host.hasPendingConnections());
+        auto *peer = host.nextPendingConnection();
+        peer->write(QByteArray::fromHex("fffd27fffa27010003fff0fffb19fffb00fffa1801fff0"));
+        QTRY_VERIFY(client.isConnected());
+        const auto normal = printRecord(QByteArray("data"));
+        peer->write(normal.first(3));
+        QTest::qWait(20);
+        QVERIFY(received.isEmpty());
+        sendRecord(peer, normal.sliced(3));
+        QTRY_COMPARE(received.size(), 1);
+        QCOMPARE(received.first().first().toByteArray(), normal);
+
+        const QByteArray chunk(64 * 1024, char(0x40));
+        if (subnegotiation) {
+            peer->write(QByteArray::fromHex("fffa7f"));
+            for (int i = 0; i < 64; ++i)
+                QVERIFY(peer->write(chunk) == chunk.size());
+            peer->write(QByteArray::fromHex("ff"));
+            QTRY_COMPARE(peer->bytesToWrite(), 0);
+            QTest::qWait(20);
+            QVERIFY(errors.isEmpty());
+            peer->write(QByteArray::fromHex("f0"));
+            sendRecord(peer, normal);
+            QTRY_COMPARE(received.size(), 2);
+            QCOMPARE(received.last().first().toByteArray(), normal);
+            peer->write(QByteArray::fromHex("fffa7f"));
+        }
+        for (int i = 0; i < 65; ++i)
+            QVERIFY(peer->write(chunk) == chunk.size());
+        QTRY_VERIFY(!errors.isEmpty());
+        QVERIFY(errors.last().first().toString().contains("4 MiB"));
+        QVERIFY(!client.isConnected());
+        QCOMPARE(received.size(), subnegotiation ? 2 : 1);
+    }
+
     void printerInheritsTlsFilesOnlyForItsProfileEndpoint() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
