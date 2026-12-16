@@ -1125,6 +1125,8 @@ class TestAgentClear : public QObject {
         panel.resize(420, 350);
         panel.show();
         QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        panel.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&panel));
 
         auto *transcript = panel.findChild<QTextBrowser *>();
         QVERIFY(transcript);
