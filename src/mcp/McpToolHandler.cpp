@@ -32,6 +32,7 @@
 #include <cmath>
 #include <QEventLoop>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QPixmap>
@@ -864,8 +865,6 @@ QJsonObject McpToolHandler::handleWriteFile(const QJsonObject &args) {
     QString path = args.value("path").toString();
     if (path.isEmpty())
         return makeResult("No file path provided.", true);
-    // Check before opening: opening with Truncate would empty an existing
-    // file even though nothing is written to it.
     if (!args.value("content").isString())
         return makeResult("Missing required parameter: content", true);
     const QString content = args.value("content").toString();
@@ -873,30 +872,23 @@ QJsonObject McpToolHandler::handleWriteFile(const QJsonObject &args) {
     QFileInfo fi(path);
     QDir().mkpath(fi.absolutePath());
 
-    // Open without QIODevice::Text so the payload is written verbatim;
-    // otherwise Qt injects platform-specific line-ending translations on
-    // Windows and the bytes on disk differ from what the caller supplied.
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    // Stage a verbatim replacement in the same directory before publishing it.
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly))
         return makeResult("Failed to write file: " + file.errorString(), true);
 
     const QByteArray payload = content.toUtf8();
     const qint64 written = file.write(payload);
     if (written != payload.size()) {
-        const QString errText = file.errorString();
-        file.close();
         return makeResult(QString("Failed to write file (wrote %1 of %2 bytes): %3")
-                              .arg(written).arg(payload.size()).arg(errText),
+                              .arg(written).arg(payload.size()).arg(file.errorString()),
                           true);
     }
-    if (!file.flush()) {
-        const QString errText = file.errorString();
-        file.close();
-        return makeResult("Failed to flush file: " + errText, true);
-    }
-    file.close();
-    if (file.error() != QFileDevice::NoError)
-        return makeResult("Failed to close file: " + file.errorString(), true);
+    if (!file.flush() || file.error() != QFileDevice::NoError)
+        return makeResult("Failed to flush file: " + file.errorString(), true);
+    if (!file.commit())
+        return makeResult("Failed to commit file: " + file.errorString(), true);
     return makeResult("File written successfully: " + path);
 }
 
