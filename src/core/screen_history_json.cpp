@@ -277,6 +277,7 @@ bool ScreenHistory::importJson(const QString &path, QString &error) {
     }
 
     std::reverse(loaded.begin(), loaded.end());
+    m_nextReference += loaded.size();
     m_history.swap(loaded);
     return true;
 }

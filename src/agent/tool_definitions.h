@@ -192,7 +192,7 @@ inline const QString kToolListScreenHistory = QStringLiteral("list_screen_histor
 
 inline const QString kToolListScreenHistoryDescription = QStringLiteral(
     "List recorded terminal screens from this session, newest first. "
-    "Each entry includes its index (0 is newest), timestamp, dimensions, "
+    "Each entry includes a stable snapshot index, timestamp, dimensions, "
     "1-based cursor position and first non-blank row. History is limited to the session's retention depth.");
 
 inline QJsonObject toolListScreenHistorySchema() {
@@ -217,7 +217,7 @@ inline QJsonObject toolReadScreenHistorySchema() {
         {"type", "object"},
         {"properties", QJsonObject{
             {"index", QJsonObject{{"type", "integer"}, {"minimum", 0},
-                                  {"description", "Snapshot index (0 is the newest recorded screen)"}}},
+                                  {"description", "Stable snapshot index returned by list_screen_history"}}},
         }},
         {"required", QJsonArray{"index"}},
     };

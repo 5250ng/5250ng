@@ -57,11 +57,16 @@ class ScreenHistory {
     // Index 0 = most recent, count()-1 = oldest
     const ScreenSnapshot &at(int index) const;
 
+    // Stable references for callers that retain a selection across new screens.
+    qint64 referenceAt(int position) const;
+    const ScreenSnapshot *findByReference(qint64 reference) const;
+
     // Search screen text content
     QVector<int> search(const QString &text) const;
 
   private:
     int m_maxDepth;
+    qint64 m_nextReference = 0;
     QVector<ScreenSnapshot> m_history;
 };
 
