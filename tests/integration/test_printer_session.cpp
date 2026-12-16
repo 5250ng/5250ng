@@ -103,6 +103,41 @@ class TestPrinterSession : public QObject {
         QCOMPARE(recovered.text, QStringLiteral("B"));
     }
 
+    void scsLayoutOrdersSetTabsBaselinesAndPageBreaks() {
+        ScsPrinter printer(core::CodePage::ID::CP037);
+        // Tab at column 5, 18 points between lines, two lines per host page.
+        QVERIFY(printer.receive(printRecord(QByteArray::fromHex("2bd2060100000005"))).error.isEmpty());
+        QVERIFY(printer.receive(printRecord(QByteArray::fromHex("2bc602122bc20202c105c215c315c4"))).error.isEmpty());
+        const auto result = printer.receive(printRecord({}));
+        QVERIFY2(result.complete, qPrintable(result.error));
+        QCOMPARE(result.text, QStringLiteral("A   B\nC\fD"));
+        QCOMPARE(result.lineDensities.size(), 1);
+        QCOMPARE(result.lineDensities.first().start, 0);
+        QCOMPARE(result.lineDensities.first().points, 18);
+
+        printer.receive(printRecord(QByteArray::fromHex("2bd2060101000580c1")));
+        const auto unsupported = printer.receive(printRecord({}));
+        QVERIFY(!unsupported.complete);
+        QVERIFY(unsupported.error.contains("horizontal tab format"));
+    }
+
+    void scsLayoutAcceptsDefaultsAndRejectsOutOfRangePositions() {
+        ScsPrinter printer(core::CodePage::ID::CP037);
+        printer.receive(printRecord(QByteArray::fromHex("2bc1012bc6012bc20202c1344c01c2")));
+        const auto defaults = printer.receive(printRecord({}));
+        QVERIFY2(defaults.complete, qPrintable(defaults.error));
+        QCOMPARE(defaults.text, QStringLiteral("A\n B"));
+        QCOMPARE(defaults.pageLengthStart, 0);
+        QCOMPARE(defaults.lineDensities.first().points, 12);
+
+        for (const auto &badPosition : {"2bc10204c134c005c2", "2bc10204c134c804c2", "2bc20202c1344c02c2"}) {
+            printer.receive(printRecord(QByteArray::fromHex(badPosition)));
+            const auto invalid = printer.receive(printRecord({}));
+            QVERIFY(!invalid.complete);
+            QVERIFY(invalid.error.contains("print position extends beyond"));
+        }
+    }
+
     void unsupportedOrClearedJobDoesNotBecomeOutput() {
         ScsPrinter printer(core::CodePage::ID::CP037);
         printer.receive(printRecord(QByteArray::fromHex("c103021b45")));

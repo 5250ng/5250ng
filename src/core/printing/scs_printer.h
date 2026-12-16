@@ -33,6 +33,11 @@ class ScsPrinter {
         qsizetype length;
     };
 
+    struct LineDensity {
+        qsizetype start;
+        int points;
+    };
+
     struct Result {
         uint8_t opcode = 0;
         QString text;
@@ -40,6 +45,8 @@ class ScsPrinter {
         bool complete = false;
         bool terminated = false;
         QList<Underline> underlines = {};
+        QList<LineDensity> lineDensities = {};
+        qsizetype pageLengthStart = -1;
     };
 
     explicit ScsPrinter(CodePage::ID codePage, const QByteArray &dbcsEncoding = {});

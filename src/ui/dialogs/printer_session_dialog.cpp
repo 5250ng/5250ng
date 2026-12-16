@@ -59,27 +59,60 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
     const qreal underlineWidth = qMax(metrics.lineWidth(), qreal(resolution) / 144);
     const qreal underlineOffset = qMax(metrics.underlinePos(), underlineWidth);
     const QSize area = device.pageLayout().paintRectPixels(resolution).size();
-    const int linesPerPage = qMax(1, qFloor(area.height() / metrics.lineSpacing()));
     bool firstPage = true;
     QStringList pages = job.text.split(QLatin1Char('\f'));
     qsizetype offset = 0;
     qsizetype underline = 0;
+    qsizetype densityIndex = 0;
+    qreal lineSpacing = metrics.lineSpacing();
     if (pages.size() > 1 && pages.last().isEmpty())
         pages.removeLast();
+    const auto applyDensity = [&](qsizetype at, qsizetype &index, qreal &spacing) {
+        while (index < job.lineDensities.size() && job.lineDensities.at(index).start <= at) {
+            const int points = job.lineDensities.at(index++).points;
+            spacing = qreal(points) * resolution / 72;
+        }
+    };
+    const auto hasHostPageLength = [&](qsizetype pageEnd) {
+        return job.pageLengthStart >= 0 && job.pageLengthStart <= pageEnd;
+    };
+    qreal tallestHostPage = 0;
+    if (job.pageLengthStart >= 0) {
+        qsizetype position = 0;
+        qsizetype index = 0;
+        qreal spacing = lineSpacing;
+        const qreal glyphHeight = metrics.ascent() + qMax(metrics.descent(), underlineOffset + underlineWidth / 2);
+        for (const auto &page : pages) {
+            const bool hostPage = hasHostPageLength(position + page.size());
+            qreal y = 0;
+            for (const auto &line : page.split(QLatin1Char('\n'))) {
+                applyDensity(position, index, spacing);
+                if (hostPage && !line.isEmpty())
+                    tallestHostPage = qMax(tallestHostPage, y + glyphHeight);
+                position += line.size() + 1;
+                y += spacing;
+            }
+        }
+    }
+    // Keep host page breaks when the destination's printable area is shorter.
+    const qreal verticalScale = tallestHostPage > area.height() ? area.height() / tallestHostPage : 1;
     for (const QString &page : pages) {
+        const bool hostPage = hasHostPageLength(offset + page.size());
         const auto lines = page.split(QLatin1Char('\n'));
+        qreal y = 0;
         for (qsizetype i = 0; i < lines.size(); ++i) {
-            const auto pageLine = i % linesPerPage;
-            if (pageLine == 0) {
+            applyDensity(offset, densityIndex, lineSpacing);
+            if (i == 0 || (!hostPage && y + lineSpacing > area.height())) {
                 if (!firstPage && !device.newPage())
                     return false;
                 firstPage = false;
+                y = 0;
             }
             const qreal width = metrics.horizontalAdvance(lines[i]);
             painter.save();
-            if (width > area.width())
-                painter.scale(area.width() / width, 1);
-            const qreal baseline = metrics.ascent() + pageLine * metrics.lineSpacing();
+            const qreal horizontalScale = width > area.width() ? area.width() / width : 1;
+            painter.scale(horizontalScale, hostPage ? verticalScale : 1);
+            const qreal baseline = metrics.ascent() + y;
             painter.drawText(QPointF(0, baseline), lines[i]);
             while (underline < job.underlines.size() && job.underlines.at(underline).start < offset + lines[i].size()) {
                 const auto &range = job.underlines.at(underline++);
@@ -91,6 +124,7 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
                                  painter.pen().color());
             }
             offset += lines[i].size() + 1;
+            y += lineSpacing;
             painter.restore();
         }
     }
