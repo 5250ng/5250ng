@@ -1574,7 +1574,7 @@ void QAgentPanelWidget::onCancelFileToolClicked() {
 
 void QAgentPanelWidget::sendToolResult(const agent::ToolResult &result) {
     const bool boxed = finishToolBox(result.toolCallId, result.success,
-                                     result.success ? tr("Completed.") : result.output);
+                                     result.success ? QString{} : result.output);
     if (!result.success && !boxed)
         appendError(result.output);
     if (m_provider) {
