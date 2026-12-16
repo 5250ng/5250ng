@@ -944,10 +944,11 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
                 (background.redF() + foreground.redF()) / 2,
                 (background.greenF() + foreground.greenF()) / 2,
                 (background.blueF() + foreground.blueF()) / 2);
-            // Qt grows a fixed-width cell to fit its unbreakable text. Leave
-            // only the title column flexible to avoid rounding the table wider than the viewport.
+            // Keep the title as the only flexible column. Qt can split even
+            // non-breaking spaces in a narrow cell unless wrapping is disabled.
             headerControls = QStringLiteral(
-                "<td width='1' align='right'><nobr><span style='color:%1; font-size:11px;'>%2</span></nobr></td>")
+                "<td width='1' align='right' style='white-space:nowrap;'>"
+                "<nobr><span style='color:%1; font-size:11px;'>%2</span></nobr></td>")
                 .arg(themes::readableTextColor(muted, background).name(), detail.toHtmlEscaped());
             ++columns;
         }
