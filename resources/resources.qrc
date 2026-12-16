@@ -14,5 +14,6 @@
         <file>icons/agent-file-write.svg</file>
         <file>icons/agent-error.svg</file>
         <file>icons/agent-approval.svg</file>
+        <file>icons/agent-screen.svg</file>
     </qresource>
 </RCC>

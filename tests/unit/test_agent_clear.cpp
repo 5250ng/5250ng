@@ -1391,7 +1391,83 @@ class TestAgentClear : public QObject {
         QCOMPARE(gap(), before);
     }
 
-    void unboxedToolFailuresGetTheirOwnBoxes() {
+    void screenReadingToolsShowCollapsedResults() {
+        using ui::widgets::Q5250ScreenWidget;
+        Q5250ScreenWidget terminal;
+        terminal.setScreenSize(24, 80);
+        terminal.beginHostScreenUpdate();
+        terminal.screenBuffer()->setField(2, 1, 15, false);
+        const QString hostText = QStringLiteral("<host>  &  data");
+        const auto cells = terminal.codePage().fromUnicode(hostText);
+        for (qsizetype col = 0; col < cells.size(); ++col)
+            terminal.screenBuffer()->writeChar(2, col + 1, uint8_t(cells.at(col)), {});
+        terminal.moveCursor(2, 1);
+        terminal.endHostScreenUpdate();
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&terminal);
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *doc = transcript->document();
+
+        const struct {
+            QString name;
+            QString arguments;
+            QString label;
+            QString caption;
+            QString output;
+        } cases[] = {
+            {agent::kToolReadScreen, "{}", "Read screen", {}, hostText},
+            {agent::kToolListScreenHistory, R"({"limit":1})", "List screen history", "limit 1", "timestamp"},
+            {agent::kToolReadScreenHistory, R"({"index":0})", "Read screen history", "entry 0", "Screen history index: 0"},
+            {agent::kToolReadLine, R"({"row":2})", "Read line", "row 2", hostText},
+            {agent::kToolReadRegion, R"({"row":2,"col":1,"numRows":1,"numCols":15})",
+             "Read region", "rows 2–2, cols 1–15", hostText},
+            {agent::kToolGetCursorPosition, "{}", "Get cursor position", {}, "row: 2, col: 1"},
+            {agent::kToolGetFieldAt, R"({"row":2,"col":1})", "Get field", "row 2, col 1", "startRow: 2"},
+            {agent::kToolGetScreenSize, "{}", "Get screen size", {}, "rows: 24, cols: 80"},
+        };
+        for (const auto &[name, arguments, label, caption, output] : cases) {
+            const QString id = QString::number(provider.results.size());
+            emit provider.toolCallReceived({id, name, arguments, {}});
+            QVERIFY2(provider.results.constLast().success, qPrintable(provider.results.constLast().output));
+            auto icon = toolHeaderIcon(doc, label);
+            auto *box = icon.currentTable();
+            QVERIFY2(box, qPrintable(label));
+            QCOMPARE(box->rows(), 1);
+            QCOMPARE(box->columns(), 2);
+            QString title = icon.block().text();
+            title.remove(QChar::ObjectReplacementCharacter);
+            title.remove(QChar(0x200b));
+            QCOMPARE(title.trimmed(), caption);
+            QCOMPARE(icon.charFormat().stringProperty(QTextFormat::ImageAltText), label);
+            QVERIFY(doc->find(output).isNull());
+
+            const auto toggle = box->cellAt(0, 1).firstCursorPosition().block().begin().fragment();
+            const auto link = QUrl(toggle.charFormat().anchorHref());
+            QCOMPARE(link.scheme(), QString("toggle"));
+            emit transcript->anchorClicked(link);
+            const auto details = doc->find(output);
+            QVERIFY2(!details.isNull(), qPrintable(output));
+            QCOMPARE(details.currentTable(), toolHeaderIcon(doc, label).currentTable());
+            QVERIFY(details.charFormat().fontFamilies().toStringList().contains("monospace"));
+            if (name == agent::kToolReadRegion) {
+                const auto copy = toolHeaderIcon(doc, "Copy tool output");
+                QVERIFY(!copy.isNull());
+                auto *clipboard = QApplication::clipboard();
+                const auto previous = clipboard->text();
+                const auto restore = qScopeGuard([&] { clipboard->setText(previous); });
+                emit transcript->anchorClicked(QUrl(copy.charFormat().anchorHref()));
+                QCOMPARE(clipboard->text(), provider.results.constLast().output);
+            }
+            emit transcript->anchorClicked(link);
+            QVERIFY(doc->find(output).isNull());
+        }
+    }
+
+    void failedToolCallsShowOneBoxWithAReadableHeader() {
         auto &theme = ui::themes::ThemeManager::instance();
         theme.loadBuiltinThemes();
         ui::widgets::QAgentPanelWidget panel;
@@ -1412,7 +1488,7 @@ class TestAgentClear : public QObject {
         for (int i = 0; i < tools.size(); ++i) {
             const auto &result = provider.results.at(i);
             QVERIFY(!result.success);
-            const auto heading = doc->find(tools.at(i));
+            const auto heading = i == 0 ? doc->find(tools.at(i)) : toolHeaderIcon(doc, tools.at(i));
             const auto error = doc->find(result.output);
             auto *table = heading.currentTable();
             QVERIFY(table);

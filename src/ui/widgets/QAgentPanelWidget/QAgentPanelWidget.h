@@ -192,6 +192,7 @@ class QAgentPanelWidget : public QWidget {
         QString copyUrl;
         bool collapsed = true;
         bool highlightScript = false;
+        bool showResult = false;
         QString outcome;
         QString approvalSummary;
         QString details;
@@ -210,10 +211,12 @@ class QAgentPanelWidget : public QWidget {
     QTimer *m_toolDurationTimer;
     bool m_compactTitleLayoutQueued = false;
     int appendCollapsibleBlock(CollapsibleBlock block);
-    bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome);
+    bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome,
+                       const QString &resultText = {});
     void cancelToolBox(const QString &reason);
     void appendFailedToolBox(const QString &toolName, const QString &error);
     static QString toolDisplayName(const QString &toolName);
+    static std::optional<QString> screenToolCaption(const agent::ToolCall &call);
     QUrl transcriptIconResource(const QString &name, const QString &color) const;
     QString transcriptIcon(const QString &name, const QString &color, const QString &description) const;
     QString registerCopyLink(const QString &text);
