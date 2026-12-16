@@ -34,6 +34,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QListWidget>
+#include <QMenu>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -43,6 +44,8 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QStyleHints>
 #include <QTableWidget>
 #include <QTcpServer>
@@ -71,6 +74,35 @@ class TestSettingsSaveAllPages : public QObject {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.filePath("user"));
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_dir.filePath("system"));
         ui::themes::ThemeManager::instance().loadBuiltinThemes();
+    }
+
+    void themeMenusInsetActionIcons() {
+        auto &theme = ui::themes::ThemeManager::instance();
+        const auto previous = theme.currentThemeName();
+        const auto restore = qScopeGuard([&] { theme.setCurrentTheme(previous); });
+        std::unique_ptr<QStyle> fusion(QStyleFactory::create("Fusion"));
+        QVERIFY(fusion);
+        QPixmap swatch(16, 16);
+        const QColor ink("#f802e7");
+        swatch.fill(ink);
+        for (const QString &name : {QString("dark"), QString("light"), QString("highcontrast")}) {
+            QVERIFY(theme.setCurrentTheme(name));
+            QMenu menu;
+            menu.setStyle(fusion.get());
+            menu.addAction(QIcon(swatch), "With icon");
+            menu.addAction("Without icon");
+            menu.resize(menu.sizeHint());
+            const QPixmap rendered = menu.grab();
+            const auto pixels = rendered.toImage();
+            int left = pixels.width();
+            for (int y = 0; y < pixels.height(); ++y)
+                for (int x = 0; x < left; ++x)
+                    if (pixels.pixelColor(x, y) == ink)
+                        left = x;
+
+            QVERIFY(left < pixels.width());
+            QVERIFY(left / rendered.devicePixelRatio() >= 6);
+        }
     }
 
     void agentPromptLoadRemovesDefaultsAndPreservesCustomText() {
