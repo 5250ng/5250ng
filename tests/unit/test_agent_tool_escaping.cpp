@@ -18,6 +18,9 @@
 #include "agent/config.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
+#include "core/keyboard_mapping.h"
+#include "core/macro_to_script.h"
+#include "core/macro_recorder.h"
 #include "ui/themes/color_contrast.h"
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
@@ -79,6 +82,7 @@ class TestAgentToolEscaping : public QObject {
     void recoversFromOperatorError();
     void sendsAttentionAndHelpOnAnErrorLockedKeyboard();
     void sendKeysQuotedTextAndArrowKeys();
+    void logicalKeysIgnoreDesktopRemapping();
     void writeFileIsByteExact();
     void fileApprovalShowsAbsoluteTargetAndFullContent();
     void creationApprovalCannotOverwriteAnExistingFile();
@@ -288,6 +292,42 @@ void TestAgentToolEscaping::sendKeysQuotedTextAndArrowKeys() {
     QVERIFY2(r.success, qPrintable(r.output));
     QCOMPARE(fieldText(), QStringLiteral("x\\\\y"));
     QCOMPARE(m_screen->screenBuffer()->cursorPosition().y(), 4); // UP moved the cursor
+}
+
+void TestAgentToolEscaping::logicalKeysIgnoreDesktopRemapping() {
+    auto &mapping = core::KeyboardMapping::instance();
+    const auto original = mapping.allBindings();
+    const auto restore = qScopeGuard([&] { mapping.replaceAllBindings(original); });
+    mapping.setBinding({Qt::Key_F5, Qt::NoModifier}, core::MappedAction::PF3);
+    mapping.setBinding({Qt::Key_Tab, Qt::NoModifier}, core::MappedAction::Home);
+    m_screen->screenBuffer()->setField(7, 2, 8, false);
+    QSignalSpy aids(m_screen, &ui::widgets::Q5250ScreenWidget::aidKeyRecorded);
+    core::MacroRecorder recorder;
+    connect(m_screen, &ui::widgets::Q5250ScreenWidget::keyRecorded, &recorder,
+        [&recorder](int key, Qt::KeyboardModifiers mods, const QString &text) {
+            recorder.recordKeyPress(key, mods, text);
+        });
+    connect(m_screen, &ui::widgets::Q5250ScreenWidget::logicalKeyRecorded, &recorder,
+        [&recorder](core::MappedAction action) { recorder.recordKeyPress(0, Qt::NoModifier, {}, action); });
+    connect(m_screen, &ui::widgets::Q5250ScreenWidget::aidKeyRecorded, &recorder, &core::MacroRecorder::recordAIDKey);
+    recorder.startRecording();
+    connect(m_screen, &ui::widgets::Q5250ScreenWidget::inputReady, this, [this] {
+        QTimer::singleShot(0, m_screen, [this] { m_screen->setKeyboardState(KeyboardState::Unlocked); });
+    });
+    const auto result = runTool(agent::kToolSendKeys, {{"keys", "TAB F5"}});
+    QVERIFY2(result.success, qPrintable(result.output));
+    QCOMPARE(m_screen->screenBuffer()->cursorPosition(), QPoint(2, 7));
+    QCOMPARE(aids.size(), 1);
+    QCOMPARE(aids.first().first().toUInt(), 0x35u);
+    const auto macro = core::Macro::fromJson(recorder.finishRecording("Agent keys").toJson());
+    const auto script = core::macroToScript(macro);
+    QVERIFY(script.contains("MOVE CURSOR AT NEXT INPUTFIELD"));
+    QCOMPARE(script.count("PRESS F5"), 1);
+    QVERIFY(!script.contains("PRESS HOME"));
+
+    QTest::keyClick(m_screen, Qt::Key_F5);
+    QCOMPARE(aids.size(), 2);
+    QCOMPARE(aids.last().first().toUInt(), 0x33u);
 }
 
 void TestAgentToolEscaping::writeFileIsByteExact() {

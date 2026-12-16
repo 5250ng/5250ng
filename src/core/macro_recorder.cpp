@@ -32,6 +32,8 @@ QJsonObject MacroStep::toJson() const {
         obj["key"] = key;
         obj["mods"] = static_cast<int>(mods.toInt());
         if (!text.isEmpty()) obj["text"] = text;
+        if (logicalAction != MappedAction::None)
+            obj["action"] = KeyboardMapping::actionName(logicalAction);
         break;
     case AIDKey:
         obj["type"] = "aid";
@@ -53,6 +55,7 @@ MacroStep MacroStep::fromJson(const QJsonObject &obj) {
         step.key = obj["key"].toInt();
         step.mods = Qt::KeyboardModifiers::fromInt(obj["mods"].toInt());
         step.text = obj["text"].toString();
+        step.logicalAction = KeyboardMapping::actionFromName(obj["action"].toString());
     } else if (type == "aid") {
         step.type = AIDKey;
         step.aidByte = static_cast<uint8_t>(obj["aid"].toInt());
@@ -119,7 +122,8 @@ void MacroRecorder::discardRecording() {
     m_steps.clear();
 }
 
-void MacroRecorder::recordKeyPress(int key, Qt::KeyboardModifiers mods, const QString &text) {
+void MacroRecorder::recordKeyPress(int key, Qt::KeyboardModifiers mods, const QString &text,
+                                   MappedAction logicalAction) {
     if (!m_recording) return;
 
     // Ignore bare modifier keys — they are not actionable steps
@@ -157,6 +161,7 @@ void MacroRecorder::recordKeyPress(int key, Qt::KeyboardModifiers mods, const QS
     step.key = key;
     step.mods = mods;
     step.text = text;
+    step.logicalAction = logicalAction;
     m_steps.append(step);
 }
 

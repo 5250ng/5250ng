@@ -89,7 +89,8 @@ QString macroToScript(const Macro &macro) {
             // SysReq, ...) are written from the AID step that follows.
             const Qt::KeyboardModifiers mods = step.mods
                 & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
-            const MappedAction action = KeyboardMapping::instance().lookup(step.key, mods);
+            const MappedAction action = step.logicalAction == MappedAction::None
+                ? KeyboardMapping::instance().lookup(step.key, mods) : step.logicalAction;
             const QString line = scriptLineForAction(action);
             if (!line.isEmpty()) {
                 flushString();
