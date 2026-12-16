@@ -17,6 +17,7 @@
 #include "agent/markdown_converter.h"
 
 #include <QColor>
+#include <QPainter>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -124,8 +125,12 @@ class TestAgentMarkdown : public QObject {
         icon.setProperty(QTextFormat::ImageAltText, QStringLiteral("Copy code"));
 
         QStringList copied;
+        auto colors = testColors;
+        colors.transcriptBackground = QStringLiteral("#262626");
+        colors.border = QStringLiteral("#212121");
+        const auto border = QColor(colors.border);
         const QString html = agent::markdownToHtml(
-            QStringLiteral("Example\n\n```text\n%1\n```\n").arg(snippet), testColors,
+            QStringLiteral("Example\n\n```text\n%1\n```\n").arg(snippet), colors,
             [&copied](const QString &code) {
                 copied.append(code);
                 return QStringLiteral("agent-copy:test");
@@ -138,9 +143,39 @@ class TestAgentMarkdown : public QObject {
         const auto code = rendered.find("a  b");
         auto *box = code.currentTable();
         QVERIFY(box);
-        QCOMPARE(box->format().background().color(), QColor(testColors.codeBackground));
-        QCOMPARE(box->format().border(), qreal(1));
-        QCOMPARE(box->format().borderBrush().color(), QColor(testColors.border));
+        QCOMPARE(box->format().background().color().name(), QColor(colors.transcriptBackground).darker(108).name());
+        QImage image(rendered.size().toSize(), QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        rendered.drawContents(&painter);
+        painter.end();
+        int horizontalEdges = 0;
+        QList<int> verticalEdges;
+        for (int y = 0; y < image.height(); ++y) {
+            QList<int> pixels;
+            for (int x = 0; x < image.width(); ++x) {
+                if (image.pixelColor(x, y) == border)
+                    pixels.append(x);
+            }
+            if (pixels.isEmpty()) {
+                QVERIFY(horizontalEdges != 1);
+            } else if (pixels.size() > 3) {
+                QCOMPARE(pixels.last() - pixels.first() + 1, pixels.size());
+                ++horizontalEdges;
+                if (horizontalEdges == 2) {
+                    QVERIFY(!verticalEdges.isEmpty());
+                    QCOMPARE(pixels.first(), verticalEdges.first());
+                    QCOMPARE(pixels.last(), verticalEdges.last());
+                }
+            } else {
+                QCOMPARE(horizontalEdges, 1);
+                QCOMPARE(pixels.size(), 3);
+                if (verticalEdges.isEmpty())
+                    verticalEdges = pixels;
+                QCOMPARE(pixels, verticalEdges);
+            }
+        }
+        QCOMPARE(horizontalEdges, 2);
         QCOMPARE(box->rows(), 3);
         const auto lines = snippet.split('\n');
         for (int row = 0; row < box->rows(); ++row) {
