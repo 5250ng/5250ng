@@ -31,6 +31,7 @@
 #include <QDir>
 #include <climits>
 #include <cmath>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QSaveFile>
@@ -915,7 +916,21 @@ QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args, const Reque
     auto *runner = new agent::AgentScriptRunner(widget, this);
     auto *timer = new QTimer(runner);
     timer->setSingleShot(true);
-    const int timeoutMs = scriptTimeoutMs(script);
+    timer->setTimerType(Qt::PreciseTimer);
+    QElapsedTimer clock;
+    clock.start();
+    const auto expire = [runner, clock] {
+        runner->stop(QStringLiteral("Script execution timed out after %1 seconds, including scheduled waits.")
+                         .arg(clock.elapsed() / 1000));
+    };
+    connect(runner, &agent::AgentScriptRunner::delayScheduled, timer,
+            [timer, clock, expire, budget = ScriptTimeoutBudget{}](int milliseconds) mutable {
+        const int remaining = budget.schedule(milliseconds, clock.elapsed());
+        if (remaining > 0)
+            timer->start(remaining);
+        else
+            expire();
+    });
     const QPointer<QObject> lifetime(request.lifetime);
     connect(runner, &agent::AgentScriptRunner::finished, this,
             [this, runner, timer, sessionId, lifetime, finish = request.finish](
@@ -930,9 +945,7 @@ QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args, const Reque
                 finish(result);
         }, Qt::QueuedConnection);
     }, Qt::SingleShotConnection);
-    connect(timer, &QTimer::timeout, runner, [runner, timeoutMs] {
-        runner->stop(QString("Script execution timed out after %1 seconds.").arg(timeoutMs / 1000));
-    });
+    connect(timer, &QTimer::timeout, runner, expire);
     connect(request.cancellation, &McpRequestCancellation::cancelled, runner, [runner] {
         runner->stop(QStringLiteral("Script execution cancelled."));
     });
@@ -945,7 +958,7 @@ QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args, const Reque
             stopForClosedTab();
     });
     connect(widget, &QObject::destroyed, runner, stopForClosedTab);
-    timer->start(timeoutMs);
+    timer->start(ScriptTimeoutBudget::graceMs);
     runner->runScript(script);
     return {};
 }

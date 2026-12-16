@@ -50,6 +50,7 @@ class AgentScriptRunner : public QObject {
     /// @param success true if script finished without errors
     /// @param log combined log messages and error info
     void finished(bool success, const QString &log);
+    void delayScheduled(int milliseconds);
 
   private:
     void cleanup();

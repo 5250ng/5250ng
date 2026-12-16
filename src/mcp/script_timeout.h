@@ -16,37 +16,33 @@
 
 #pragma once
 
-#include <QRegularExpression>
-#include <QString>
+#include <QtGlobal>
 #include <climits>
 
 namespace mcp {
 
-// The time an MCP script call waits for its script: a 60 s base plus every
-// WAIT and GLOBAL EXPECT_TIMEOUT value in it. The sum saturates at INT_MAX
-// milliseconds, the most a QTimer takes: a plain int sum overflowed for a
-// huge value (undefined behaviour, in practice a negative interval QTimer
-// refuses, leaving the call without any timeout), and values too long for
-// an int would otherwise parse as 0.
-inline int scriptTimeoutMs(const QString &script) {
-    static const QRegularExpression waitRe(
-        R"(\bWAIT\s+(\d+))", QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression expectTimeoutRe(
-        R"(\bGLOBAL\s+EXPECT_TIMEOUT\s+(\d+))", QRegularExpression::CaseInsensitiveOption);
+class ScriptTimeoutBudget {
+  public:
+    static constexpr int graceMs = 60000;
 
-    qint64 totalMs = 60000; // 60-second base
-    auto add = [&totalMs](const QString &digits) {
-        bool ok = false;
-        const qint64 v = digits.toLongLong(&ok);
-        totalMs += ok ? qMin<qint64>(v, INT_MAX) : qint64(INT_MAX);
-        totalMs = qMin<qint64>(totalMs, INT_MAX);
-    };
-    for (const QRegularExpression *re : {&waitRe, &expectTimeoutRe}) {
-        auto it = re->globalMatch(script);
-        while (it.hasNext())
-            add(it.next().captured(1));
+    // Replace the previous timer allowance with the amount actually spent
+    // waiting and the next scheduled delay. The absolute deadline cannot
+    // exceed the maximum duration of the original MCP script timer.
+    int schedule(int delayMs, qint64 elapsedMs) {
+        if (elapsedMs >= qMin<qint64>(INT_MAX, m_budgetMs + m_delayMs))
+            return 0;
+        const auto waited = qMin<qint64>(m_delayMs, elapsedMs - m_startedWaitingMs);
+        m_budgetMs = qMin<qint64>(INT_MAX, m_budgetMs + waited);
+        m_startedWaitingMs = elapsedMs;
+        m_delayMs = qMax(0, delayMs);
+        const auto deadlineMs = qMin<qint64>(INT_MAX, m_budgetMs + m_delayMs);
+        return static_cast<int>(qMax<qint64>(0, deadlineMs - elapsedMs));
     }
-    return int(totalMs);
-}
+
+  private:
+    qint64 m_budgetMs = graceMs;
+    qint64 m_startedWaitingMs = 0;
+    int m_delayMs = 0;
+};
 
 } // namespace mcp
