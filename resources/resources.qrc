@@ -9,5 +9,9 @@
         <file>icons/agent-script.svg</file>
         <file>icons/agent-generate.svg</file>
         <file>icons/agent-wait.svg</file>
+        <file>icons/agent-file-read.svg</file>
+        <file>icons/agent-file-list.svg</file>
+        <file>icons/agent-file-write.svg</file>
+        <file>icons/agent-error.svg</file>
     </qresource>
 </RCC>

@@ -92,7 +92,7 @@ class QAgentPanelWidget : public QWidget {
     void onScriptGenerated(const QString &toolCallId, const QString &script);
     void disconnectScriptGeneration();
     void onScriptGenerationError(const QString &toolCallId, const QString &error);
-    void appendScriptBlock(const QString &script);
+    void setToolBoxContent(const QString &content, const QString &details = {}, bool collapsed = false);
     void appendTranscript(QString html);
     void appendTranscript(std::function<QString()> render);
     void appendToolStatus(const QString &label, const QString &detailHtml = {});
@@ -105,7 +105,7 @@ class QAgentPanelWidget : public QWidget {
                            bool fileExisted = false);
     void onAcceptFileToolClicked();
     void onCancelFileToolClicked();
-    void sendToolResult(const agent::ToolResult &result);
+    void sendToolResult(const agent::ToolResult &result, const QString &toolName = {});
     agent::ToolResult readApprovedFile(const agent::ToolCall &call);
     agent::ToolResult listApprovedFolder(const agent::ToolCall &call);
     agent::ToolResult writeApprovedFile(const agent::ToolCall &call);
@@ -191,6 +191,7 @@ class QAgentPanelWidget : public QWidget {
         bool highlightScript = false;
         QString outcome;
         QString approvalSummary;
+        QString details;
         ToolBoxState state = ToolBoxState::Pending;
         QElapsedTimer runTimer;
         std::optional<qint64> durationSeconds;
@@ -207,6 +208,7 @@ class QAgentPanelWidget : public QWidget {
     int appendCollapsibleBlock(CollapsibleBlock block);
     bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome);
     void cancelToolBox(const QString &reason);
+    void appendFailedToolBox(const QString &toolName, const QString &error);
     QUrl transcriptIconResource(const QString &name, const QString &color) const;
     QString transcriptIcon(const QString &name, const QString &color, const QString &description) const;
     QString registerCopyLink(const QString &text);
