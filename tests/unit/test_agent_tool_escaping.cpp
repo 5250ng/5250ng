@@ -18,6 +18,7 @@
 #include "agent/config.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
+#include "ui/themes/color_contrast.h"
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
@@ -30,6 +31,7 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTextBrowser>
+#include <QTextTable>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest/QtTest>
@@ -79,7 +81,7 @@ class TestAgentToolEscaping : public QObject {
     void creationApprovalCannotOverwriteAnExistingFile();
     void danglingFileDestinationIsRefused();
     void scriptPreviewPreservesWhitespace();
-    void scriptPreviewUsesEditorTokenColors();
+    void scriptPreviewKeepsReadableTokenColors();
     void keyboardCanCopyExactScriptText();
     void writeFileWithoutContentIsRefused();
     void typeTextNewlineDoesNotInjectStatements();
@@ -415,28 +417,44 @@ void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
     QVERIFY(m_provider->results.isEmpty());
 }
 
-void TestAgentToolEscaping::scriptPreviewUsesEditorTokenColors() {
-    const QString script = QStringLiteral("SET $VALUE \"Safe <tag>\"\nTYPE \"$VALUE\"\nPRESS ENTER");
+void TestAgentToolEscaping::scriptPreviewKeepsReadableTokenColors() {
+    auto &theme = ui::themes::ThemeManager::instance();
+    theme.loadBuiltinThemes();
+    const auto previous = theme.currentThemeName();
+    const auto restore = qScopeGuard([&] { theme.setCurrentTheme(previous); });
+    QVERIFY(theme.setCurrentTheme("dark"));
+
+    const QString script = QStringLiteral("SET $VALUE \"Safe <tag>\"\nTYPE \"$VALUE\"\nPRESS ENTER\nPRESS KEY_A");
     agent::ToolCall call;
     call.id = "script-highlight";
     call.name = agent::kToolRunScript;
-    call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{"script", script}}).toJson());
+    call.arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{"script", script}}).toJson(QJsonDocument::Compact));
     emit m_provider->toolCallReceived(call);
+
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
     QVERIFY(transcript->toPlainText().contains(script));
     const auto *doc = transcript->document();
-    const auto bg = ui::themes::ThemeManager::instance().color("agent.code.background", "#1a1a2e");
-    const bool dark = QColor(bg).lightness() < 128;
-    const auto command = doc->find("TYPE");
-    const auto aid = doc->find("ENTER");
-    const auto variable = doc->find("$VALUE");
-    const auto interpolated = doc->find("$VALUE", variable);
-    QVERIFY(!command.isNull() && !aid.isNull() && !variable.isNull() && !interpolated.isNull());
-    QCOMPARE(command.charFormat().foreground().color(), QColor(dark ? "#4CAF50" : "#2E7D32"));
-    QCOMPARE(aid.charFormat().foreground().color(), QColor(dark ? "#F44336" : "#C62828"));
-    QCOMPARE(variable.charFormat().foreground().color(), aid.charFormat().foreground().color());
-    QCOMPARE(interpolated.charFormat().foreground().color(), aid.charFormat().foreground().color());
+    for (const QString &themeName : {QString("dark"), QString("light"), QString("highcontrast")}) {
+        QVERIFY(theme.setCurrentTheme(themeName));
+        const auto command = doc->find("TYPE");
+        const auto aid = doc->find("ENTER");
+        const auto variable = doc->find("$VALUE");
+        const auto interpolated = doc->find("$VALUE", variable);
+        const auto key = doc->find("KEY_A");
+        for (const auto &token : {command, aid, variable, interpolated, key}) {
+            QVERIFY(!token.isNull());
+            const auto *table = token.currentTable();
+            QVERIFY(table);
+            const auto background = table->format().background();
+            QVERIFY(background.style() != Qt::NoBrush);
+            QVERIFY(ui::themes::contrastRatio(token.charFormat().foreground().color(), background.color()) >= 4.5);
+        }
+        QCOMPARE(variable.charFormat().foreground().color(), aid.charFormat().foreground().color());
+        QCOMPARE(interpolated.charFormat().foreground().color(), aid.charFormat().foreground().color());
+        if (themeName == "dark")
+            QCOMPARE(command.charFormat().foreground().color(), QColor("#4CAF50"));
+    }
 }
 
 void TestAgentToolEscaping::keyboardCanCopyExactScriptText() {

@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "ui/widgets/QAgentPanelWidget/collapsible_preview.h"
+#include <QTextCursor>
 #include <QTextDocument>
 #include <QtTest/QtTest>
 
@@ -48,6 +49,19 @@ class TestAgentCollapsiblePreview : public QObject {
         QVERIFY2(shown.contains("PRESS ENTER"), qPrintable(shown));        // dimmed line 2
         QVERIFY2(!shown.contains("&quot;") && !shown.contains("&amp;"), qPrintable(shown));
         QVERIFY2(shown.contains("... 2 more lines"), qPrintable(shown));
+        for (const QString &line : {QString("TYPE \"a<b & c>d\""), QString("PRESS ENTER")}) {
+            const auto dimmed = doc.find(line);
+            QVERIFY(!dimmed.isNull());
+            QCOMPARE(dimmed.charFormat().foreground().style(), Qt::SolidPattern);
+            QVERIFY(ui::themes::contrastRatio(dimmed.charFormat().foreground().color(), QColor("#1a1a2e")) >= 4.5);
+        }
+    }
+
+    void serializedTextColorKeepsMinimumContrast() {
+        const QColor background(Qt::black);
+        const QColor input = QColor::fromRgbF(0.456, 0.456, 0.456);
+        const QColor rendered(ui::themes::readableTextColor(input, background).name());
+        QVERIFY(ui::themes::contrastRatio(rendered, background) >= 4.5);
     }
 
     void shortBlockIsShownWhole() {

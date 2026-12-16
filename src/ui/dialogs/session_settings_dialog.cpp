@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "session_settings_dialog.h"
+#include "ui/themes/color_contrast.h"
 #include "ui/themes/terminal_theme_manager.h"
 #include <QColorDialog>
 #include <QtUiStyle/StyledFileDialog.h>
@@ -28,7 +29,6 @@
 #include <QScrollArea>
 #include <QSplitter>
 #include <QVBoxLayout>
-#include <cmath>
 
 SessionSettingsDialog::SessionSettingsDialog(QWidget *parent) : QDialog(parent) {
     setupUI();
@@ -1222,24 +1222,6 @@ void SessionSettingsDialog::onRandomizeColors() {
     onThemePropertyChanged();
 }
 
-double SessionSettingsDialog::wcagContrastRatio(const QColor &fg, const QColor &bg) {
-    // WCAG 2.0 relative luminance
-    auto srgbToLinear = [](double c) -> double {
-        return (c <= 0.03928) ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
-    };
-    auto luminance = [&](const QColor &color) -> double {
-        double r = srgbToLinear(color.redF());
-        double g = srgbToLinear(color.greenF());
-        double b = srgbToLinear(color.blueF());
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    };
-
-    double l1 = luminance(fg);
-    double l2 = luminance(bg);
-    if (l2 > l1) std::swap(l1, l2);
-    return (l1 + 0.05) / (l2 + 0.05);
-}
-
 void SessionSettingsDialog::updateContrastLabels() {
     QColor bg = swatchColor(m_bgColorSwatch);
 
@@ -1247,7 +1229,7 @@ void SessionSettingsDialog::updateContrastLabels() {
         QPushButton *swatch = it.key();
         QLabel *label = it.value();
         QColor fg = swatchColor(swatch);
-        double ratio = wcagContrastRatio(fg, bg);
+        double ratio = ui::themes::contrastRatio(fg, bg);
         QString grade;
         if (ratio >= 7.0)      grade = "AAA";
         else if (ratio >= 4.5) grade = "AA";

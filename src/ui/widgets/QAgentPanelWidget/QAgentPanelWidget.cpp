@@ -27,6 +27,7 @@
 #include "core/ebcdic.h"
 #include "core/read_text_file.h"
 #include "core/script_config.h"
+#include "ui/themes/color_contrast.h"
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
@@ -947,7 +948,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
             // only the title column flexible to avoid rounding the table wider than the viewport.
             headerControls = QStringLiteral(
                 "<td width='1' align='right'><nobr><span style='color:%1; font-size:11px;'>%2</span></nobr></td>")
-                .arg(muted.name(), detail.toHtmlEscaped());
+                .arg(themes::readableTextColor(muted, background).name(), detail.toHtmlEscaped());
             ++columns;
         }
         if (hasScript) {

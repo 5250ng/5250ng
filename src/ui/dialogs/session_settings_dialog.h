@@ -99,7 +99,6 @@ class SessionSettingsDialog : public QDialog {
     ui::themes::TerminalTheme resolveThemeFromUI() const;
     void updatePreview();
     void updateContrastLabels();
-    static double wcagContrastRatio(const QColor &fg, const QColor &bg);
 
     // Helper: create a color swatch button
     QPushButton *createColorSwatch(const QString &objectName, const QColor &initial);

@@ -18,6 +18,7 @@
 #include "agent/provider.h"
 #include "agent/providers/openai_provider.h"
 #include "agent/tool_definitions.h"
+#include "ui/themes/color_contrast.h"
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
@@ -1081,6 +1082,10 @@ class TestAgentClear : public QObject {
             const auto *table = doc->find(title).currentTable();
             QVERIFY(table);
             QCOMPARE(table->rows(), 1);
+            const auto timer = table->cellAt(0, 1).lastCursorPosition();
+            const auto background = table->format().background();
+            QVERIFY(background.style() != Qt::NoBrush);
+            QVERIFY(ui::themes::contrastRatio(timer.charFormat().foreground().color(), background.color()) >= 4.5);
         }
 
         emit provider.toolCallReceived({"cancel", agent::kToolSendKeys, R"({"keys":"TAB"})", {}});
