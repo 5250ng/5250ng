@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "keyboard_mapping.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeyEvent>
@@ -35,6 +36,7 @@ struct MacroStep {
     QString text;               // Character text for key press
     uint8_t aidByte = 0;       // For AID key steps
     int delayMs = 0;           // For delay steps
+    MappedAction logicalAction = MappedAction::None;
 
     QJsonObject toJson() const;
     static MacroStep fromJson(const QJsonObject &obj);
@@ -64,7 +66,8 @@ class MacroRecorder : public QObject {
     Macro finishRecording(const QString &name);
     void discardRecording();
 
-    void recordKeyPress(int key, Qt::KeyboardModifiers mods, const QString &text);
+    void recordKeyPress(int key, Qt::KeyboardModifiers mods, const QString &text,
+                        MappedAction logicalAction = MappedAction::None);
     void recordAIDKey(uint8_t aidByte);
 
     // Async playback with real delays

@@ -18,6 +18,7 @@
 #include <5250script/script_executor.h>
 #include <5250script/script_parser.h>
 #include "core/aid_key_map.h"
+#include "core/keyboard_mapping.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer_adapter.h"
 #include <QApplication>
@@ -71,8 +72,7 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
     QPointer<ui::widgets::Q5250ScreenWidget> displayGuard = m_display;
 
     // Script input is authorized by the Agent Panel, including on read-only tabs.
-    const auto inject = [displayGuard](int key, Qt::KeyboardModifiers mods, const QString &text,
-                                       core::MappedAction recovery) {
+    const auto inject = [displayGuard](int key, Qt::KeyboardModifiers mods, const QString &text) {
         if (!displayGuard)
             return;
         const bool wasInjecting = displayGuard->isMcpInjecting();
@@ -81,32 +81,31 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
             if (displayGuard)
                 displayGuard->setMcpInjecting(wasInjecting);
         });
-        if (recovery != core::MappedAction::None &&
-            displayGuard->keyboardState() == ui::widgets::KeyboardState::ErrorLocked) {
-            // Use the logical recovery action even if the user's physical key is remapped.
-            displayGuard->dispatchMappedAction(recovery);
-        } else {
-            QKeyEvent event(QEvent::KeyPress, key, mods, text);
+        // ScriptExecutor emits the standard chords for logical terminal keys.
+        static const core::KeyboardMapping standardBindings;
+        const auto action = standardBindings.lookup(key, mods);
+        if (!displayGuard->acceptsInput(action))
+            return;
+        if (action != core::MappedAction::None) {
+            // AIDs are recorded from the terminal response itself.
+            if (action > core::MappedAction::SysReq)
+                emit displayGuard->logicalKeyRecorded(action);
+            if (displayGuard)
+                displayGuard->dispatchMappedAction(action);
+        } else if (!text.isEmpty()) {
+            QKeyEvent event(QEvent::KeyPress, 0, Qt::NoModifier, text);
             QApplication::sendEvent(displayGuard.data(), &event);
         }
     };
     m_connections.append(
-        connect(m_executor, &core::scripting::ScriptExecutor::injectKeyPress, this,
-            [inject](int key, Qt::KeyboardModifiers mods, const QString &text) {
-                const auto recovery = key == Qt::Key_Escape && mods == Qt::NoModifier
-                    ? core::MappedAction::Reset : core::MappedAction::None;
-                inject(key, mods, text, recovery);
-            }));
+        connect(m_executor, &core::scripting::ScriptExecutor::injectKeyPress, this, inject));
     m_connections.append(
         connect(m_executor, &core::scripting::ScriptExecutor::injectAIDKey, this,
             [inject](uint8_t aid) {
                 int qtKey = 0;
                 Qt::KeyboardModifiers mods = Qt::NoModifier;
-                if (!core::aidToQtKey(aid, qtKey, mods))
-                    return;
-                const auto recovery = aid == 0x70 ? core::MappedAction::Attn
-                    : aid == 0xF3 ? core::MappedAction::Help : core::MappedAction::None;
-                inject(qtKey, mods, {}, recovery);
+                if (core::aidToQtKey(aid, qtKey, mods))
+                    inject(qtKey, mods, {});
             }));
 
     // Cursor movement

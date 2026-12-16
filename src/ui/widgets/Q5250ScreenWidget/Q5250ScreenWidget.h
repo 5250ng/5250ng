@@ -265,6 +265,7 @@ class Q5250ScreenWidget : public QWidget {
     void historyViewChanged(int index, int total);
     void cellSizeChanged();
     void keyRecorded(int key, Qt::KeyboardModifiers mods, const QString &text);
+    void logicalKeyRecorded(core::MappedAction action);
     void aidKeyRecorded(uint8_t aidByte);
     void displayedScreenRecorded(const QString &text, int rows, int cols);
     void sessionKeyUsed(const QString &description);

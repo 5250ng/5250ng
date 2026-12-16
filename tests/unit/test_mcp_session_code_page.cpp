@@ -16,12 +16,15 @@
 
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
+#include "core/keyboard_mapping.h"
 #include "mcp/McpSessionRegistry.h"
 #include "mcp/McpToolHandler.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer_adapter.h"
 #include <QJsonArray>
+#include <QScopeGuard>
+#include <QTimer>
 #include <QtTest/QtTest>
 
 using ui::widgets::Q5250ScreenWidget;
@@ -62,6 +65,30 @@ class TestMcpSessionCodePage : public QObject {
         });
         QVERIFY2(!ok.value("isError").toBool(), qPrintable(text(ok)));
         QCOMPARE(widget.screenBuffer()->character(0, 1), uint8_t(0xC1));
+    }
+
+    void pressKeyIgnoresDesktopRemapping() {
+        auto &mapping = core::KeyboardMapping::instance();
+        const auto original = mapping.allBindings();
+        const auto restore = qScopeGuard([&] { mapping.replaceAllBindings(original); });
+        mapping.setBinding({Qt::Key_F5, Qt::NoModifier}, core::MappedAction::PF3);
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+        QSignalSpy aids(&widget, &Q5250ScreenWidget::aidKeyRecorded);
+        connect(&widget, &Q5250ScreenWidget::inputReady, &widget, [&widget] {
+            QTimer::singleShot(0, &widget, [&widget] { widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked); });
+        });
+        const auto result = handler.callTool("press_key", {{"session_id", info.sessionId}, {"key", "F5"}});
+        QVERIFY2(!result.value("isError").toBool(), qPrintable(text(result)));
+        QCOMPARE(aids.size(), 1);
+        QCOMPARE(aids.first().first().toUInt(), 0x35u);
     }
 
     void readsUseTheSessionsCodePage() {
