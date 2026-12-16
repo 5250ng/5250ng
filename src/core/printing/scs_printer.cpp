@@ -397,8 +397,10 @@ void ScsPrinter::decode(Result &result) const {
                 break;
             }
             case 0x03: // ASCII transparency carries printer command bytes.
+                *error = QStringLiteral("The selected print output cannot render the SCS ASCII Transparency command (ATRN, 0x03).");
+                break;
             case 0x35: // Transparent binary data.
-                *error = QStringLiteral("The printer sent device-specific data. Disable Host Print Transform for text or PDF.");
+                *error = QStringLiteral("The selected print output cannot render the SCS Transparent command (TRN, 0x35).");
                 break;
             default:
                 *error = QStringLiteral("Unsupported SCS order 0x%1.").arg(value, 2, 16, QLatin1Char('0'));
