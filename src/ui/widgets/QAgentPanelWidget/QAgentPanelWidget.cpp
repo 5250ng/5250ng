@@ -221,9 +221,23 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     toolBarLayout->setSpacing(8);
 
     m_acceptButton = new QPushButton("Run Script", m_toolCallBar);
-    m_acceptButton->setStyleSheet(
-        "QPushButton { background-color: #2e7d32; color: white; padding: 6px 16px; font-weight: bold; }"
-        "QPushButton:disabled { background-color: #555; color: #999; }");
+    const auto updateActionButtonStyle = [this] {
+        const auto palette = QApplication::palette();
+        const auto &theme = ui::themes::ThemeManager::instance();
+        const QColor background(theme.color("agent.tool.success", palette.color(QPalette::Highlight).name()));
+        const auto disabled = palette.color(QPalette::Disabled, QPalette::Button);
+        const auto foreground = themes::readableTextColor(palette.color(QPalette::ButtonText), background);
+        const auto disabledText = themes::readableTextColor(palette.color(QPalette::Disabled, QPalette::ButtonText),
+                                                            disabled);
+        m_acceptButton->setStyleSheet(QStringLiteral(
+            "QPushButton { background-color: %1; color: %2; padding: 6px 16px; font-weight: normal; "
+            "border: 1px solid palette(mid); border-radius: 3px; }"
+            "QPushButton:disabled { background-color: %3; color: %4; }"
+            "QPushButton:enabled:focus, QPushButton:enabled:hover { border-color: %2; }"
+            "QPushButton:enabled:pressed { background-color: %2; color: %1; }")
+            .arg(background.name(), foreground.name(), disabled.name(), disabledText.name()));
+    };
+    updateActionButtonStyle();
     toolBarLayout->addWidget(m_acceptButton);
 
     m_cancelButton = new QPushButton(tr("Cancel"), m_toolCallBar);
@@ -295,7 +309,10 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
     connect(m_toolDurationTimer, &QTimer::timeout, this, &QAgentPanelWidget::updateToolDuration);
 
     connect(&ui::themes::ThemeManager::instance(), &ui::themes::ThemeManager::themeChanged,
-            this, &QAgentPanelWidget::rebuildTranscript);
+            this, [this, updateActionButtonStyle] {
+                updateActionButtonStyle();
+                rebuildTranscript();
+            });
 }
 
 void QAgentPanelWidget::setDetached(bool detached) {
