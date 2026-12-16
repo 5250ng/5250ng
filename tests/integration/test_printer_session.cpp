@@ -143,15 +143,17 @@ class TestPrinterSession : public QObject {
         QTest::addColumn<bool>("doubleByte");
         QTest::addColumn<bool>("closeAfterFinalRecord");
         QTest::addColumn<bool>("forceWriteFailure");
-        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false;
-        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false;
-        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false;
+        QTest::addColumn<bool>("reducedPrinterFunction");
+        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false;
+        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false;
+        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false;
         if (ScsPrinter::supportsDbcs("ibm-930"))
-            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false;
+            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false << false;
 #ifdef Q_OS_LINUX
-        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true;
-        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true;
+        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true << false;
+        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true << false;
 #endif
+        QTest::newRow("i901-reduced-function") << 0 << QStringLiteral("*.txt") << false << false << false << true;
     }
 
     void printerSessionWritesOnlyAfterHostCompletesTheJob() {
@@ -160,6 +162,7 @@ class TestPrinterSession : public QObject {
         QFETCH(bool, doubleByte);
         QFETCH(bool, closeAfterFinalRecord);
         QFETCH(bool, forceWriteFailure);
+        QFETCH(bool, reducedPrinterFunction);
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         QTcpServer host;
@@ -200,11 +203,14 @@ class TestPrinterSession : public QObject {
         if (doubleByte)
             QVERIFY(received.contains("IBMIGCFEAT\x01" "2424J0"));
 
-        const QByteArray confirmation = QByteArray::fromHex(
+        QByteArray confirmation = QByteArray::fromHex(
             "004912a090000560060020c0003d0000c9f9f0f2e3c1d9c7c5e34040"
             "d7c3d7d9c9d5e3c5d940") + QByteArray(35, '\0');
+        if (reducedPrinterFunction)
+            confirmation[19] = char(0xf1);
         sendRecord(peer, confirmation);
         QTRY_VERIFY(status->text().endsWith(QStringLiteral("PCPRINTER")));
+        QCOMPARE(status->text().contains("reduced printer function"), reducedPrinterFunction);
 
         sendRecord(peer, printRecord(QByteArray::fromHex(doubleByte ? "0e456245660f15" : "c8c5d3d3d615")));
         const auto ack = QByteArray::fromHex("000a12a0010204000001ffef");
