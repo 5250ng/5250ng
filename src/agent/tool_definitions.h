@@ -40,12 +40,8 @@ inline const QString kRunScriptUsage = QStringLiteral(
 
 inline const QString kToolRunScriptDescription = QStringLiteral(
     "Execute a 5250script on the live AS/400 session. "
-    "Include a short name for the script. If using generate_5250script, reuse its name and pass its script unchanged. ")
+    "If using generate_5250script, pass its script unchanged. ")
     + kRunScriptSyntax + QStringLiteral(" ") + kRunScriptUsage;
-
-inline QJsonObject scriptNameProperty() {
-    return {{"type", "string"}, {"description", "A short, single-line name describing the script."}};
-}
 
 inline QJsonObject toolRunScriptSchema() {
     QJsonObject scriptProp;
@@ -54,7 +50,6 @@ inline QJsonObject toolRunScriptSchema() {
 
     QJsonObject properties;
     properties["script"] = scriptProp;
-    properties["name"] = scriptNameProperty();
 
     QJsonObject schema;
     schema["type"] = "object";
@@ -70,7 +65,7 @@ inline QJsonObject toolRunScriptSchema() {
 inline const QString kToolGenerateScript = QStringLiteral("generate_5250script");
 
 inline const QString kToolGenerateScriptDescription = QStringLiteral(
-    "Generate a 5250script from a natural language task description. Include a short name for the script. "
+    "Generate a 5250script from a natural language task description. "
     "A specialized subagent with full knowledge of the 5250script language "
     "will generate the script code. The generated script is returned as text "
     "which you can then pass to run_5250script to execute it. "
@@ -85,7 +80,6 @@ inline QJsonObject toolGenerateScriptSchema() {
 
     QJsonObject properties;
     properties["task"] = taskProp;
-    properties["name"] = scriptNameProperty();
 
     QJsonObject schema;
     schema["type"] = "object";

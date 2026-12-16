@@ -579,8 +579,10 @@ void TestAgentToolEscaping::waitForTextMatchesLiterally() {
     QVERIFY(invalid.output.contains("Timeout must be an integer"));
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
-    QVERIFY(transcript->toPlainText().contains(
-        QStringLiteral("\"%1\" (timeout: 2000ms)").arg(shown)));
+    const auto caption = QStringLiteral("\"%1\" (timeout: 2000ms)").arg(shown);
+    QVERIFY(!transcript->toPlainText().contains(caption));
+    emit transcript->anchorClicked(QUrl("toggle:0"));
+    QVERIFY(transcript->toPlainText().contains(caption));
 }
 
 void TestAgentToolEscaping::fileReadsAndListingsAskBeforeSendingData() {
@@ -613,6 +615,7 @@ void TestAgentToolEscaping::fileReadsAndListingsAskBeforeSendingData() {
     const auto *readBox = doc->find(file.fileName()).currentTable();
     QVERIFY(readBox);
     QCOMPARE(doc->find("Share the contents of this file").currentTable(), readBox);
+    QVERIFY(!transcript->toHtml().contains("toggle:0"));
     m_panel->setTerminalConnected(false);
     QVERIFY(m_provider->results.isEmpty());
     QVERIFY(findButton("Read File"));
@@ -622,8 +625,10 @@ void TestAgentToolEscaping::fileReadsAndListingsAskBeforeSendingData() {
     QCOMPARE(m_provider->results.size(), 1);
     QVERIFY(!m_provider->results.last().success);
     QVERIFY(!m_provider->results.last().output.contains("sample private file"));
-    QCOMPARE(doc->find(m_provider->results.last().output).currentTable(),
-             doc->find(file.fileName()).currentTable());
+    QCOMPARE(doc->find(m_provider->results.last().output).currentTable(), doc->find(agent::kToolReadFile).currentTable());
+    QVERIFY(doc->find(file.fileName()).isNull());
+    emit transcript->anchorClicked(QUrl("toggle:0"));
+    QCOMPARE(doc->find(file.fileName()).currentTable(), doc->find(agent::kToolReadFile).currentTable());
 
     send("read", agent::kToolReadFile, file.fileName());
     QCOMPARE(m_provider->results.size(), 1);
@@ -666,7 +671,9 @@ void TestAgentToolEscaping::allowedFoldersAreCheckedBeforeAndAfterApproval() {
     auto *doc = transcript->document();
     auto *deniedBox = doc->find(denied.output).currentTable();
     QVERIFY(deniedBox);
-    QCOMPARE(doc->find(directory.filePath("allowed-other/file.txt")).currentTable(), deniedBox);
+    QVERIFY(doc->find(directory.filePath("allowed-other/file.txt")).isNull());
+    emit transcript->anchorClicked(QUrl("toggle:0"));
+    QCOMPARE(doc->find(directory.filePath("allowed-other/file.txt")).currentTable(), doc->find(denied.output).currentTable());
 
     agent::ToolCall call;
     call.id = "pending-write";

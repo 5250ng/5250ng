@@ -97,7 +97,6 @@ class QAgentPanelWidget : public QWidget {
     void appendTranscript(std::function<QString()> render);
     void appendStoppedMarker();
     void rebuildTranscript();
-    void scheduleCompactTitleLayout();
     void updateOrderedListMargins();
     void onReadFileToolCall(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
@@ -179,15 +178,14 @@ class QAgentPanelWidget : public QWidget {
     struct ToolHeader {
         QString icon;
         QString label;
-        QStringList chips;
     };
 
     // Collapsible transcript blocks
     struct CollapsibleBlock {
-        QString title;
+        QString toolName;
         ToolHeader header;
-        bool compactTitle = false;
-        bool nameFromGeneratedScript = false;
+        QString argumentText;
+        QStringList argumentChips;
         QString content;
         QString copyUrl;
         bool collapsed = true;
@@ -199,6 +197,15 @@ class QAgentPanelWidget : public QWidget {
         ToolBoxState state = ToolBoxState::Pending;
         QElapsedTimer runTimer;
         std::optional<qint64> durationSeconds;
+
+        bool pendingFileApproval() const {
+            return state == ToolBoxState::Pending && !highlightScript && !showResult && !details.isEmpty();
+        }
+
+        bool expandable() const {
+            return approvalSummary.isEmpty() && (!content.isEmpty() || (!pendingFileApproval()
+                && (!details.isEmpty() || !argumentText.isEmpty() || !argumentChips.isEmpty())));
+        }
     };
     QMap<int, CollapsibleBlock> m_collapsibleBlocks;
     QMap<QString, QString> m_copyableContent;
@@ -209,14 +216,13 @@ class QAgentPanelWidget : public QWidget {
     };
     std::optional<ActiveToolBox> m_activeToolBox;
     QTimer *m_toolDurationTimer;
-    bool m_compactTitleLayoutQueued = false;
     int appendCollapsibleBlock(CollapsibleBlock block);
     bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome,
                        const QString &resultText = {});
     void cancelToolBox(const QString &reason);
     void appendFailedToolBox(const QString &toolName, const QString &error);
     static QString toolDisplayName(const QString &toolName);
-    static std::optional<QString> screenToolCaption(const agent::ToolCall &call);
+    static std::optional<QString> screenToolArguments(const agent::ToolCall &call);
     QUrl transcriptIconResource(const QString &name, const QString &color) const;
     QString transcriptIcon(const QString &name, const QString &color, const QString &description) const;
     QString registerCopyLink(const QString &text);

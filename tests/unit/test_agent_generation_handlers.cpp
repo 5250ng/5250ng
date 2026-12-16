@@ -72,12 +72,12 @@ class TestAgentGenerationHandlers : public QObject {
                  "agent prompt resources are linked into this test");
     }
 
-    void generationTitleUsesNameWithoutEchoingTheTask();
+    void generationTitleUsesToolNameAndIgnoresLegacyName();
     void eachGenerationAnsweredOnce();
     void chainedGenerationsAnsweredOnce();
 };
 
-void TestAgentGenerationHandlers::generationTitleUsesNameWithoutEchoingTheTask() {
+void TestAgentGenerationHandlers::generationTitleUsesToolNameAndIgnoresLegacyName() {
     ui::widgets::QAgentPanelWidget panel;
     FakeProvider provider;
     panel.setProvider(&provider);
@@ -88,12 +88,12 @@ void TestAgentGenerationHandlers::generationTitleUsesNameWithoutEchoingTheTask()
     auto *transcript = panel.findChild<QTextBrowser *>();
     QVERIFY(transcript);
     const auto text = transcript->toPlainText();
-    QVERIFY(text.contains("Open PDM"));
-    QVERIFY(text.contains("Generated script"));
+    QCOMPARE(text.count(agent::kToolGenerateScript), 2);
+    QVERIFY(!text.contains("Open PDM"));
     QVERIFY(!text.contains("Use the library"));
     QVERIFY(!text.contains("sign on"));
     for (const auto &schema : {agent::toolGenerateScriptSchema(), agent::toolRunScriptSchema()}) {
-        QVERIFY(schema.value("properties").toObject().contains("name"));
+        QVERIFY(!schema.value("properties").toObject().contains("name"));
         QVERIFY(!schema.value("required").toArray().contains("name"));
     }
 }
