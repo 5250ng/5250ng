@@ -160,7 +160,12 @@ class TestPrinterSession : public QObject {
         ScsPrinter printer(core::CodePage::ID::CP037);
         printer.receive(printRecord(QByteArray::fromHex("c103021b45")));
         const auto unsupported = printer.receive(printRecord({}));
-        QVERIFY(!unsupported.complete && !unsupported.error.isEmpty());
+        QVERIFY(!unsupported.complete);
+        QVERIFY(unsupported.error.contains("ASCII Transparency command (ATRN, 0x03)"));
+        printer.receive(printRecord(QByteArray::fromHex("c135021b45")));
+        const auto binary = printer.receive(printRecord({}));
+        QVERIFY(!binary.complete);
+        QVERIFY(binary.error.contains("Transparent command (TRN, 0x35)"));
         QVERIFY(!ScsPrinter::response(unsupported.opcode, false).isEmpty());
 
         printer.receive(printRecord(QByteArray::fromHex("c1")));
@@ -513,7 +518,7 @@ class TestPrinterSession : public QObject {
             if (jobErrorAtEof == 1)
                 QVERIFY(jobStatus->text().contains("incomplete job was discarded"));
             else if (jobErrorAtEof == 2)
-                QVERIFY(jobStatus->text().contains("device-specific data"));
+                QVERIFY(jobStatus->text().contains("ASCII Transparency command (ATRN, 0x03)"));
             else if (jobErrorAtEof == 3)
                 QVERIFY(jobStatus->text().contains("Invalid printer record length or type"));
             else
