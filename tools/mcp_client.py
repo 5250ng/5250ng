@@ -470,21 +470,24 @@ class Client5250:
             "text": text,
         })
 
-    def send_keys(self, session_id: str, keys: str) -> str:
+    def send_keys(self, session_id: str, keys: str, *, escape_quotes: bool = False) -> str:
         """Send keystrokes to the terminal session.
 
         *keys* is a space-separated string of key names. Text is quoted:
-        ``'"hello" ENTER'``.
+        ``'"hello" ENTER'``. In the decoded keys string, use ``\\"`` to type a
+        double quote and double literal backslashes immediately before a quote.
+        Set *escape_quotes* to force escaped quoting in otherwise valid legacy
+        sequences.
 
         Supported keys: ENTER, F1-F24, TAB, BACKSPACE, PAGEUP, PAGEDOWN,
         HOME, END, INSERT, DELETE, ESCAPE, UP, DOWN, LEFT, RIGHT, FIELDEXIT.
         PAGEDOWN shows the next page (5250 Roll Up), PAGEUP the previous
         page (Roll Down).
         """
-        return self._call_tool("send_keys", {
-            "session_id": session_id,
-            "keys": keys,
-        })
+        args: dict[str, Any] = {"session_id": session_id, "keys": keys}
+        if escape_quotes:
+            args["escape_quotes"] = True
+        return self._call_tool("send_keys", args)
 
     def run_script(self, session_id: str, script: str) -> str:
         """Execute a 5250script on the terminal session.

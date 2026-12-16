@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "QAgentPanelWidget.h"
+#include <5250script/script_lexer.h>
 #include "mcp/script_escape.h"
 #include "agent/agent_script_runner.h"
 #include "agent/auth/oauth_auth.h"
@@ -23,6 +24,7 @@
 #include "agent/transcript_code_area.h"
 #include "agent/screen_context.h"
 #include "agent/script_generator.h"
+#include "agent/send_key_items.h"
 #include "agent/tool_definitions.h"
 #include "core/ebcdic.h"
 #include "core/read_text_file.h"
@@ -69,11 +71,6 @@ namespace ui::widgets {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-static QRegularExpressionMatchIterator sendKeyItems(const QString &keys) {
-    static const QRegularExpression tokenPattern(QStringLiteral(R"keys("([^"]*)"|\S+)keys"));
-    return tokenPattern.globalMatch(keys);
-}
 
 static QString toolChipsHtml(const QStringList &items, const QColor &background, const QColor &text) {
     const int endpoint = background.lightness() < 128 ? 255 : 0;
@@ -1343,6 +1340,13 @@ static QString displayedFilePath(QString path) {
                .replace('\t', QStringLiteral("\\t"));
 }
 
+static bool isPanelSendKeyName(const QString &name) {
+    static const auto characterKeys = core::scripting::ScriptLexer::keyCharNames();
+    return agent::isSendKeyName(name)
+        || (name.startsWith("KEY_") && name.size() == 5 && name.at(4).isLetterOrNumber())
+        || characterKeys.contains(name);
+}
+
 void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
     const auto scroll = preserveTranscriptScroll(m_chatHistory);
     removeThinkingIndicator();
@@ -1366,11 +1370,10 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         box.header = {QStringLiteral("generate"), tr("Generating script")};
     } else if (call.name == agent::kToolSendKeys) {
         box.header = {QStringLiteral("keyboard"), tr("Sending keys")};
-        auto items = sendKeyItems(call.keysText());
-        while (items.hasNext()) {
-            const auto match = items.next();
-            const auto quoted = match.captured(1);
-            box.argumentChips.append(quoted.isNull() ? match.captured(0) : quoted);
+        if (const auto items = agent::sendKeyItems(call.keysText(), call.escapeKeyQuotes().value_or(false),
+                                                   isPanelSendKeyName)) {
+            for (const auto &item : *items)
+                box.argumentChips.append(item.value);
         }
     } else if (call.name == agent::kToolTypeText) {
         box.header = {QStringLiteral("keyboard"), tr("Typing")};
@@ -2074,30 +2077,35 @@ agent::ToolResult QAgentPanelWidget::listApprovedFolder(const agent::ToolCall &c
 }
 
 void QAgentPanelWidget::onSendKeysToolCall(const agent::ToolCall &call) {
-    QString keys = call.keysText();
-    if (keys.isEmpty()) {
+    const auto escapeQuotes = call.escapeKeyQuotes();
+    if (!escapeQuotes) {
+        sendToolResult({call.id, false, "escape_quotes must be a boolean."});
+        return;
+    }
+    const auto items = agent::sendKeyItems(call.keysText(), *escapeQuotes, isPanelSendKeyName);
+    if (!items) {
+        sendToolResult({call.id, false, "Unterminated quoted text in keys."});
+        return;
+    }
+    if (items->isEmpty()) {
         sendToolResult({call.id, false, "No keys provided."});
         return;
     }
-
     if (!m_displayWidget) {
         sendToolResult({call.id, false, "No terminal session available."});
         return;
     }
 
-    // Build a minimal 5250script from the key names and run it
-    // Parse the keys string: quoted strings become TYPE commands, bare words become KEY commands
     QStringList scriptLines;
-    auto it = sendKeyItems(keys);
-    while (it.hasNext()) {
-        auto match = it.next();
-        if (!match.captured(1).isNull()) {
-            // Quoted text -> TYPE command, escaped as the MCP tool does so the
-            // model's text cannot end the literal or inject statements
-            scriptLines << QString("TYPE \"%1\"").arg(mcp::escapeInterpolatedScriptString(match.captured(1)));
+    for (const auto &item : *items) {
+        if (item.literalText) {
+            scriptLines << QString("TYPE \"%1\"").arg(mcp::escapeInterpolatedScriptString(item.value));
         } else {
-            // Bare key name -> PRESS command; arrow keys move the cursor
-            const QString key = match.captured(0).toUpper();
+            const QString key = item.value.toUpper();
+            if (!isPanelSendKeyName(key)) {
+                sendToolResult({call.id, false, QStringLiteral("Unknown key: %1").arg(key)});
+                return;
+            }
             if (key == "UP" || key == "DOWN" || key == "LEFT" || key == "RIGHT")
                 scriptLines << QString("MOVE CURSOR %1").arg(key);
             else

@@ -83,6 +83,9 @@ class TestAgentToolEscaping : public QObject {
     void sendsAttentionAndHelpOnAnErrorLockedKeyboard();
     void sendKeysQuotedTextAndArrowKeys();
     void logicalKeysIgnoreDesktopRemapping();
+    void sendKeysTextCanContainQuotes();
+    void sendKeysPreservesTrailingBackslashBeforeCharacterKey();
+    void sendKeysRejectsMalformedBareItems();
     void writeFileIsByteExact();
     void fileApprovalShowsAbsoluteTargetAndFullContent();
     void creationApprovalCannotOverwriteAnExistingFile();
@@ -293,6 +296,34 @@ void TestAgentToolEscaping::sendKeysQuotedTextAndArrowKeys() {
     QVERIFY2(r.success, qPrintable(r.output));
     QCOMPARE(fieldText(), QStringLiteral("x\\\\y"));
     QCOMPARE(m_screen->screenBuffer()->cursorPosition().y(), 4); // UP moved the cursor
+}
+
+void TestAgentToolEscaping::sendKeysTextCanContainQuotes() {
+    m_screen->screenBuffer()->setField(7, 2, 8, false);
+    const auto keys = QStringLiteral(R"keys("a\"b\\" TAB)keys");
+    const auto result = runTool(agent::kToolSendKeys, {{"keys", keys}});
+    QVERIFY2(result.success, qPrintable(result.output));
+    QCOMPARE(fieldText(), QStringLiteral("a\"b\\"));
+    QCOMPARE(m_screen->screenBuffer()->cursorPosition(), QPoint(2, 7));
+}
+
+void TestAgentToolEscaping::sendKeysPreservesTrailingBackslashBeforeCharacterKey() {
+    const auto legacy = QStringLiteral(R"keys("C:\" KEY_É)keys");
+    const auto result = runTool(agent::kToolSendKeys, {{"keys", legacy}});
+    QVERIFY2(result.success, qPrintable(result.output));
+    QCOMPARE(fieldText(), QStringLiteral("C:\\É"));
+}
+
+void TestAgentToolEscaping::sendKeysRejectsMalformedBareItems() {
+    const auto before = m_screen->screenBuffer()->cursorPosition();
+    m_screen->screenBuffer()->setField(7, 2, 8, false);
+    const auto result = runTool(agent::kToolSendKeys, {{"keys", QStringLiteral("TAB\"never")}});
+    QVERIFY(!result.success);
+    QVERIFY(result.output.contains("Unknown key"));
+    QCOMPARE(m_screen->screenBuffer()->cursorPosition(), before);
+    const auto invalidOption = runTool(agent::kToolSendKeys, {{"keys", "TAB"}, {"escape_quotes", "true"}});
+    QVERIFY(!invalidOption.success);
+    QCOMPARE(m_screen->screenBuffer()->cursorPosition(), before);
 }
 
 void TestAgentToolEscaping::logicalKeysIgnoreDesktopRemapping() {
