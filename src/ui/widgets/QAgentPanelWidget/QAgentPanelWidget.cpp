@@ -21,6 +21,7 @@
 #include "agent/auth/oauth_auth.h"
 #include "agent/config.h"
 #include "agent/markdown_converter.h"
+#include "agent/transcript_code_area.h"
 #include "agent/screen_context.h"
 #include "agent/script_generator.h"
 #include "agent/tool_definitions.h"
@@ -1039,17 +1040,22 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
                           .arg(details.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"))));
         QString body;
         if ((approval || !block.collapsed) && !block.content.isEmpty()) {
-            QString content = block.content;
+            QString content;
             if (block.highlightScript) {
-                content = ScriptSyntaxHighlighter::scriptToHtml(content, QColor(codeBg));
+                const QColor background(codeBg);
+                const QColor border(tm.color("agent.border", m_chatHistory->palette().color(QPalette::Mid).name()));
+                content = agent::transcriptCodeArea(
+                    ScriptSyntaxHighlighter::scriptHtmlLines(block.content, background),
+                    background, QColor(transcriptText), border);
             } else {
-                content.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
-                content.replace(QLatin1Char('\r'), QLatin1Char('\n'));
-                content = content.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
+                QString normalized = block.content;
+                normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+                normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+                content = QStringLiteral("<span style='color:%1; font-family:monospace; font-size:12px; "
+                                         "white-space:pre-wrap;'>%2</span>")
+                              .arg(transcriptText, normalized.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>")));
             }
-            body = row.arg(QString::number(columns), bar,
-                           QStringLiteral("<span style='color:%1; font-family:monospace; font-size:12px; "
-                                          "white-space:pre-wrap;'>%2</span>").arg(transcriptText, content));
+            body = row.arg(QString::number(columns), bar, content);
         }
         const QString outcome = block.outcome.isEmpty() ? QString() :
             row.arg(QString::number(columns), bar,

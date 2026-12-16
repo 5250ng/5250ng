@@ -39,9 +39,12 @@ void ScriptSyntaxHighlighter::setDarkPalette(bool dark) {
     rehighlight();
 }
 
-QString ScriptSyntaxHighlighter::scriptToHtml(const QString &script, const QColor &background) {
+QStringList ScriptSyntaxHighlighter::scriptHtmlLines(const QString &script, const QColor &background) {
     QTextDocument document;
-    document.setPlainText(script);
+    // The parser counts only CR and LF as source-line boundaries.
+    QString display = script;
+    display.replace(QChar::ParagraphSeparator, QChar::LineSeparator);
+    document.setPlainText(display);
     ScriptSyntaxHighlighter highlighter(&document);
     highlighter.setDarkPalette(background.lightness() < 128);
     highlighter.rehighlight();
@@ -67,7 +70,7 @@ QString ScriptSyntaxHighlighter::scriptToHtml(const QString &script, const QColo
         line += text.mid(position).toHtmlEscaped();
         lines.append(line);
     }
-    return lines.join(QStringLiteral("<br/>"));
+    return lines;
 }
 
 void ScriptSyntaxHighlighter::setDiagnostics(const QVector<Diagnostic> &diagnostics) {

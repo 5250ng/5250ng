@@ -20,6 +20,7 @@
 #include <5250script/script_lexer.h>
 #include <5250script/script_linter.h>
 #include <QHash>
+#include <QStringList>
 #include <QSyntaxHighlighter>
 #include <QTextCharFormat>
 #include <QVector>
@@ -39,8 +40,8 @@ class ScriptSyntaxHighlighter : public QSyntaxHighlighter {
     void setDarkPalette(bool dark);
     bool darkPalette() const { return m_dark; }
 
-    /// Produce an escaped, preformatted HTML fragment using the editor's token colors.
-    static QString scriptToHtml(const QString &script, const QColor &background);
+    /// Produce one escaped HTML fragment per source line using the editor's token colors.
+    static QStringList scriptHtmlLines(const QString &script, const QColor &background);
 
     // Underline these problems; lines are 1-based like the linter's
     void setDiagnostics(const QVector<core::scripting::Diagnostic> &diagnostics);

@@ -89,6 +89,17 @@ static QTextCursor toolHeaderIcon(QTextDocument *document, const QString &label)
     return {};
 }
 
+static QTextTable *outerToolTable(const QTextCursor &cursor) {
+    auto *table = cursor.currentTable();
+    while (table) {
+        auto *parent = qobject_cast<QTextTable *>(table->parentFrame());
+        if (!parent)
+            break;
+        table = parent;
+    }
+    return table;
+}
+
 // Regression test for issue #261: Clear did not cancel the provider's
 // request in flight, and stopping a running script sent its tool result
 // into the cleared conversation, because the pending call was reset only
@@ -1200,7 +1211,7 @@ class TestAgentClear : public QObject {
         auto header = toolHeaderIcon(doc, "Sending keys");
         QVERIFY(header.currentTable());
         QVERIFY(!doc->find("Here is my next step.").currentTable());
-        QCOMPARE(doc->find("PRESS TAB").currentTable(), header.currentTable());
+        QCOMPARE(outerToolTable(doc->find("PRESS TAB")), header.currentTable());
         auto *cancel = findButton(panel, "Cancel");
         QVERIFY(cancel);
         cancel->click();
@@ -1269,7 +1280,7 @@ class TestAgentClear : public QObject {
         QVERIFY(laterTable.currentTable());
         QCOMPARE(laterTable.charFormat().anchorHref(), QString("toggle:1"));
         emit transcript->anchorClicked(QUrl("toggle:1"));
-        QCOMPARE(doc->find("PRESS TAB").currentTable(), toolHeaderIcon(doc, "Sending keys").currentTable());
+        QCOMPARE(outerToolTable(doc->find("PRESS TAB")), toolHeaderIcon(doc, "Sending keys").currentTable());
         QVERIFY(!doc->find("Later table").isNull());
         QCOMPARE(gap(), before);
         emit transcript->anchorClicked(QUrl("toggle:1"));
@@ -1336,8 +1347,12 @@ class TestAgentClear : public QObject {
             const auto icon = toolHeaderIcon(doc, text);
             const auto cursor = icon.isNull() ? doc->find(text) : icon;
             const auto *table = cursor.currentTable();
-            return table ? table->cellAt(cursor).format().toTableCellFormat().leftBorderBrush().color()
-                         : QColor();
+            auto *outer = outerToolTable(cursor);
+            if (!table)
+                return QColor();
+            const auto cell = outer == table ? table->cellAt(cursor)
+                                             : outer->cellAt(table->firstCursorPosition().position());
+            return cell.format().toTableCellFormat().leftBorderBrush().color();
         };
         const auto textColor = [doc](const QString &text) {
             return doc->find(text).charFormat().foreground().color();
@@ -1469,7 +1484,7 @@ class TestAgentClear : public QObject {
         QCOMPARE(scrollBar->value(), 17);
         QCOMPARE(transcript->textCursor().selectedText(), QString("Select this earlier reply."));
         QVERIFY(cancel->hasFocus());
-        QVERIFY(doc->find("WAIT").currentTable() == toolTable());
+        QVERIFY(outerToolTable(doc->find("WAIT")) == toolTable());
 
         cancel->click();
         QCOMPARE(provider.results.size(), 1);
