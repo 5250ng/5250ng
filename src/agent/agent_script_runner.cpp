@@ -61,6 +61,11 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
         return;
     }
 
+    if (!parseResult.root || (parseResult.root->children.isEmpty() && parseResult.functions.isEmpty())) {
+        emit finished(false, QStringLiteral("A script must contain at least one statement."));
+        return;
+    }
+
     m_logMessages.clear();
     m_running = true;
 

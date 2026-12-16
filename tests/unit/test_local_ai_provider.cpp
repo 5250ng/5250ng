@@ -583,6 +583,22 @@ class TestLocalAiProvider : public QObject {
         QCOMPARE(generatedTask.value("terminal_screen_snapshot").toString(), QString("sample screen"));
     }
 
+    void scriptGenerationRejectsCommentOnlyOutput() {
+        LocalChatServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.response.body = R"({"choices":[{"message":{"content":"```\n# comment only\n```"}}]})";
+        agent::OpenAiProvider provider(server.url(), nullptr);
+        provider.setModel("script-model");
+        agent::ScriptGeneratorSubagent generator;
+        generator.configure(provider);
+        QSignalSpy generated(&generator, &agent::ScriptGeneratorSubagent::scriptGenerated);
+        QSignalSpy errors(&generator, &agent::ScriptGeneratorSubagent::generationError);
+        generator.generate("create an example", {});
+        QTRY_COMPARE(errors.count(), 1);
+        QCOMPARE(generated.count(), 0);
+        QVERIFY(errors.first().at(0).toString().contains("at least one statement"));
+    }
+
     void truncatedScriptIsRejected() {
         LocalChatServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));

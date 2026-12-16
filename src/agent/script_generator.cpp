@@ -305,6 +305,10 @@ void ScriptGeneratorSubagent::acceptGeneratedScript(const QString &text) {
                              errors.join('\n'));
         return;
     }
+    if (!parsed.root || (parsed.root->children.isEmpty() && parsed.functions.isEmpty())) {
+        emit generationError(QStringLiteral("The generated script must contain at least one statement."));
+        return;
+    }
     emit scriptGenerated(script);
 }
 

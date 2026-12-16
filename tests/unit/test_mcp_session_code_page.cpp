@@ -123,6 +123,25 @@ class TestMcpSessionCodePage : public QObject {
         QCOMPARE(property.value("default").toInt(), 30000);
     }
 
+    void runScriptRequiresAStatement() {
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+        const auto call = [&](const QString &script) {
+            return handler.callTool(agent::kToolRunScript, {{"session_id", info.sessionId}, {"script", script}});
+        };
+        const auto rejected = call("# comment only\n  ");
+        QVERIFY(rejected.value("isError").toBool());
+        QVERIFY(text(rejected).contains("at least one statement"));
+        const auto accepted = call("# comment\nWAIT 1");
+        QVERIFY2(!accepted.value("isError").toBool(), qPrintable(text(accepted)));
+    }
+
     void readsUseTheSessionsCodePage() {
         // The active tab is on CP037; this session is on CP273, where bytes
         // 4A 5A C0 are A, U and a with umlaut (CP037: cent, !, left brace;
