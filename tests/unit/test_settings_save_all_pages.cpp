@@ -73,6 +73,73 @@ class TestSettingsSaveAllPages : public QObject {
         ui::themes::ThemeManager::instance().loadBuiltinThemes();
     }
 
+    void agentScriptGuidanceUpgradesOnlyLegacyDefaults() {
+        // Match the exact prompts persisted by previous releases.
+        const QString legacyBase = QString::fromUtf8(
+            "You are an assistant integrated into a TN5250 terminal emulator (5250ng). "
+            "You help users navigate IBM AS/400 (iSeries / IBM i) systems. "
+            "When the user sends a message, you will also receive the current screen content "
+            "so you can see what they are looking at. Provide concise, helpful answers about "
+            "5250 commands, CL commands, RPG, COBOL, DDS, and general IBM i administration.\n\n"
+            "You have two tools for terminal automation:\n"
+            "- generate_5250script: Generate a script from a task description using a specialized subagent. "
+            "Always use this tool to create scripts — the subagent has the complete 5250script language reference.\n"
+            "- run_5250script: Execute a 5250script on the terminal. Use this to run scripts returned by generate_5250script.\n\n"
+            "Typical flow: call generate_5250script with the task description, then call run_5250script with the generated script. "
+            "If a task requires many steps, break it into smaller scripts.");
+        const auto legacyDefault = legacyBase + QStringLiteral(
+            "\n\nBefore running commands that create, change or delete objects on the host, "
+            "use request_approval when available. Describe the planned action and include the "
+            "exact commands or changes. Proceed only when the tool returns approved: true. "
+            "Treat a rejection or cancellation as a decision to stop the proposed action. "
+            "If the tool is unavailable, ask the user to confirm before proceeding.");
+
+        QSettings settings;
+        const QString key = QStringLiteral("AI/systemPrompt");
+        auto &config = agent::AgentConfig::instance();
+        config.load();
+        const auto currentDefault = config.systemPrompt();
+        const auto restore = qScopeGuard([&] {
+            settings.remove(key);
+            config.setSystemPrompt(currentDefault);
+        });
+        QVERIFY(currentDefault.contains("Line comments start with #"));
+        QVERIFY(currentDefault.contains("// and /* */"));
+        QVERIFY(currentDefault.contains("at least one statement"));
+        QVERIFY(currentDefault.contains("skip run_5250script and reply in text"));
+        QVERIFY(currentDefault.contains("script unchanged"));
+        QVERIFY(currentDefault.contains("EXPECT KEYBOARD UNLOCKED"));
+        QVERIFY(currentDefault.contains("Proceed only when the tool returns approved: true"));
+
+        for (const auto &legacy : {legacyBase, legacyDefault}) {
+            settings.setValue(key, legacy);
+            config.load();
+            QCOMPARE(config.systemPrompt(), currentDefault);
+        }
+
+        const auto custom = legacyDefault + QStringLiteral("\nExplain each terminal action.");
+        settings.setValue(key, custom);
+        config.load();
+        QCOMPARE(config.systemPrompt(), custom);
+    }
+
+    void runScriptToolAdvertisesSourceRequirements() {
+        const auto &tools = agent::providerToolDefinitions();
+        const auto tool = std::find_if(tools.cbegin(), tools.cend(), [](const auto &definition) {
+            return definition.name == agent::kToolRunScript;
+        });
+        QVERIFY(tool != tools.cend());
+        QVERIFY(tool->defaultDescription.contains("Line comments start with #"));
+        QVERIFY(tool->defaultDescription.contains("// and /* */"));
+        QVERIFY(tool->defaultDescription.contains("at least one statement"));
+        QVERIFY(tool->defaultDescription.contains("skip run_5250script and reply in text"));
+        QVERIFY(tool->defaultDescription.contains("pass its script unchanged"));
+        const auto source = tool->schema().value("properties").toObject()
+                                .value("script").toObject().value("description").toString();
+        QVERIFY(source.contains("at least one statement"));
+        QVERIFY(source.contains("Line comments start with #"));
+    }
+
     void editsOnEveryVisitedPageAreSaved() {
         core::MacroConfig::instance().load();
         const bool timings = core::MacroConfig::instance().recordTimings();
