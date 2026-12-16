@@ -22,16 +22,19 @@
 #include "ui/themes/manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include <QAbstractTextDocumentLayout>
 #include <QClipboard>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTextBrowser>
 #include <QTextTable>
+#include <QTextLayout>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest/QtTest>
@@ -415,7 +418,12 @@ void TestAgentToolEscaping::danglingFileDestinationIsRefused() {
 }
 
 void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
-    const QString script = QStringLiteral("IF 1 == 1\n    ABORT \"x  y\"\nENDIF");
+    const QStringList lines{"IF 1 == 1", {},
+        QStringLiteral("    ABORT \"x  y <& %1\"").arg(QString(QChar::ParagraphSeparator) + QStringLiteral("long ").repeated(16)), "ENDIF"};
+    const QString script = lines.at(0) + "\r\n\r" + lines.at(2) + "\n" + lines.at(3);
+    m_panel->resize(300, 360);
+    m_panel->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_panel));
     agent::ToolCall call;
     call.id = "script-preview";
     call.name = agent::kToolRunScript;
@@ -423,7 +431,24 @@ void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
     emit m_provider->toolCallReceived(call);
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
-    QVERIFY(transcript->toPlainText().contains(script));
+    auto *doc = transcript->document();
+    const auto code = doc->find("ABORT");
+    auto *area = code.currentTable();
+    QVERIFY(area);
+    QCOMPARE(area->format().border(), qreal(1));
+    QCOMPARE(area->columns(), 2);
+    QCOMPARE(area->rows(), lines.size());
+    for (int line = 0; line < lines.size(); ++line) {
+        const auto number = area->cellAt(line, 0).firstCursorPosition();
+        QCOMPARE(number.block().text(), QString::number(line + 1));
+        QVERIFY(number.blockFormat().alignment() & Qt::AlignRight);
+        QString shown = lines.at(line);
+        shown.replace(QChar::ParagraphSeparator, QChar::LineSeparator);
+        QCOMPARE(area->cellAt(line, 1).firstCursorPosition().block().text(), shown);
+    }
+    doc->documentLayout()->blockBoundingRect(code.block());
+    QVERIFY(code.block().layout()->lineCount() > 1);
+    QCOMPARE(transcript->horizontalScrollBar()->maximum(), 0);
     QVERIFY(m_provider->results.isEmpty());
 }
 
@@ -443,7 +468,6 @@ void TestAgentToolEscaping::scriptPreviewKeepsReadableTokenColors() {
 
     auto *transcript = m_panel->findChild<QTextBrowser *>();
     QVERIFY(transcript);
-    QVERIFY(transcript->toPlainText().contains(script));
     const auto *doc = transcript->document();
     for (const QString &themeName : {QString("dark"), QString("light"), QString("highcontrast")}) {
         QVERIFY(theme.setCurrentTheme(themeName));
