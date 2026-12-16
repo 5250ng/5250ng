@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "ScriptSyntaxHighlighter.h"
+#include "ui/themes/color_contrast.h"
 #include <QRegularExpression>
 #include <QSet>
 #include <QTextDocument>
@@ -45,6 +46,7 @@ QString ScriptSyntaxHighlighter::scriptToHtml(const QString &script, const QColo
     highlighter.setDarkPalette(background.lightness() < 128);
     highlighter.rehighlight();
 
+    QHash<QRgb, QString> tokenColors;
     QStringList lines;
     for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
         const QString text = block.text();
@@ -53,8 +55,12 @@ QString ScriptSyntaxHighlighter::scriptToHtml(const QString &script, const QColo
         for (const auto &range : block.layout()->formats()) {
             line += text.mid(position, range.start - position).toHtmlEscaped();
             const QString italic = range.format.fontItalic() ? QStringLiteral("font-style:italic;") : QString();
+            const QColor tokenColor = range.format.foreground().color();
+            auto color = tokenColors.constFind(tokenColor.rgb());
+            if (color == tokenColors.cend())
+                color = tokenColors.insert(tokenColor.rgb(), themes::readableTextColor(tokenColor, background).name());
             line += QStringLiteral("<span style='color:%1;%2'>%3</span>")
-                .arg(range.format.foreground().color().name(), italic,
+                .arg(color.value(), italic,
                      text.mid(range.start, range.length).toHtmlEscaped());
             position = range.start + range.length;
         }

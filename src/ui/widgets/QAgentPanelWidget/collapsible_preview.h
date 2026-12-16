@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "ui/themes/color_contrast.h"
 #include <QColor>
 #include <QString>
 #include <QStringList>
@@ -23,7 +24,7 @@
 namespace ui::widgets {
 
 /// Folded view of a collapsible agent-panel block: the first three lines of
-/// fullHtml, two progressively dimmed lines and a "... N more lines" link.
+/// fullHtml, two lines dimmed as contrast permits and a "... N more lines" link.
 /// fullHtml is already HTML (escaped text joined with <br/>), so its lines
 /// are inserted as they are.
 inline QString collapsedBlockPreviewHtml(const QString &fullHtml, const QString &codeBg,
@@ -53,7 +54,7 @@ inline QString collapsedBlockPreviewHtml(const QString &fullHtml, const QString 
                 int(fg.blue() * a + bg.blue() * (1 - a)));
 
             content += QStringLiteral("<br/><span style='color:%1;'>%2</span>")
-                .arg(blended.name(), lines[visibleLines + i]);
+                .arg(themes::readableTextColor(blended, bg).name(), lines[visibleLines + i]);
         }
 
         int remaining = totalLines - visibleLines - fadeCount;
