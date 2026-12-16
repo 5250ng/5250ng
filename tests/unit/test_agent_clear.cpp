@@ -964,7 +964,7 @@ class TestAgentClear : public QObject {
         QCOMPARE(transcript->font().pointSize(), 6);
 
         for (int size = 6; size <= 32; ++size) {
-            for (const int width : {260, 340, 420, 501}) {
+            for (const int width : {215, 260, 340, 420, 501}) {
                 panel.resize(width, 400);
                 QCoreApplication::processEvents();
                 verifyLayout();
