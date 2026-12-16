@@ -52,6 +52,7 @@ class ScsPrinter {
     explicit ScsPrinter(CodePage::ID codePage, const QByteArray &dbcsEncoding = {});
     Result receive(const QByteArray &record);
     void reset();
+    bool hasPendingJob() const { return !m_data.isEmpty() || m_discardingJob; }
     static QByteArray response(uint8_t opcode, bool success);
     static bool supportsDbcs(const QByteArray &encoding);
 

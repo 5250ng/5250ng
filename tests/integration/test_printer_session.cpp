@@ -268,22 +268,33 @@ class TestPrinterSession : public QObject {
         QTest::addColumn<bool>("checkFixedPitch");
         QTest::addColumn<bool>("checkFullPage");
         QTest::addColumn<bool>("batchRecords");
-        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0 << false << false << false;
-        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false << false << false;
-        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false << 0 << false << false << false;
+        QTest::addColumn<int>("jobErrorAtEof");
+        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0 << false << false << false << 0;
+        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false << false << false << 0;
+        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false << 0 << false << false << false << 0;
         if (ScsPrinter::supportsDbcs("ibm-930"))
-            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false << false << 0 << false << false << false;
+            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false << false << 0 << false << false << false << 0;
 #ifdef Q_OS_LINUX
-        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true << false << 0 << false << false << false;
-        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true << false << 0 << false << false << false;
+        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true << false << 0 << false << false << false << 0;
+        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true << false << 0 << false << false << false << 0;
 #endif
-        QTest::newRow("i901-reduced-function") << 0 << QStringLiteral("*.txt") << false << false << false << true << 0 << false << false << false;
-        QTest::newRow("device-name-retry") << 0 << QStringLiteral("*.txt") << false << false << false << false << 1 << false << false << false;
-        QTest::newRow("device-refused") << 0 << QStringLiteral("*.txt") << false << false << false << false << 2 << false << false << false;
-        QTest::newRow("pdf-fixed-column-pitch") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << true << false << false;
-        QTest::newRow("pdf-full-page") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false << true << false;
+        QTest::newRow("i901-reduced-function") << 0 << QStringLiteral("*.txt") << false << false << false << true << 0 << false << false << false << 0;
+        QTest::newRow("device-name-retry") << 0 << QStringLiteral("*.txt") << false << false << false << false << 1 << false << false << false << 0;
+        QTest::newRow("device-refused") << 0 << QStringLiteral("*.txt") << false << false << false << false << 2 << false << false << false << 0;
+        QTest::newRow("pdf-fixed-column-pitch") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << true << false << false << 0;
+        QTest::newRow("pdf-full-page") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false << true << false << 0;
         QTest::newRow("batched-records") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0
-                                         << false << false << true;
+                                         << false << false << true << 0;
+        QTest::newRow("partial-job-at-eof") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0
+                                            << false << false << false << 1;
+        QTest::newRow("failed-job-at-eof") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0
+                                           << false << false << false << 2;
+        QTest::newRow("malformed-job-at-eof") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0
+                                              << false << false << false << 3;
+        QTest::newRow("cleared-job-at-eof") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0
+                                            << false << false << false << 4;
+        QTest::newRow("empty-job-at-eof") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0
+                                          << false << false << false << 5;
     }
 
     void printerSessionWritesOnlyAfterHostCompletesTheJob() {
@@ -297,6 +308,7 @@ class TestPrinterSession : public QObject {
         QFETCH(bool, checkFixedPitch);
         QFETCH(bool, checkFullPage);
         QFETCH(bool, batchRecords);
+        QFETCH(int, jobErrorAtEof);
         const auto extractor = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
         if (checkFixedPitch && extractor.isEmpty())
             QSKIP("PDF bounding-box extraction requires pdftotext.");
@@ -314,7 +326,8 @@ class TestPrinterSession : public QObject {
         auto *model = dialog.findChild<QComboBox *>("printerModel");
         auto *folder = dialog.findChild<QLineEdit *>("printerDirectory");
         auto *status = dialog.findChild<QLabel *>("printerStatus");
-        QVERIFY(start && output && model && folder && status);
+        auto *jobStatus = dialog.findChild<QLabel *>("printerJobStatus");
+        QVERIFY(start && output && model && folder && status && jobStatus);
         start->click();
         QCOMPARE(status->text(), QStringLiteral("Choose a writable output folder."));
         output->setCurrentIndex(format);
@@ -392,6 +405,10 @@ class TestPrinterSession : public QObject {
             const auto lines = static_cast<int>(height / metrics.lineSpacing());
             payload = QByteArray::fromHex("c115").repeated(lines) + '\x0c';
         }
+        if (jobErrorAtEof == 2)
+            payload = QByteArray::fromHex("c103021b45");
+        else if (jobErrorAtEof == 5)
+            payload = QByteArray::fromHex("2a");
         if (!batchRecords)
             sendRecord(peer, printRecord(payload));
         const int expectedBeforeFinal = batchRecords ? 2 : 1;
@@ -416,13 +433,43 @@ class TestPrinterSession : public QObject {
             sendRecord(peer, printRecord(QByteArray(1, '\0')));
             QTRY_VERIFY(readPeer().contains(ScsPrinter::response(1, false) + QByteArray::fromHex("ffef")));
             QCOMPARE(received.count(ack), 1);
-            QVERIFY(status->text().contains("Could not save"));
+            QVERIFY(jobStatus->text().contains("Could not save"));
             QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
             return;
         }
 #else
         Q_UNUSED(forceWriteFailure);
 #endif
+
+        if (jobErrorAtEof) {
+            if (jobErrorAtEof == 3) {
+                sendRecord(peer, QByteArray::fromHex("000612a20101"));
+                QTRY_VERIFY(jobStatus->text().contains("Invalid printer record length or type"));
+            }
+            if (jobErrorAtEof >= 2 && jobErrorAtEof != 4)
+                sendRecord(peer, printRecord(QByteArray(1, '\0')));
+            else if (jobErrorAtEof == 4) {
+                sendRecord(peer, printRecord({}, 2));
+                QTRY_VERIFY(readPeer().contains(ScsPrinter::response(2, true) + QByteArray::fromHex("ffef")));
+            }
+            if (jobErrorAtEof == 3)
+                QTRY_VERIFY(readPeer().contains(ScsPrinter::response(1, false) + QByteArray::fromHex("ffef")));
+            if (jobErrorAtEof >= 4)
+                QTRY_VERIFY(jobStatus->text().isEmpty());
+            peer->disconnectFromHost();
+            QTRY_COMPARE(start->text(), QStringLiteral("Connect"));
+            QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
+            QVERIFY(!status->text().isEmpty());
+            if (jobErrorAtEof == 1)
+                QVERIFY(jobStatus->text().contains("incomplete job was discarded"));
+            else if (jobErrorAtEof == 2)
+                QVERIFY(jobStatus->text().contains("device-specific data"));
+            else if (jobErrorAtEof == 3)
+                QVERIFY(jobStatus->text().contains("Invalid printer record length or type"));
+            else
+                QVERIFY(jobStatus->text().isEmpty());
+            return;
+        }
 
         sendRecord(peer, printRecord(QByteArray(1, '\0')));
         if (closeAfterFinalRecord) {
