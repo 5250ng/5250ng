@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "agent/tool_definitions.h"
+#include "agent/send_key_items.h"
 #include "core/ebcdic.h"
 #include "core/keyboard_mapping.h"
 #include "mcp/McpSessionRegistry.h"
@@ -157,6 +158,49 @@ class TestMcpSessionCodePage : public QObject {
         const auto result = handler.callTool(agent::kToolFindText, {{"session_id", info.sessionId}, {"text", "aba"}});
         QVERIFY(!result.value("isError").toBool());
         QVERIFY(text(result).contains("row: 0, col: 0\nrow: 0, col: 2"));
+    }
+
+    void sendKeysPreservesLegacyTrailingBackslashes() {
+        const auto legacy = agent::sendKeyItems(QStringLiteral(R"keys("a\" TAB "b" ENTER)keys"));
+        QVERIFY(legacy);
+        QCOMPARE(legacy->size(), 4);
+        QCOMPARE(legacy->at(0).value, QStringLiteral("a\\"));
+        QCOMPARE(legacy->at(1).value, QStringLiteral("TAB"));
+        QCOMPARE(legacy->at(2).value, QStringLiteral("b"));
+        const auto doubleBackslash = QStringLiteral(R"keys("path\\" TAB)keys");
+        const auto original = agent::sendKeyItems(doubleBackslash);
+        const auto escaped = agent::sendKeyItems(doubleBackslash, true);
+        QVERIFY(original && escaped);
+        QCOMPARE(original->first().value, QStringLiteral("path\\\\"));
+        QCOMPARE(escaped->first().value, QStringLiteral("path\\"));
+    }
+
+    void sendKeysTextCanContainQuotes() {
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        widget.screenBuffer()->setField(0, 0, 8, false);
+        widget.screenBuffer()->setField(2, 2, 8, false);
+        widget.moveCursor(0, 0);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+        const auto call = [&](const QString &keys) {
+            return handler.callTool(agent::kToolSendKeys, {{"session_id", info.sessionId}, {"keys", keys}});
+        };
+        const auto bad = call(QStringLiteral(R"keys(TAB "never closed)keys"));
+        QVERIFY(bad.value("isError").toBool());
+        QVERIFY(text(bad).contains("Unterminated"));
+        QCOMPARE(widget.screenBuffer()->cursorPosition(), QPoint(0, 0));
+        const auto result = call(QStringLiteral(R"keys("a\"b\\" TAB)keys"));
+        QVERIFY2(!result.value("isError").toBool(), qPrintable(text(result)));
+        const QString typed = QStringLiteral("a\"b\\");
+        for (qsizetype i = 0; i < typed.size(); ++i)
+            QCOMPARE(widget.codePage().toUnicode(widget.screenBuffer()->character(0, i)), typed.at(i));
+        QCOMPARE(widget.screenBuffer()->cursorPosition(), QPoint(2, 2));
     }
 
     void readsUseTheSessionsCodePage() {

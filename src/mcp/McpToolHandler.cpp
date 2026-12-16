@@ -22,6 +22,7 @@
 #include "session/manager.h"
 #include "agent/agent_script_runner.h"
 #include "agent/tool_definitions.h"
+#include "agent/send_key_items.h"
 #include "core/ebcdic.h"
 #include "core/read_text_file.h"
 #include "logger/logger.h"
@@ -37,7 +38,6 @@
 #include <QJsonDocument>
 #include <QPixmap>
 #include <QPointer>
-#include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
 #include <QUuid>
@@ -950,7 +950,6 @@ QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args, const Reque
     return {};
 }
 
-static const QSet<QString> &validKeyNames();
 static QString keyToScriptLine(const QString &key);
 
 QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args, const Request &request) {
@@ -959,24 +958,23 @@ QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args, const Reques
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
 
-    const QString keys = args.value("keys").toString();
-    if (keys.trimmed().isEmpty())
+    const auto escapeQuotes = args.value("escape_quotes");
+    if (!escapeQuotes.isUndefined() && !escapeQuotes.isBool())
+        return makeResult("escape_quotes must be a boolean.", true);
+    const auto items = agent::sendKeyItems(args.value("keys").toString(), escapeQuotes.toBool());
+    if (!items)
+        return makeResult("Unterminated quoted text in keys.", true);
+    if (items->isEmpty())
         return makeResult("No keys provided.", true);
 
     QStringList scriptLines;
-    QString firstKey;
-    QRegularExpression tokenRe("\"([^\"]*)\"|\\S+");
-    auto it = tokenRe.globalMatch(keys);
-    while (it.hasNext()) {
-        auto match = it.next();
-        if (scriptLines.isEmpty() && match.captured(1).isNull())
-            firstKey = match.captured(0).toUpper();
-        if (!match.captured(1).isNull()) {
-            QString text = escapeInterpolatedScriptString(match.captured(1));
-            scriptLines << QString("TYPE \"%1\"").arg(text);
+    const QString firstKey = items->first().literalText ? QString() : items->first().value.toUpper();
+    for (const auto &item : *items) {
+        if (item.literalText) {
+            scriptLines << QString("TYPE \"%1\"").arg(escapeInterpolatedScriptString(item.value));
         } else {
-            const QString key = match.captured(0).toUpper();
-            if (!validKeyNames().contains(key))
+            const QString key = item.value.toUpper();
+            if (!agent::validKeyNames().contains(key))
                 return makeResult("Unknown key: " + key, true);
             scriptLines << keyToScriptLine(key);
         }
@@ -991,25 +989,6 @@ QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args, const Reques
     scriptArgs["script"] = scriptLines.join('\n');
     scriptArgs["session_id"] = args.value("session_id");
     return handleRunScript(scriptArgs, request);
-}
-
-/// Valid key names for send_keys, press_key, and press_keys.
-static const QSet<QString> &validKeyNames() {
-    static const QSet<QString> keys = {
-        // AID keys
-        "ENTER", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9",
-        "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18",
-        "F19", "F20", "F21", "F22", "F23", "F24",
-        "PAGEUP", "PAGEDOWN", "ATTN", "SYSREQ", "HELP", "CLEAR", "PRINT",
-        // Local keys
-        "TAB", "BACKTAB", "BACKSPACE", "DELETE", "INSERT", "HOME", "END",
-        "ESC", "ESCAPE",
-        "FIELDPLUS", "FIELDMINUS", "FIELDEXIT", "DUP",
-        "ERASEINPUT", "ERASEFIELD", "ERASEEOF",
-        // Cursor movement
-        "UP", "DOWN", "LEFT", "RIGHT",
-    };
-    return keys;
 }
 
 /// Arrow keys that map to MOVE CURSOR instead of PRESS.
@@ -1033,9 +1012,9 @@ QJsonObject McpToolHandler::handlePressKey(const QJsonObject &args, const Reques
     QString key = args.value("key").toString().trimmed().toUpper();
     if (key.isEmpty())
         return makeResult("Missing required parameter: key", true);
-    if (!validKeyNames().contains(key))
+    if (!agent::validKeyNames().contains(key))
         return makeResult("Unknown key: " + key + ". Valid keys: " +
-                          QStringList(validKeyNames().values()).join(", "), true);
+                          QStringList(agent::validKeyNames().values()).join(", "), true);
 
     QString lockErr = lockedKeyboardError(widget->keyboardState(), key);
     if (!lockErr.isEmpty())
@@ -1061,9 +1040,9 @@ QJsonObject McpToolHandler::handlePressKeys(const QJsonObject &args, const Reque
         QString key = v.toString().trimmed().toUpper();
         if (key.isEmpty())
             return makeResult("Empty key name in array.", true);
-        if (!validKeyNames().contains(key))
+        if (!agent::validKeyNames().contains(key))
             return makeResult("Unknown key: " + key + ". Valid keys: " +
-                              QStringList(validKeyNames().values()).join(", "), true);
+                              QStringList(agent::validKeyNames().values()).join(", "), true);
         scriptLines << keyToScriptLine(key);
     }
 

@@ -66,6 +66,13 @@ struct ToolCall {
         return obj.value("keys").toString();
     }
 
+    std::optional<bool> escapeKeyQuotes() const {
+        const auto value = QJsonDocument::fromJson(arguments.toUtf8()).object().value("escape_quotes");
+        if (!value.isUndefined() && !value.isBool())
+            return std::nullopt;
+        return value.toBool();
+    }
+
     std::optional<int> row() const { return coordinate(QStringLiteral("row")); }
     std::optional<int> col() const { return coordinate(QStringLiteral("col")); }
 

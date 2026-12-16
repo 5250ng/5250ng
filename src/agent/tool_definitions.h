@@ -264,16 +264,22 @@ inline const QString kToolSendKeysDescription = QStringLiteral(
     "while the keyboard is ERRORLOCKED. "
     "PAGEDOWN shows the next page (5250 Roll Up), PAGEUP the previous page (Roll Down). "
     "Text can be typed by wrapping in quotes, e.g. send_keys with keys='\"hello\" ENTER'. "
+    R"(Write \" to type a double quote. In escaped sequences, double literal backslashes immediately before a quote. )"
+    "Set escape_quotes to true to apply this syntax even when the sequence has a valid legacy interpretation. "
     "This is lighter weight than run_5250script for simple key presses.");
 
 inline QJsonObject toolSendKeysSchema() {
     QJsonObject keysProp;
     keysProp["type"] = "string";
     keysProp["description"] =
-        "Space-separated key names to send, e.g. 'F3' or 'Tab \"mytext\" Enter'";
+        R"(Space-separated keys and quoted text, e.g. Tab "a\"b" Enter. Double literal backslashes immediately before a quote.)";
 
     QJsonObject properties;
     properties["keys"] = keysProp;
+    properties["escape_quotes"] = QJsonObject{
+        {"type", "boolean"}, {"default", false},
+        {"description", "Always use escaped quoting. When false, valid legacy sequences keep their original meaning."},
+    };
 
     QJsonObject schema;
     schema["type"] = "object";
