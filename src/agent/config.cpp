@@ -58,8 +58,7 @@ static const QString kDefaultSystemPrompt = kSystemPromptIntro + QStringLiteral(
 AgentConfig::AgentConfig()
     : m_activeProviderId("openai"),
       m_openaiModel("gpt-4o"),
-      m_anthropicModel("claude-sonnet-4-20250514"),
-      m_systemPrompt(kDefaultSystemPrompt) {
+      m_anthropicModel("claude-sonnet-4-20250514") {
     // Default Anthropic OAuth endpoints
     m_anthropicOAuth.authorizationEndpoint = "https://console.anthropic.com/oauth/authorize";
     m_anthropicOAuth.tokenEndpoint = "https://console.anthropic.com/v1/oauth/token";
@@ -70,6 +69,19 @@ AgentConfig::AgentConfig()
 AgentConfig &AgentConfig::instance() {
     static AgentConfig s;
     return s;
+}
+
+QString AgentConfig::systemPrompt() const {
+    return m_customSystemPrompt.isEmpty() ? kDefaultSystemPrompt : m_customSystemPrompt;
+}
+
+void AgentConfig::setSystemPrompt(const QString &prompt) {
+    if (prompt == kDefaultSystemPrompt || prompt == kLegacyBaseSystemPrompt
+        || prompt == kLegacyDefaultSystemPrompt || prompt.trimmed().isEmpty()) {
+        m_customSystemPrompt.clear();
+    } else {
+        m_customSystemPrompt = prompt;
+    }
 }
 
 static AuthType stringToAuthType(const QString &s) {
@@ -121,9 +133,9 @@ void AgentConfig::load() {
     setResponseTokenLimit(settings.value("responseTokenLimit", 0).toInt());
     m_streamResponses = settings.value("streamResponses", false).toBool();
     m_showPanelForNewSessions = settings.value("showPanelForNewSessions", false).toBool();
-    m_systemPrompt = settings.value("systemPrompt", m_systemPrompt).toString();
-    if (m_systemPrompt == kLegacyBaseSystemPrompt || m_systemPrompt == kLegacyDefaultSystemPrompt)
-        m_systemPrompt = kDefaultSystemPrompt;
+    setSystemPrompt(settings.value("systemPrompt").toString());
+    if (m_customSystemPrompt.isEmpty() && settings.contains("systemPrompt"))
+        settings.remove("systemPrompt");
 
     m_anthropicAuthType = stringToAuthType(settings.value("anthropicAuthType", "apikey").toString());
     m_openaiAuthType = stringToAuthType(settings.value("openaiAuthType", "apikey").toString());
@@ -171,7 +183,10 @@ void AgentConfig::save() {
     settings.setValue("localDetectedApiFlavor", localApiId(m_localProvider.detectedFlavor));
     settings.setValue("responseTokenLimit", m_responseTokenLimit);
     settings.setValue("streamResponses", m_streamResponses);
-    settings.setValue("systemPrompt", m_systemPrompt);
+    if (m_customSystemPrompt.isEmpty())
+        settings.remove("systemPrompt");
+    else
+        settings.setValue("systemPrompt", m_customSystemPrompt);
     settings.setValue("showPanelForNewSessions", m_showPanelForNewSessions);
 
     settings.setValue("anthropicAuthType", authTypeToString(m_anthropicAuthType));
