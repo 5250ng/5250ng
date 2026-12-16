@@ -280,6 +280,7 @@ void ScsPrinter::decode(Result &result) const {
             case 0x06: // Required new line.
             case 0x15: // New line.
             case 0x1e: // Record separator.
+            case 0x33: // Index return (required new line).
                 nextLine(QLatin1Char('\n'), false);
                 break;
             case 0x0c: // Form feed.
@@ -297,6 +298,7 @@ void ScsPrinter::decode(Result &result) const {
                 break;
             case 0x16: // Backspace.
             case 0x1a: // Unit backspace.
+            case 0x36: // Numeric backspace.
                 if (column > 0) --column;
                 break;
             case 0x25: // Line feed.

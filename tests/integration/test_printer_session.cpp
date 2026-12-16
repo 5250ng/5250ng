@@ -138,6 +138,16 @@ class TestPrinterSession : public QObject {
         }
     }
 
+    void scsIndexReturnAndNumericBackspace() {
+        ScsPrinter printer(core::CodePage::ID::CP037);
+        printer.receive(printRecord(QByteArray::fromHex("c133c2366d")));
+        const auto result = printer.receive(printRecord({}));
+        QVERIFY2(result.complete, qPrintable(result.error));
+        QCOMPARE(result.text, QStringLiteral("A\nB"));
+        QCOMPARE(result.underlines.size(), 1);
+        QCOMPARE(result.underlines.first().start, 2);
+    }
+
     void unsupportedOrClearedJobDoesNotBecomeOutput() {
         ScsPrinter printer(core::CodePage::ID::CP037);
         printer.receive(printRecord(QByteArray::fromHex("c103021b45")));
