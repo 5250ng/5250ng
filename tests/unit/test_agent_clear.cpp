@@ -953,7 +953,27 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript->toPlainText().contains("Run this:\n  WRKACTJOB\n  DSPJOB\n  <END> & done"));
     }
 
-    void sendKeysHeaderShowsEachItemAsAnEscapedCodeChip() {
+    void typingToolHeadersShowEscapedCodeChips_data() {
+        QTest::addColumn<QString>("tool");
+        QTest::addColumn<QString>("label");
+        QTest::addColumn<QString>("payload");
+        QTest::addColumn<QStringList>("items");
+
+        QTest::newRow("send_keys") << agent::kToolSendKeys << QStringLiteral("Sending keys")
+            << QStringLiteral("\"CALL <x&'y>\" ENTER TAB") << QStringList{"CALL <x&'y>", "ENTER", "TAB"};
+        QTest::newRow("type_text_command") << agent::kToolTypeText << QStringLiteral("Typing")
+            << QStringLiteral("DCL VAR(&MSG) TYPE(*CHAR) LEN(20)")
+            << QStringList{"DCL VAR(&MSG) TYPE(*CHAR) LEN(20)"};
+        QTest::newRow("type_text_literal_quotes") << agent::kToolTypeText << QStringLiteral("Typing")
+            << QStringLiteral("<tag&\"text\">") << QStringList{"<tag&\"text\">"};
+    }
+
+    void typingToolHeadersShowEscapedCodeChips() {
+        QFETCH(QString, tool);
+        QFETCH(QString, label);
+        QFETCH(QString, payload);
+        QFETCH(QStringList, items);
+
         auto &config = agent::AgentConfig::instance();
         const bool previous = config.autoAcceptToolCalls();
         const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
@@ -965,23 +985,25 @@ class TestAgentClear : public QObject {
         panel.setProvider(&provider);
         panel.setDisplayWidget(&screen);
         panel.setTerminalConnected(true);
-        const QJsonObject args{{"keys", QStringLiteral("\"CALL <x&'y>\" ENTER TAB")}};
-        emit provider.toolCallReceived({"chips", agent::kToolSendKeys,
+        const QJsonObject args{{tool == agent::kToolSendKeys ? "keys" : "text", payload}};
+        emit provider.toolCallReceived({"chips", tool,
             QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)), {}});
         auto *transcript = panel.findChild<QTextBrowser *>();
         QVERIFY(transcript);
         auto *doc = transcript->document();
-        const auto icon = toolHeaderIcon(doc, "Sending keys");
+        const auto icon = toolHeaderIcon(doc, label);
         QVERIFY(!icon.isNull());
         const auto iconFormat = icon.charFormat().toImageFormat();
         QVERIFY(iconFormat.name().startsWith("agent-icon:/keyboard.svg"));
-        QCOMPARE(iconFormat.stringProperty(QTextFormat::ImageAltText), QString("Sending keys"));
+        QCOMPARE(iconFormat.stringProperty(QTextFormat::ImageAltText), label);
         auto *table = icon.currentTable();
         QVERIFY(table);
         const auto header = table->cellAt(0, 0).firstCursorPosition().block();
-        QVERIFY(!header.text().contains("Sending keys"));
-        QVERIFY(!header.text().contains('"'));
-        for (const QString &item : {QString("CALL <x&'y>"), QString("ENTER"), QString("TAB")}) {
+        QString heading = header.text();
+        heading.remove(QChar(0x200b));
+        heading.remove(QChar::ObjectReplacementCharacter);
+        QCOMPARE(heading.simplified(), items.join(QLatin1Char(' ')));
+        for (const auto &item : items) {
             const auto token = doc->find(item, header.position());
             QVERIFY(!token.isNull());
             QCOMPARE(token.block(), header);
