@@ -28,6 +28,7 @@
 #include <QShortcut>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QScopeGuard>
 #include <QStandardPaths>
@@ -578,6 +579,8 @@ class TestAgentClear : public QObject {
         auto *doc = transcript->document();
         const auto request = doc->find("Approval requested");
         QVERIFY(!request.isNull());
+        QVERIFY(request.currentTable());
+        QCOMPARE(request.currentTable()->columns(), 1);
         QVERIFY(!doc->find("Change <object>").isNull());
         const auto details = doc->find("CREATE OBJECT");
         QCOMPARE(details.currentTable(), request.currentTable());
@@ -631,7 +634,10 @@ class TestAgentClear : public QObject {
                 : action == "reject" ? QStringLiteral("Rejected") : comment;
             const auto outcomeCursor = doc->find(outcome);
             QVERIFY(!outcomeCursor.isNull());
-            QCOMPARE(outcomeCursor.currentTable(), doc->find("Approval requested").currentTable());
+            const auto *table = doc->find("Approval requested").currentTable();
+            QVERIFY(table);
+            QCOMPARE(outcomeCursor.currentTable(), table);
+            QCOMPARE(table->columns(), 1);
             QVERIFY(!doc->find("CREATE OBJECT").isNull());
         }
         if (!cancelled) {
@@ -811,6 +817,10 @@ class TestAgentClear : public QObject {
         emit transcript->anchorClicked(copyUrl);
         QCOMPARE(QApplication::clipboard()->text(), script);
 
+        // A collapsed box awaiting approval still shows the script line count.
+        emit transcript->anchorClicked(QUrl("toggle:0"));
+        QVERIFY(transcript->toPlainText().contains("... 2 more lines"));
+        emit transcript->anchorClicked(QUrl("toggle:0"));
         auto *run = findButton(panel, "Run Script");
         QVERIFY(run);
         run->click();
@@ -821,22 +831,26 @@ class TestAgentClear : public QObject {
         QVERIFY(!transcript->toHtml().contains("agent-icon:/copy.svg"));
         QVERIFY(!transcript->toPlainText().contains("Keep exact clipboard text"));
         QVERIFY(!transcript->toPlainText().contains("Completed."));
-        const auto count = transcript->document()->find("... 2 more lines");
-        QVERIFY(!count.isNull());
-        QVERIFY(count.charFormat().anchorHref().isEmpty());
-        QVERIFY(!count.charFormat().fontUnderline());
+        const QRegularExpression durationPattern(R"(\b[0-9]+\s+s\b)");
+        const auto duration = transcript->document()->find(durationPattern);
+        QVERIFY(!duration.isNull());
+        QVERIFY(duration.charFormat().anchorHref().isEmpty());
+        QVERIFY(!duration.charFormat().fontUnderline());
+        const auto finalDuration = duration.selectedText();
+        QVERIFY(!transcript->toPlainText().contains("... 2 more lines"));
 
         auto &theme = ui::themes::ThemeManager::instance();
         theme.loadBuiltinThemes();
         const auto previousTheme = theme.currentThemeName();
         const auto restoreTheme = qScopeGuard([&] { theme.setCurrentTheme(previousTheme); });
         QVERIFY(theme.setCurrentTheme(previousTheme == "dark" ? "light" : "dark"));
-        QVERIFY(transcript->toPlainText().contains("... 2 more lines"));
+        QCOMPARE(transcript->document()->find(durationPattern).selectedText(), finalDuration);
         QVERIFY(!transcript->toPlainText().contains("Keep exact clipboard text"));
         emit transcript->anchorClicked(QUrl("toggle:0"));
         QVERIFY(transcript->toHtml().contains("agent-icon:/collapse.svg"));
         QVERIFY(transcript->toPlainText().contains("Keep exact clipboard text"));
         QVERIFY(!transcript->toPlainText().contains("... 2 more lines"));
+        QCOMPARE(transcript->document()->find(durationPattern).selectedText(), finalDuration);
     }
 
     void collapsedScriptBoxFitsTranscriptWidth() {
@@ -856,14 +870,19 @@ class TestAgentClear : public QObject {
         auto *transcript = panel.findChild<QTextBrowser *>();
         QVERIFY(transcript);
 
-        emit provider.toolCallReceived({"width", agent::kToolRunScript,
-                                        R"({"script":"WAIT 1\nWAIT 1"})", {}});
+        const QString args = R"({"script":"WAIT 1\nWAIT 1"})";
+        emit provider.toolCallReceived({"cancel-before-run", agent::kToolRunScript, args, {}});
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(cancel);
+        cancel->click();
+        QVERIFY(transcript->toPlainText().contains("... 2 more lines"));
+
+        emit provider.toolCallReceived({"width", agent::kToolRunScript, args, {}});
         auto *run = findButton(panel, "Run Script");
         QVERIFY(run);
         run->click();
-        QTRY_COMPARE(provider.results.size(), 1);
-        QVERIFY(provider.results.first().success);
-        QVERIFY(transcript->toPlainText().contains("... 2 more lines"));
+        QTRY_COMPARE(provider.results.size(), 2);
+        QVERIFY(provider.results.last().success);
 
         // The layout can overflow at one width and fit at the next pixel.
         for (int width = 340; width <= 520; ++width) {
@@ -986,9 +1005,17 @@ class TestAgentClear : public QObject {
         QCOMPARE(provider.results.size(), 2);
         QCOMPARE(gap(), before);
 
+        // A regular Markdown link with the same destination can follow the tool box.
+        panel.appendAssistantMessage("| Link |\n| --- |\n| [Later table](toggle:1) |");
+        const auto laterTable = doc->find("Later table");
+        QVERIFY(laterTable.currentTable());
+        QCOMPARE(laterTable.charFormat().anchorHref(), QString("toggle:1"));
         emit transcript->anchorClicked(QUrl("toggle:1"));
+        QCOMPARE(doc->find("PRESS TAB").currentTable(), doc->find("Sending keys: TAB").currentTable());
+        QVERIFY(!doc->find("Later table").isNull());
         QCOMPARE(gap(), before);
         emit transcript->anchorClicked(QUrl("toggle:1"));
+        QVERIFY(doc->find("PRESS TAB").isNull());
         QCOMPARE(gap(), before);
     }
 
@@ -1081,6 +1108,80 @@ class TestAgentClear : public QObject {
         QVERIFY(provider.results.first().output.contains("cancelled"));
         QTest::qWait(50);
         QCOMPARE(provider.results.size(), 1);
+    }
+
+    void runningScriptDurationUpdatesInPlaceAndFreezesOnCancel() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        panel.resize(420, 350);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *doc = transcript->document();
+        panel.appendAssistantMessage("Select this earlier reply.");
+        for (int i = 0; i < 30; ++i)
+            panel.appendAssistantMessage("Earlier transcript text.");
+
+        emit provider.toolCallReceived({"timed", agent::kToolRunScript,
+                                        R"({"script":"WAIT 30000"})", {}});
+        const auto toolTable = [doc] {
+            return doc->find("Executing 5250script").currentTable();
+        };
+        const auto durationText = [&] {
+            const auto *table = toolTable();
+            if (!table || table->columns() < 3)
+                return QString();
+            const auto cell = table->cellAt(0, 1);
+            auto text = cell.firstCursorPosition();
+            text.setPosition(cell.lastCursorPosition().position(), QTextCursor::KeepAnchor);
+            return text.selectedText().simplified();
+        };
+        QVERIFY(toolTable());
+        QCOMPARE(toolTable()->columns(), 3); // Title, copy, toggle.
+
+        auto *run = findButton(panel, "Run Script");
+        auto *cancel = findButton(panel, "Cancel");
+        QVERIFY(run && cancel);
+        run->click();
+        QVERIFY(toolTable());
+        QCOMPARE(toolTable()->columns(), 4);
+        QCOMPARE(durationText(), QString("0 s"));
+        QVERIFY(transcript->toHtml().contains("agent-icon:/copy.svg"));
+
+        transcript->setTextCursor(doc->find("Select this earlier reply."));
+        cancel->setFocus();
+        QTRY_VERIFY(cancel->hasFocus());
+        auto *scrollBar = transcript->verticalScrollBar();
+        QVERIFY(scrollBar->maximum() > 17);
+        scrollBar->setValue(17);
+        const QRegularExpression nonzero(R"(^[1-9][0-9]* s$)");
+        QTRY_VERIFY(nonzero.match(durationText()).hasMatch());
+        QCOMPARE(scrollBar->value(), 17);
+        QCOMPARE(transcript->textCursor().selectedText(), QString("Select this earlier reply."));
+        QVERIFY(cancel->hasFocus());
+        QVERIFY(doc->find("WAIT").currentTable() == toolTable());
+
+        cancel->click();
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(!provider.results.first().success);
+        QVERIFY(toolTable());
+        QCOMPARE(toolTable()->columns(), 3);
+        QVERIFY(transcript->toHtml().contains("agent-icon:/expand.svg"));
+        const auto finalDuration = durationText();
+        QVERIFY(nonzero.match(finalDuration).hasMatch());
+        QTest::qWait(1100);
+        QCOMPARE(durationText(), finalDuration);
     }
 
     void disconnectedTerminalRejectsScripts() {

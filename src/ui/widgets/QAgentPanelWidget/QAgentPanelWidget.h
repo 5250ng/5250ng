@@ -18,6 +18,7 @@
 
 #include "agent/provider.h"
 #include "agent/tool_call.h"
+#include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
@@ -33,6 +34,7 @@
 #include <optional>
 
 class QShortcut;
+class QTextTable;
 
 namespace agent {
 class AgentScriptRunner;
@@ -183,6 +185,8 @@ class QAgentPanelWidget : public QWidget {
         QString outcome;
         QString approvalSummary;
         ToolBoxState state = ToolBoxState::Pending;
+        QElapsedTimer runTimer;
+        std::optional<qint64> durationSeconds;
     };
     QMap<int, CollapsibleBlock> m_collapsibleBlocks;
     QMap<QString, QString> m_copyableContent;
@@ -192,6 +196,7 @@ class QAgentPanelWidget : public QWidget {
         int blockId;
     };
     std::optional<ActiveToolBox> m_activeToolBox;
+    QTimer *m_toolDurationTimer;
     int appendCollapsibleBlock(const QString &title, const QString &content,
                                bool highlightScript = false, bool collapsed = true,
                                const QString &approvalSummary = {});
@@ -201,7 +206,10 @@ class QAgentPanelWidget : public QWidget {
     QString transcriptIcon(const QString &name, const QString &color, const QString &description) const;
     QString registerCopyLink(const QString &text);
     void onAnchorClicked(const QUrl &url);
+    QTextTable *findCollapsibleTable(int blockId) const;
     void replaceCollapsibleBlock(int blockId);
+    void updateToolDuration();
+    static QString toolDurationText(qint64 seconds);
     QString buildCollapsibleHtml(int blockId) const;
 };
 

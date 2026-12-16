@@ -264,6 +264,11 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
                     .arg(labelColor, dots));
         }
     });
+    m_toolDurationTimer = new QTimer(this);
+    m_toolDurationTimer->setInterval(1000);
+    m_toolDurationTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_toolDurationTimer, &QTimer::timeout, this, &QAgentPanelWidget::updateToolDuration);
+
     connect(&ui::themes::ThemeManager::instance(), &ui::themes::ThemeManager::themeChanged,
             this, &QAgentPanelWidget::rebuildTranscript);
 }
@@ -794,8 +799,13 @@ bool QAgentPanelWidget::finishToolBox(const QString &toolCallId, bool success, c
     if (!m_activeToolBox || m_activeToolBox->callId != toolCallId)
         return false;
     const auto active = std::exchange(m_activeToolBox, std::nullopt);
+    m_toolDurationTimer->stop();
     auto block = m_collapsibleBlocks.find(active->blockId);
     if (block != m_collapsibleBlocks.end()) {
+        if (block->runTimer.isValid()) {
+            block->durationSeconds = block->runTimer.elapsed() / 1000;
+            block->runTimer.invalidate();
+        }
         block->outcome = outcome;
         block->state = success ? ToolBoxState::Succeeded : ToolBoxState::Failed;
         block->collapsed = true;
@@ -847,6 +857,35 @@ QString QAgentPanelWidget::transcriptIcon(const QString &name, const QString &co
 // Collapsible blocks
 // ---------------------------------------------------------------------------
 
+QString QAgentPanelWidget::toolDurationText(qint64 seconds) {
+    return seconds < 60 ? tr("%1 s").arg(seconds)
+                        : tr("%1 min %2 s").arg(seconds / 60).arg(seconds % 60);
+}
+
+void QAgentPanelWidget::updateToolDuration() {
+    if (!m_activeToolBox)
+        return;
+    const auto block = m_collapsibleBlocks.constFind(m_activeToolBox->blockId);
+    if (block == m_collapsibleBlocks.cend() || !block->runTimer.isValid())
+        return;
+    auto *table = findCollapsibleTable(m_activeToolBox->blockId);
+    if (!table)
+        return;
+
+    // Edit just the counter to preserve the rest of the table and its links.
+    const auto cell = table->cellAt(0, 1);
+    auto cursor = cell.lastCursorPosition();
+    const auto format = cursor.charFormat();
+    cursor.setPosition(cell.firstCursorPosition().position(), QTextCursor::KeepAnchor);
+    // Qt's HTML importer turns spaces in <nobr> into non-breaking spaces.
+    const auto text = toolDurationText(block->runTimer.elapsed() / 1000)
+                          .replace(QLatin1Char(' '), QChar::Nbsp);
+    if (cursor.selectedText() == text)
+        return;
+    const auto scroll = preserveTranscriptScroll(m_chatHistory);
+    cursor.insertText(text, format);
+}
+
 QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
     auto it = m_collapsibleBlocks.find(blockId);
     if (it == m_collapsibleBlocks.end()) return {};
@@ -879,37 +918,50 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         const auto toggle = block.collapsed ? transcriptIcon("expand", transcriptText, tr("Expand script"))
                                             : transcriptIcon("collapse", transcriptText, tr("Collapse script"));
         const bool hasScript = block.highlightScript && !block.content.isEmpty();
-        QString headerControl;
-        if (hasScript && block.collapsed) {
-            const QColor background(codeBg), foreground(codeText);
-            const QColor muted = QColor::fromRgbF(
-                (background.redF() + foreground.redF()) / 2,
-                (background.greenF() + foreground.greenF()) / 2,
-                (background.blueF() + foreground.blueF()) / 2);
+        QString headerControls;
+        int columns = 1;
+        QString detail;
+        if (block.runTimer.isValid()) {
+            detail = toolDurationText(block.runTimer.elapsed() / 1000);
+        } else if (block.durationSeconds) {
+            detail = toolDurationText(*block.durationSeconds);
+        } else if (hasScript && block.collapsed) {
             QString normalized = block.content;
             normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
             normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
             const auto lines = normalized.count(QLatin1Char('\n')) +
                 (normalized.endsWith(QLatin1Char('\n')) ? 0 : 1);
+            detail = lines == 1 ? tr("... 1 more line") : tr("... %1 more lines").arg(lines);
+        }
+        if (!detail.isEmpty()) {
+            const QColor background(codeBg), foreground(codeText);
+            const QColor muted = QColor::fromRgbF(
+                (background.redF() + foreground.redF()) / 2,
+                (background.greenF() + foreground.greenF()) / 2,
+                (background.blueF() + foreground.blueF()) / 2);
             // Qt grows a fixed-width cell to fit its unbreakable text. Leave
             // only the title column flexible to avoid rounding the table wider than the viewport.
-            headerControl = QStringLiteral(
+            headerControls = QStringLiteral(
                 "<td width='1' align='right'><nobr><span style='color:%1; font-size:11px;'>%2</span></nobr></td>")
-                .arg(muted.name(), (lines == 1 ? tr("... 1 more line") : tr("... %1 more lines").arg(lines)).toHtmlEscaped());
-        } else if (hasScript) {
-            headerControl = QStringLiteral("<td width='28' align='right'><a href='%1'>%2</a></td>")
-                .arg(block.copyUrl, transcriptIcon("copy", transcriptText, tr("Copy script")));
+                .arg(muted.name(), detail.toHtmlEscaped());
+            ++columns;
+        }
+        if (hasScript) {
+            if (!block.collapsed) {
+                headerControls += QStringLiteral("<td width='28' align='right'><a href='%1'>%2</a></td>")
+                    .arg(block.copyUrl, transcriptIcon("copy", transcriptText, tr("Copy script")));
+                ++columns;
+            }
+            headerControls += QStringLiteral("<td width='28' align='right'><a href='toggle:%1'>%2</a></td>")
+                .arg(QString::number(blockId), toggle);
+            ++columns;
         }
         const QString header = QStringLiteral(
             "<table width='100%' cellpadding='6' cellspacing='0' bgcolor='%1'>"
             "<tr><td style='border-left:3px solid %2;'>"
             "<a name='agent-block-%3' style='color:%4;'><b>%5</b></a></td>%6</tr>")
             .arg(codeBg, bar, QString::number(blockId), transcriptText, block.title.toHtmlEscaped(),
-                 hasScript ? headerControl +
-                     QStringLiteral("<td width='28' align='right'><a href='toggle:%1'>%2</a></td>")
-                         .arg(QString::number(blockId), toggle)
-                     : QString());
-        const int columns = hasScript ? 3 : 1;
+                 headerControls);
         const QString row = QStringLiteral("<tr><td colspan='%1' style='border-left:3px solid %2;'>%3</td></tr>");
         const QString summary = approval
             ? row.arg(QString::number(columns), bar,
@@ -942,7 +994,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
     return QStringLiteral(
         "<table width='100%' cellpadding='6' cellspacing='0'>"
         "<tr><td style='background-color:%1; border-left: 3px solid %2;'>"
-        "<a href='toggle:%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
+        "<a name='agent-block-%3' href='toggle:%3' style='color:%2; text-decoration:none; font-weight:bold;'>"
         "%4 %5</a> &nbsp; <a href='%8' style='color:%2;'>Copy</a><br/>"
         "<span style='color:%6; font-family:monospace; font-size:12px; white-space:pre-wrap;'>%7</span>"
         "</td></tr></table>")
@@ -974,41 +1026,39 @@ int QAgentPanelWidget::appendCollapsibleBlock(const QString &title, const QStrin
     return blockId;
 }
 
-void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
-    // Find the anchor in the document, locate its enclosing table, and
-    // replace the entire table with the new collapsed/expanded HTML.
-    QTextDocument *doc = m_chatHistory->document();
-    const QString anchorTarget = QStringLiteral("toggle:%1").arg(blockId);
+QTextTable *QAgentPanelWidget::findCollapsibleTable(int blockId) const {
+    const auto *doc = m_chatHistory->document();
     const QString anchorName = QStringLiteral("agent-block-%1").arg(blockId);
 
-    QTextBlock textBlock = doc->begin();
-    while (textBlock.isValid()) {
-        for (auto fragIt = textBlock.begin(); !fragIt.atEnd(); ++fragIt) {
-            QTextFragment fragment = fragIt.fragment();
-            const auto format = fragment.charFormat();
-            if (format.anchorHref() == anchorTarget || format.anchorNames().contains(anchorName)) {
-                QTextCursor cursor(textBlock);
-                QTextTable *table = cursor.currentTable();
-                if (!table) { textBlock = textBlock.next(); continue; }
-
-                // Select the full table content
-                QTextCursor start = table->firstCursorPosition();
-                QTextCursor end = table->lastCursorPosition();
-
-                // Expand selection to cover the table frame itself:
-                // move one position before the table start and one after the end
-                cursor.setPosition(start.position() - 1);
-                const auto precedingFormat = cursor.blockFormat();
-                cursor.setPosition(end.position() + 1, QTextCursor::KeepAnchor);
-                cursor.removeSelectedText();
-                // Removing the table also merges the preceding separator block.
-                cursor.setBlockFormat(precedingFormat);
-                cursor.insertHtml(buildCollapsibleHtml(blockId));
-                return;
+    // In particular, a running tool box is usually near the end of the document.
+    for (auto block = doc->lastBlock(); block.isValid(); block = block.previous()) {
+        for (auto fragment = block.begin(); !fragment.atEnd(); ++fragment) {
+            const auto format = fragment.fragment().charFormat();
+            if (format.anchorNames().contains(anchorName)) {
+                if (auto *table = QTextCursor(block).currentTable())
+                    return table;
             }
         }
-        textBlock = textBlock.next();
     }
+    return nullptr;
+}
+
+void QAgentPanelWidget::replaceCollapsibleBlock(int blockId) {
+    auto *table = findCollapsibleTable(blockId);
+    if (!table)
+        return;
+
+    const auto start = table->firstCursorPosition();
+    const auto end = table->lastCursorPosition();
+    QTextCursor cursor(start);
+    // Include the table frame itself in the selection.
+    cursor.setPosition(start.position() - 1);
+    const auto precedingFormat = cursor.blockFormat();
+    cursor.setPosition(end.position() + 1, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    // Removing the table also merges the preceding separator block.
+    cursor.setBlockFormat(precedingFormat);
+    cursor.insertHtml(buildCollapsibleHtml(blockId));
 }
 
 void QAgentPanelWidget::onAnchorClicked(const QUrl &url) {
@@ -1312,7 +1362,10 @@ void QAgentPanelWidget::onRunScriptClicked() {
 
     if (m_activeToolBox && m_activeToolBox->callId == m_pendingToolCall->call.id) {
         const auto scroll = preserveTranscriptScroll(m_chatHistory);
-        m_collapsibleBlocks[m_activeToolBox->blockId].state = ToolBoxState::Running;
+        auto &block = m_collapsibleBlocks[m_activeToolBox->blockId];
+        block.state = ToolBoxState::Running;
+        block.runTimer.start();
+        m_toolDurationTimer->start();
         replaceCollapsibleBlock(m_activeToolBox->blockId);
     }
 
