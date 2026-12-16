@@ -76,6 +76,7 @@ class TestAgentToolEscaping : public QObject {
     void cleanup();
 
     void typeTextIsTypedLiterally();
+    void hostLockedInputFailsTheTool();
     void inputBecomingErrorLockedFailsTheScript_data();
     void inputBecomingErrorLockedFailsTheScript();
     void recoversFromOperatorError_data();
@@ -203,6 +204,15 @@ void TestAgentToolEscaping::typeTextIsTypedLiterally() {
     const agent::ToolResult r = runTool(agent::kToolTypeText, {{"text", text}});
     QVERIFY2(r.success, qPrintable(r.output));
     QCOMPARE(fieldText(), text);
+}
+
+void TestAgentToolEscaping::hostLockedInputFailsTheTool() {
+    m_screen->setKeyboardState(KeyboardState::Locked);
+    const auto result = runTool(agent::kToolTypeText, {{"text", "READY"}});
+    QVERIFY(!result.success);
+    QVERIFY(result.output.contains("locked by the host"));
+    QVERIFY(result.output.contains("Input was not sent"));
+    QVERIFY(fieldText().isEmpty());
 }
 
 void TestAgentToolEscaping::inputBecomingErrorLockedFailsTheScript_data() {
