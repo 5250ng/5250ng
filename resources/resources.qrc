@@ -4,5 +4,10 @@
         <file>icons/agent-copy.svg</file>
         <file>icons/agent-collapse.svg</file>
         <file>icons/agent-expand.svg</file>
+        <file>icons/agent-keyboard.svg</file>
+        <file>icons/agent-mouse.svg</file>
+        <file>icons/agent-script.svg</file>
+        <file>icons/agent-generate.svg</file>
+        <file>icons/agent-wait.svg</file>
     </qresource>
 </RCC>

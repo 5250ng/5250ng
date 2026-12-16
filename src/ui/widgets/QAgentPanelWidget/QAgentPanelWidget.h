@@ -175,13 +175,20 @@ class QAgentPanelWidget : public QWidget {
 
     enum class ToolBoxState { Pending, Running, Succeeded, Failed };
 
+    struct ToolHeader {
+        QString icon;
+        QString label;
+        QStringList chips;
+    };
+
     // Collapsible transcript blocks
     struct CollapsibleBlock {
-        QString title;       // e.g. "Script generation output"
+        QString title;
+        ToolHeader header;
         QString content;
         QString copyUrl;
-        bool collapsed;
-        bool highlightScript;
+        bool collapsed = true;
+        bool highlightScript = false;
         QString outcome;
         QString approvalSummary;
         ToolBoxState state = ToolBoxState::Pending;
@@ -197,9 +204,7 @@ class QAgentPanelWidget : public QWidget {
     };
     std::optional<ActiveToolBox> m_activeToolBox;
     QTimer *m_toolDurationTimer;
-    int appendCollapsibleBlock(const QString &title, const QString &content,
-                               bool highlightScript = false, bool collapsed = true,
-                               const QString &approvalSummary = {});
+    int appendCollapsibleBlock(CollapsibleBlock block);
     bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome);
     void cancelToolBox(const QString &reason);
     QUrl transcriptIconResource(const QString &name, const QString &color) const;
