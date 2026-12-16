@@ -19,6 +19,7 @@
 #include "core/codepage.h"
 
 #include <QByteArray>
+#include <QList>
 #include <QString>
 
 namespace core::printing {
@@ -27,12 +28,18 @@ namespace core::printing {
 // SCS orders can be divided across print records and are decoded at job end.
 class ScsPrinter {
   public:
+    struct Underline {
+        qsizetype start;
+        qsizetype length;
+    };
+
     struct Result {
         uint8_t opcode = 0;
         QString text;
         QString error;
         bool complete = false;
         bool terminated = false;
+        QList<Underline> underlines = {};
     };
 
     explicit ScsPrinter(CodePage::ID codePage, const QByteArray &dbcsEncoding = {});
@@ -42,7 +49,7 @@ class ScsPrinter {
     static bool supportsDbcs(const QByteArray &encoding);
 
   private:
-    QString decode(QString *error) const;
+    void decode(Result &result) const;
 
     CodePage m_codePage;
     QByteArray m_dbcsEncoding;

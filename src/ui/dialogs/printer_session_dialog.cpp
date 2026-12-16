@@ -47,7 +47,7 @@ namespace {
 
 using State = tn5250::client::TN5250Client::ConnectionState;
 
-bool paintText(QPagedPaintDevice &device, int resolution, const QString &text) {
+bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::ScsPrinter::Result &job) {
     QPainter painter(&device);
     if (!painter.isActive())
         return false;
@@ -55,10 +55,15 @@ bool paintText(QPagedPaintDevice &device, int resolution, const QString &text) {
     font.setPointSize(10);
     painter.setFont(font);
     const QFontMetricsF metrics(painter.font(), &device);
+    // Some fonts report a subpixel stroke at PDF resolution.
+    const qreal underlineWidth = qMax(metrics.lineWidth(), qreal(resolution) / 144);
+    const qreal underlineOffset = qMax(metrics.underlinePos(), underlineWidth);
     const QSize area = device.pageLayout().paintRectPixels(resolution).size();
     const int linesPerPage = qMax(1, qFloor(area.height() / metrics.lineSpacing()));
     bool firstPage = true;
-    QStringList pages = text.split(QLatin1Char('\f'));
+    QStringList pages = job.text.split(QLatin1Char('\f'));
+    qsizetype offset = 0;
+    qsizetype underline = 0;
     if (pages.size() > 1 && pages.last().isEmpty())
         pages.removeLast();
     for (const QString &page : pages) {
@@ -74,7 +79,18 @@ bool paintText(QPagedPaintDevice &device, int resolution, const QString &text) {
             painter.save();
             if (width > area.width())
                 painter.scale(area.width() / width, 1);
-            painter.drawText(QPointF(0, metrics.ascent() + pageLine * metrics.lineSpacing()), lines[i]);
+            const qreal baseline = metrics.ascent() + pageLine * metrics.lineSpacing();
+            painter.drawText(QPointF(0, baseline), lines[i]);
+            while (underline < job.underlines.size() && job.underlines.at(underline).start < offset + lines[i].size()) {
+                const auto &range = job.underlines.at(underline++);
+                const auto start = range.start - offset;
+                const qreal left = metrics.horizontalAdvance(lines[i].left(start));
+                const qreal right = metrics.horizontalAdvance(lines[i].left(start + range.length));
+                const auto position = baseline + underlineOffset;
+                painter.fillRect(QRectF(left, position - underlineWidth / 2, right - left, underlineWidth),
+                                 painter.pen().color());
+            }
+            offset += lines[i].size() + 1;
             painter.restore();
         }
     }
@@ -310,7 +326,7 @@ void PrinterSessionDialog::receive(const QByteArray &record) {
     }
     QString error = result.error;
     if (result.complete) {
-        error = writeJob(result.text);
+        error = writeJob(result);
         if (error.isEmpty())
             m_status->setText(tr("Completed print jobs: %1").arg(++m_jobsPrinted));
     }
@@ -320,10 +336,10 @@ void PrinterSessionDialog::receive(const QByteArray &record) {
         m_client.sendRawData(core::printing::ScsPrinter::response(result.opcode, error.isEmpty()));
 }
 
-QString PrinterSessionDialog::writeJob(const QString &text) {
+QString PrinterSessionDialog::writeJob(const core::printing::ScsPrinter::Result &job) {
     if (m_output == Output::Printer) {
         m_printer->setDocName(tr("TN5250 Host Print Job"));
-        return paintText(*m_printer, m_printer->resolution(), text)
+        return paintText(*m_printer, m_printer->resolution(), job)
             ? QString() : tr("The system printer could not complete the job.");
     }
 
@@ -344,9 +360,9 @@ QString PrinterSessionDialog::writeJob(const QString &text) {
         pdf.setTitle(tr("TN5250 Host Print Job"));
         pdf.setResolution(96);
         pdf.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout::Millimeter);
-        written = paintText(pdf, pdf.resolution(), text);
+        written = paintText(pdf, pdf.resolution(), job);
     } else {
-        const auto utf8 = text.toUtf8();
+        const auto utf8 = job.text.toUtf8();
         written = file.write(utf8) == utf8.size();
     }
     if (!written || !file.flush() || file.error() != QFileDevice::NoError || !file.commit())
