@@ -213,6 +213,7 @@ class QAgentPanelWidget : public QWidget {
     bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome);
     void cancelToolBox(const QString &reason);
     void appendFailedToolBox(const QString &toolName, const QString &error);
+    static QString toolDisplayName(const QString &toolName);
     QUrl transcriptIconResource(const QString &name, const QString &color) const;
     QString transcriptIcon(const QString &name, const QString &color, const QString &description) const;
     QString registerCopyLink(const QString &text);
