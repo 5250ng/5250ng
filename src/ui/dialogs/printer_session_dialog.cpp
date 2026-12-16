@@ -39,6 +39,7 @@
 #include <QSpinBox>
 #include <QUuid>
 #include <QVBoxLayout>
+#include <QtEndian>
 #include <QtMath>
 
 namespace ui::dialogs {
@@ -323,7 +324,21 @@ void PrinterSessionDialog::stop() {
     m_client.disconnectFromHost();
 }
 
-void PrinterSessionDialog::receive(const QByteArray &record) {
+void PrinterSessionDialog::receive(const QByteArray &block) {
+    for (qsizetype offset = 0; m_job && offset < block.size();) {
+        const qsizetype remaining = block.size() - offset;
+        const qsizetype length = remaining >= 2 ? qFromBigEndian<quint16>(block.constData() + offset) : 0;
+        if (length < 6 || length > remaining) {
+            // Let the record parser report and discard an interrupted job.
+            receiveRecord(block.sliced(offset));
+            return;
+        }
+        receiveRecord(block.sliced(offset, length));
+        offset += length;
+    }
+}
+
+void PrinterSessionDialog::receiveRecord(const QByteArray &record) {
     if (!m_job)
         return;
     if (!m_confirmed) {

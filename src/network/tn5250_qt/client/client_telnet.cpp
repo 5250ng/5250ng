@@ -111,7 +111,7 @@ void TN5250Client::flushRecord() {
     if (m_recordBuffer.isEmpty()) {
         return;
     }
-    const QByteArray record = telnet::repairGdsRecordLength(m_recordBuffer);
+    const QByteArray record = isPrinterTerminal() ? m_recordBuffer : telnet::repairGdsRecordLength(m_recordBuffer);
     if (record != m_recordBuffer) {
         logger::Logger::instance()->warning(
             QStringLiteral("[TN5250->Client]: GDS record length disagrees with IAC EOR, "

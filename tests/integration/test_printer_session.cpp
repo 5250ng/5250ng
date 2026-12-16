@@ -267,20 +267,23 @@ class TestPrinterSession : public QObject {
         QTest::addColumn<int>("startupRetry");
         QTest::addColumn<bool>("checkFixedPitch");
         QTest::addColumn<bool>("checkFullPage");
-        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0 << false << false;
-        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false << false;
-        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false << 0 << false << false;
+        QTest::addColumn<bool>("batchRecords");
+        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0 << false << false << false;
+        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false << false << false;
+        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false << 0 << false << false << false;
         if (ScsPrinter::supportsDbcs("ibm-930"))
-            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false << false << 0 << false << false;
+            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false << false << 0 << false << false << false;
 #ifdef Q_OS_LINUX
-        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true << false << 0 << false << false;
-        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true << false << 0 << false << false;
+        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true << false << 0 << false << false << false;
+        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true << false << 0 << false << false << false;
 #endif
-        QTest::newRow("i901-reduced-function") << 0 << QStringLiteral("*.txt") << false << false << false << true << 0 << false << false;
-        QTest::newRow("device-name-retry") << 0 << QStringLiteral("*.txt") << false << false << false << false << 1 << false << false;
-        QTest::newRow("device-refused") << 0 << QStringLiteral("*.txt") << false << false << false << false << 2 << false << false;
-        QTest::newRow("pdf-fixed-column-pitch") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << true << false;
-        QTest::newRow("pdf-full-page") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false << true;
+        QTest::newRow("i901-reduced-function") << 0 << QStringLiteral("*.txt") << false << false << false << true << 0 << false << false << false;
+        QTest::newRow("device-name-retry") << 0 << QStringLiteral("*.txt") << false << false << false << false << 1 << false << false << false;
+        QTest::newRow("device-refused") << 0 << QStringLiteral("*.txt") << false << false << false << false << 2 << false << false << false;
+        QTest::newRow("pdf-fixed-column-pitch") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << true << false << false;
+        QTest::newRow("pdf-full-page") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false << true << false;
+        QTest::newRow("batched-records") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0
+                                         << false << false << true;
     }
 
     void printerSessionWritesOnlyAfterHostCompletesTheJob() {
@@ -293,6 +296,7 @@ class TestPrinterSession : public QObject {
         QFETCH(int, startupRetry);
         QFETCH(bool, checkFixedPitch);
         QFETCH(bool, checkFullPage);
+        QFETCH(bool, batchRecords);
         const auto extractor = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
         if (checkFixedPitch && extractor.isEmpty())
             QSKIP("PDF bounding-box extraction requires pdftotext.");
@@ -360,7 +364,15 @@ class TestPrinterSession : public QObject {
         }
         if (reducedPrinterFunction)
             confirmation[19] = char(0xf1);
-        sendRecord(peer, confirmation);
+        if (batchRecords) {
+            auto first = printRecord(QByteArray(1, char(0xc1)));
+            auto last = printRecord(QByteArray(1, char(0xc2)));
+            first[7] = char(0x10);
+            last[7] = char(0x08);
+            sendRecord(peer, confirmation + first + last);
+        } else {
+            sendRecord(peer, confirmation);
+        }
         QTRY_VERIFY(status->text().endsWith(QStringLiteral("PCPRINTER")));
         QCOMPARE(status->text().contains("reduced printer function"), reducedPrinterFunction);
 
@@ -380,9 +392,11 @@ class TestPrinterSession : public QObject {
             const auto lines = static_cast<int>(height / metrics.lineSpacing());
             payload = QByteArray::fromHex("c115").repeated(lines) + '\x0c';
         }
-        sendRecord(peer, printRecord(payload));
+        if (!batchRecords)
+            sendRecord(peer, printRecord(payload));
+        const int expectedBeforeFinal = batchRecords ? 2 : 1;
         const auto ack = QByteArray::fromHex("000a12a0010204000001ffef");
-        QTRY_COMPARE(readPeer().count(ack), 1);
+        QTRY_COMPARE(readPeer().count(ack), expectedBeforeFinal);
         const QDir outputDirectory(directory.path());
         QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
 
@@ -415,7 +429,7 @@ class TestPrinterSession : public QObject {
             peer->disconnectFromHost();
             QTRY_COMPARE(start->text(), QStringLiteral("Connect"));
         } else {
-            QTRY_COMPARE(readPeer().count(ack), 2);
+            QTRY_COMPARE(readPeer().count(ack), expectedBeforeFinal + 1);
         }
         const auto files = outputDirectory.entryList({extension}, QDir::Files);
         QCOMPARE(files.size(), 1);
@@ -423,7 +437,8 @@ class TestPrinterSession : public QObject {
         QVERIFY(handle.open(QIODevice::ReadOnly));
         const auto content = handle.readAll();
         if (format == 0)
-            QCOMPARE(content, doubleByte ? QStringLiteral("日本\n").toUtf8() : QByteArray("HELLO\n"));
+            QCOMPARE(content, batchRecords ? QByteArray("AB")
+                : doubleByte ? QStringLiteral("日本\n").toUtf8() : QByteArray("HELLO\n"));
         else
             QVERIFY(content.startsWith("%PDF-"));
         if (checkFullPage) {
