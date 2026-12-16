@@ -142,6 +142,23 @@ class TestMcpSessionCodePage : public QObject {
         QVERIFY2(!accepted.value("isError").toBool(), qPrintable(text(accepted)));
     }
 
+    void findTextReturnsOverlappingMatches() {
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        const auto cells = widget.codePage().fromUnicode(QStringLiteral("ABABA"));
+        for (qsizetype column = 0; column < cells.size(); ++column)
+            widget.screenBuffer()->writeChar(0, column, uint8_t(cells.at(column)), {});
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+        const auto result = handler.callTool(agent::kToolFindText, {{"session_id", info.sessionId}, {"text", "aba"}});
+        QVERIFY(!result.value("isError").toBool());
+        QVERIFY(text(result).contains("row: 0, col: 0\nrow: 0, col: 2"));
+    }
+
     void readsUseTheSessionsCodePage() {
         // The active tab is on CP037; this session is on CP273, where bytes
         // 4A 5A C0 are A, U and a with umlaut (CP037: cent, !, left brace;

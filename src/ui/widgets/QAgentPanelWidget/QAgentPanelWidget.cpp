@@ -2439,7 +2439,7 @@ void QAgentPanelWidget::onFindTextToolCall(const agent::ToolCall &call) {
             int col = 0;
             while ((col = line.indexOf(text, col, Qt::CaseInsensitive)) != -1) {
                 matches << QString("row: %1, col: %2").arg(r).arg(col);
-                col += text.length();
+                ++col;
             }
         }
         if (matches.isEmpty()) {

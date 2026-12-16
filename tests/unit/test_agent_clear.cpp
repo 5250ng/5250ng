@@ -1580,6 +1580,22 @@ class TestAgentClear : public QObject {
         }
     }
 
+    void findTextReturnsOverlappingMatches() {
+        ui::widgets::Q5250ScreenWidget terminal;
+        terminal.setScreenSize(24, 80);
+        const auto text = terminal.codePage().fromUnicode(QStringLiteral("ABABA"));
+        for (qsizetype column = 0; column < text.size(); ++column)
+            terminal.screenBuffer()->writeChar(0, column, uint8_t(text.at(column)), {});
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&terminal);
+        emit provider.toolCallReceived({"find", agent::kToolFindText, R"({"text":"aba"})", {}});
+        QCOMPARE(provider.results.size(), 1);
+        QVERIFY(provider.results.first().success);
+        QCOMPARE(provider.results.first().output, QStringLiteral("row: 0, col: 0\nrow: 0, col: 2"));
+    }
+
     void requiredCoordinatesRejectMalformedArgumentsAndAcceptZero() {
         auto &config = agent::AgentConfig::instance();
         const bool previous = config.autoAcceptToolCalls();
