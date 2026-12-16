@@ -839,6 +839,41 @@ class TestAgentClear : public QObject {
         QVERIFY(!transcript->toPlainText().contains("... 2 more lines"));
     }
 
+    void collapsedScriptBoxFitsTranscriptWidth() {
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        panel.resize(360, 300);
+        panel.show();
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+
+        emit provider.toolCallReceived({"width", agent::kToolRunScript,
+                                        R"({"script":"WAIT 1\nWAIT 1"})", {}});
+        auto *run = findButton(panel, "Run Script");
+        QVERIFY(run);
+        run->click();
+        QTRY_COMPARE(provider.results.size(), 1);
+        QVERIFY(provider.results.first().success);
+        QVERIFY(transcript->toPlainText().contains("... 2 more lines"));
+
+        // The layout can overflow at one width and fit at the next pixel.
+        for (int width = 340; width <= 520; ++width) {
+            panel.resize(width, 300);
+            QCoreApplication::processEvents();
+            const auto context = QString("Panel width %1").arg(width);
+            QVERIFY2(transcript->horizontalScrollBar()->maximum() == 0, qPrintable(context));
+        }
+    }
+
     void scriptBoxCollapsesWhenApprovalEndsOnDisconnect() {
         auto &config = agent::AgentConfig::instance();
         const bool previous = config.autoAcceptToolCalls();

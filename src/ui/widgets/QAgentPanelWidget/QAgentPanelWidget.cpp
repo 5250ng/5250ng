@@ -891,8 +891,10 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
             normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
             const auto lines = normalized.count(QLatin1Char('\n')) +
                 (normalized.endsWith(QLatin1Char('\n')) ? 0 : 1);
+            // Qt grows a fixed-width cell to fit its unbreakable text. Leave
+            // only the title column flexible to avoid rounding the table wider than the viewport.
             headerControl = QStringLiteral(
-                "<td align='right'><nobr><span style='color:%1; font-size:11px;'>%2</span></nobr></td>")
+                "<td width='1' align='right'><nobr><span style='color:%1; font-size:11px;'>%2</span></nobr></td>")
                 .arg(muted.name(), (lines == 1 ? tr("... 1 more line") : tr("... %1 more lines").arg(lines)).toHtmlEscaped());
         } else if (hasScript) {
             headerControl = QStringLiteral("<td width='28' align='right'><a href='%1'>%2</a></td>")
