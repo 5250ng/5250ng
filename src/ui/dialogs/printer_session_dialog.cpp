@@ -84,7 +84,9 @@ bool paintText(QPagedPaintDevice &device, int resolution, const QString &text) {
 } // namespace
 
 PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &defaults, QWidget *parent)
-    : QDialog(parent), m_client(this), m_startupTimer(this) {
+    : QDialog(parent), m_client(this), m_startupTimer(this), m_profileHost(defaults.hostname().trimmed()),
+      m_profilePort(defaults.port()), m_profileCaFile(defaults.tlsCaCertificateFile()),
+      m_profileClientCert(defaults.tlsClientCertificateFile()), m_profileClientKey(defaults.tlsClientKeyFile()) {
     setWindowTitle(tr("TN5250 Printer Session"));
     setAttribute(Qt::WA_DeleteOnClose);
 
@@ -244,7 +246,14 @@ void PrinterSessionDialog::start() {
     m_client.setCodePage(codePage);
     m_client.setPrinterIgcFeature(m_model->currentData(Qt::UserRole + 1).toByteArray());
     m_client.setTerminalType(encoding.isEmpty() ? QStringLiteral("IBM-3812-1") : QStringLiteral("IBM-5553-B01"));
-    m_client.connectToHost(host, static_cast<quint16>(m_port->value()), m_tls->isChecked());
+    const auto port = static_cast<quint16>(m_port->value());
+    const bool useTls = m_tls->isChecked();
+    const bool sameEndpoint = useTls && host.compare(m_profileHost, Qt::CaseInsensitive) == 0
+        && port == m_profilePort;
+    m_client.setTlsCaCertificateFile(sameEndpoint ? m_profileCaFile : QString());
+    m_client.setTlsClientCertificate(sameEndpoint ? m_profileClientCert : QString(),
+                                     sameEndpoint ? m_profileClientKey : QString());
+    m_client.connectToHost(host, port, useTls);
 }
 
 void PrinterSessionDialog::stop() {
