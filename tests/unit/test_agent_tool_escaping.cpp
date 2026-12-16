@@ -88,6 +88,7 @@ class TestAgentToolEscaping : public QObject {
     void creationApprovalCannotOverwriteAnExistingFile();
     void danglingFileDestinationIsRefused();
     void scriptPreviewPreservesWhitespace();
+    void runScriptRequiresAStatement();
     void scriptPreviewKeepsReadableTokenColors();
     void keyboardCanCopyExactScriptText();
     void writeFileWithoutContentIsRefused();
@@ -455,6 +456,14 @@ void TestAgentToolEscaping::danglingFileDestinationIsRefused() {
     QVERIFY(m_provider->results.first().output.contains("unresolved symbolic link"));
     QVERIFY(!QFileInfo::exists(absentTarget));
 #endif
+}
+
+void TestAgentToolEscaping::runScriptRequiresAStatement() {
+    const auto rejected = runTool(agent::kToolRunScript, {{"script", "# comment only\n  "}});
+    QVERIFY(!rejected.success);
+    QVERIFY(rejected.output.contains("at least one statement"));
+    const auto accepted = runTool(agent::kToolRunScript, {{"script", "# comment\nWAIT 1"}});
+    QVERIFY2(accepted.success, qPrintable(accepted.output));
 }
 
 void TestAgentToolEscaping::scriptPreviewPreservesWhitespace() {
