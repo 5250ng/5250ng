@@ -1452,7 +1452,9 @@ void QAgentPanelWidget::onRequestApprovalToolCall(const agent::ToolCall &call) {
 
     m_pendingToolCall = PendingToolCall{call};
     CollapsibleBlock box;
-    box.title = tr("Approval requested");
+    box.header = {QStringLiteral("approval"), tr("Approval requested"), {}};
+    box.title = summary.simplified();
+    box.compactTitle = true;
     box.content = details;
     box.collapsed = false;
     box.approvalSummary = summary;
