@@ -693,7 +693,10 @@ void QAgentPanelWidget::appendUserMessage(const QString &text) {
         QString bgColor   = tm.color("agent.user.background", "#2a2d3a");
         QString textColor = tm.color("agent.user.text", "#e0e0e0");
 
-        QString escaped = text.toHtmlEscaped().replace('\n', QStringLiteral("<br/>"));
+        QString normalized = text;
+        normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+        normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+        const QString escaped = normalized.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
 
         // Right-aligned outer table, inner message cell is 80% width
         QString html = QStringLiteral(
@@ -701,7 +704,8 @@ void QAgentPanelWidget::appendUserMessage(const QString &text) {
             "<tr><td width='17%'></td>"
             "<td width='83%'>"
             "<table width='100%' cellpadding='8' cellspacing='0'>"
-            "<tr><td style='background-color:%1; color:%2; text-align:justify;'>%3"
+            "<tr><td style='background-color:%1; color:%2;'>"
+            "<span style='white-space:pre-wrap;'>%3</span>"
             "</td></tr></table>"
             "</td></tr></table>")
             .arg(bgColor, textColor, escaped);

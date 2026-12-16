@@ -853,6 +853,14 @@ class TestAgentClear : public QObject {
         QCOMPARE(transcript->document()->find(durationPattern).selectedText(), finalDuration);
     }
 
+    void userMessagesPreserveLineBreaksAndIndentation() {
+        ui::widgets::QAgentPanelWidget panel;
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        panel.appendUserMessage(QStringLiteral("Run this:\r\n  WRKACTJOB\r  DSPJOB\n  <END> & done"));
+        QVERIFY(transcript->toPlainText().contains("Run this:\n  WRKACTJOB\n  DSPJOB\n  <END> & done"));
+    }
+
     void collapsedScriptBoxFitsTranscriptWidth() {
         auto &config = agent::AgentConfig::instance();
         const bool previous = config.autoAcceptToolCalls();
