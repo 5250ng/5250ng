@@ -57,8 +57,10 @@ void MainWindow::onOpenSettings() {
         // an edit made elsewhere
         QVector<bool> snapshotCurrent;
         for (Session *session : m_sessions)
-            snapshotCurrent << (savedProfileJson(session) == session->profileSnapshot);
+            snapshotCurrent << (session->displayWidget && savedProfileJson(session) == session->profileSnapshot);
         for (int i = 0; i < m_sessions.size(); ++i) {
+            if (!m_sessions[i]->displayWidget)
+                continue;
             applyThemeToSession(m_sessions[i], id);
             persistThemeChoice(m_sessions[i], snapshotCurrent[i]);
         }

@@ -19,7 +19,7 @@
 #include "core/printing/scs_printer.h"
 #include "network/tn5250_qt/client/client.h"
 
-#include <QDialog>
+#include <QWidget>
 #include <QTimer>
 
 #include <memory>
@@ -28,30 +28,34 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QListWidget;
+class QPlainTextEdit;
 class QPrinter;
 class QPushButton;
 class QSpinBox;
 
 namespace session { class SessionConfig; }
 
-namespace ui::dialogs {
+namespace ui::widgets {
 
-class PrinterSessionDialog : public QDialog {
+class PrinterSessionWidget : public QWidget {
     Q_OBJECT
 
   public:
-    explicit PrinterSessionDialog(const session::SessionConfig &defaults, QWidget *parent = nullptr);
-    ~PrinterSessionDialog() override;
+    explicit PrinterSessionWidget(const session::SessionConfig &defaults, QWidget *parent = nullptr);
+    ~PrinterSessionWidget() override;
+    bool hasConnection() const { return bool(m_job); }
+    void stop();
 
   private:
-    enum class Output { Text, Pdf, Printer };
+    enum class Output { Text, Pdf, Printer, Preview };
 
     void start();
-    void stop();
     void receive(const QByteArray &block);
     void receiveRecord(const QByteArray &record);
     void setJobStatus(const QString &status);
     void reportInterruptedJob();
+    void showJob(const QString &text);
     QString writeJob(const core::printing::ScsPrinter::Result &job);
 
     tn5250::client::TN5250Client m_client;
@@ -67,7 +71,9 @@ class PrinterSessionDialog : public QDialog {
     bool m_jobFailed = false;
     QString m_startupRejection;
     int m_jobsPrinted = 0;
-    Output m_output = Output::Text;
+    quint64 m_jobNumber = 0;
+    qsizetype m_retainedTextUnits = 0;
+    Output m_output = Output::Preview;
     QString m_outputDirectory;
 
     QWidget *m_fields;
@@ -81,7 +87,9 @@ class PrinterSessionDialog : public QDialog {
     QLineEdit *m_directory;
     QLabel *m_status;
     QLabel *m_jobStatus;
+    QListWidget *m_jobs;
+    QPlainTextEdit *m_preview;
     QPushButton *m_start;
 };
 
-} // namespace ui::dialogs
+} // namespace ui::widgets

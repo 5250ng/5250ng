@@ -17,6 +17,7 @@
 #include "../main_window.h"
 #include "mcp/McpServer.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include "ui/widgets/printer_session_widget.h"
 #include <QCoreApplication>
 #include <QMetaMethod>
 
@@ -25,6 +26,8 @@ void MainWindow::onCloseTabRequested(int index) {
         return;
     }
     Session *s = m_sessions[index];
+    if (auto *printer = qobject_cast<ui::widgets::PrinterSessionWidget *>(s->container))
+        printer->stop();
     // Notify MCP registry if this is an MCP-controlled session being closed by the user
     if (s->mcpControlled && !s->mcpSessionId.isEmpty() && m_mcpServer && s != m_closingForReconnect) {
         m_mcpServer->onSessionClosed(s->mcpSessionId);

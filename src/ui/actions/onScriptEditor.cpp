@@ -18,6 +18,7 @@
 #include "ui/dialogs/script_editor_window.h"
 #include "ui/quit_confirmation.h"
 #include "ui/window_geometry.h"
+#include "ui/widgets/printer_session_widget.h"
 #include <QCloseEvent>
 #include <QtUiStyle/StyledMessageBox.h>
 
@@ -52,6 +53,11 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     // no connection to lose.
     int connected = 0;
     for (const Session *s : std::as_const(m_sessions)) {
+        if (auto *printer = qobject_cast<ui::widgets::PrinterSessionWidget *>(s->container)) {
+            if (printer->hasConnection())
+                ++connected;
+            continue;
+        }
         if (!s->connectionStatus || s->config.isReplay())
             continue;
         const auto state = s->connectionStatus->state();

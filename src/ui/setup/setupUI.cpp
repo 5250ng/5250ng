@@ -206,3 +206,15 @@ void MainWindow::setupUI() {
 
     updateEmptyState();
 }
+
+void MainWindow::addTabCloseButton(int index, QWidget *page) {
+    auto *button = new QPushButton(QStringLiteral("✕"), m_tabWidget->tabBar());
+    button->setFlat(true);
+    const int size = qMax(16, qRound(16 * devicePixelRatioF()));
+    button->setFixedSize(size, size);
+    button->setToolTip(tr("Close"));
+    m_tabWidget->tabBar()->setTabButton(index, QTabBar::RightSide, button);
+    connect(button, &QPushButton::clicked, this, [this, page] {
+        onCloseTabRequested(m_tabWidget->indexOf(page));
+    });
+}

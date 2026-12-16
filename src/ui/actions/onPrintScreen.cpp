@@ -15,7 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "ui/main_window.h"
-#include "ui/dialogs/printer_session_dialog.h"
+#include "ui/widgets/printer_session_widget.h"
 
 #include <QPainter>
 #include <QPrintDialog>
@@ -56,6 +56,13 @@ void MainWindow::onPrintScreen() {
 }
 
 void MainWindow::onNewPrinterSession() {
-    auto *dialog = new ui::dialogs::PrinterSessionDialog(m_currentSession, this);
-    dialog->show();
+    auto *printer = new ui::widgets::PrinterSessionWidget(m_currentSession, m_tabWidget);
+    auto *session = new Session{};
+    session->container = printer;
+    session->config = m_currentSession;
+    m_sessions.append(session);
+    const int index = m_tabWidget->addTab(printer, tr("Printer"));
+    addTabCloseButton(index, printer);
+    m_tabWidget->setCurrentIndex(index);
+    updateEmptyState();
 }

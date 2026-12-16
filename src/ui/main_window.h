@@ -191,6 +191,7 @@ class MainWindow : public MainWindowBase {
     void cancelPcapReplayLoad();
     void refreshAgentProviders();
     void setActiveSession(int index);
+    void addTabCloseButton(int index, QWidget *page);
     void openContextMenuForTab(const QPoint &pos);
 
     struct Session {

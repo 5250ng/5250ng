@@ -16,7 +16,7 @@
 
 #include "core/printing/scs_printer.h"
 #include "session/config.h"
-#include "ui/dialogs/printer_session_dialog.h"
+#include "ui/widgets/printer_session_widget.h"
 
 #include <QBuffer>
 #include <QComboBox>
@@ -27,7 +27,9 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPdfWriter>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -286,14 +288,11 @@ class TestPrinterSession : public QObject {
         config.setTlsCaCertificateFile(directory.filePath("ca.pem"));
         config.setTlsClientCertificateFile(directory.filePath("client.pem"));
         config.setTlsClientKeyFile(directory.filePath("client.key"));
-        ui::dialogs::PrinterSessionDialog dialog(config);
-        dialog.setAttribute(Qt::WA_DeleteOnClose, false);
-        auto *client = dialog.findChild<tn5250::client::TN5250Client *>();
-        auto *start = dialog.findChild<QPushButton *>("printerConnect");
-        auto *folder = dialog.findChild<QLineEdit *>("printerDirectory");
-        auto *port = dialog.findChild<QSpinBox *>("printerPort");
-        QVERIFY(client && start && folder && port);
-        folder->setText(directory.path());
+        ui::widgets::PrinterSessionWidget printer(config);
+        auto *client = printer.findChild<tn5250::client::TN5250Client *>();
+        auto *start = printer.findChild<QPushButton *>("printerConnect");
+        auto *port = printer.findChild<QSpinBox *>("printerPort");
+        QVERIFY(client && start && port);
         start->click();
         QCOMPARE(client->tlsCaCertificateFile(), config.tlsCaCertificateFile());
         QCOMPARE(client->tlsClientCertificateFile(), config.tlsClientCertificateFile());
@@ -324,6 +323,8 @@ class TestPrinterSession : public QObject {
         QTest::addColumn<bool>("checkFullPage");
         QTest::addColumn<bool>("batchRecords");
         QTest::addColumn<int>("jobErrorAtEof");
+        QTest::newRow("preview") << -1 << QString() << false << false << false << false << 0 << false << false << false << 0;
+        QTest::newRow("preview-at-eof") << -1 << QString() << false << true << false << false << 0 << false << false << false << 0;
         QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0 << false << false << false << 0;
         QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false << false << false << 0;
         QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false << 0 << false << false << false << 0;
@@ -374,26 +375,36 @@ class TestPrinterSession : public QObject {
         session::SessionConfig config;
         config.setHostname(QStringLiteral("127.0.0.1"));
         config.setPort(host.serverPort());
-        ui::dialogs::PrinterSessionDialog dialog(config);
-        dialog.setAttribute(Qt::WA_DeleteOnClose, false);
-        auto *start = dialog.findChild<QPushButton *>("printerConnect");
-        auto *output = dialog.findChild<QComboBox *>("printerOutput");
-        auto *model = dialog.findChild<QComboBox *>("printerModel");
-        auto *folder = dialog.findChild<QLineEdit *>("printerDirectory");
-        auto *status = dialog.findChild<QLabel *>("printerStatus");
-        auto *jobStatus = dialog.findChild<QLabel *>("printerJobStatus");
-        QVERIFY(start && output && model && folder && status && jobStatus);
-        start->click();
-        QCOMPARE(status->text(), QStringLiteral("Choose a writable output folder."));
-        output->setCurrentIndex(format);
+        const bool previewOnly = format == -1;
+        if (previewOnly)
+            config.setAssociatedPrinter(QStringLiteral("PCPRINTER"));
+        ui::widgets::PrinterSessionWidget printer(config);
+        auto *start = printer.findChild<QPushButton *>("printerConnect");
+        auto *output = printer.findChild<QComboBox *>("printerOutput");
+        auto *model = printer.findChild<QComboBox *>("printerModel");
+        auto *folder = printer.findChild<QLineEdit *>("printerDirectory");
+        auto *status = printer.findChild<QLabel *>("printerStatus");
+        auto *jobStatus = printer.findChild<QLabel *>("printerJobStatus");
+        auto *jobs = printer.findChild<QListWidget *>("printerJobs");
+        auto *preview = printer.findChild<QPlainTextEdit *>("printerJobPreview");
+        QVERIFY(start && output && model && folder && status && jobStatus && jobs && preview);
+        QVERIFY(preview->isReadOnly());
+        if (previewOnly) {
+            QCOMPARE(output->currentText(), QStringLiteral("Preview only"));
+            QVERIFY(!folder->isEnabled());
+        } else {
+            output->setCurrentIndex(format);
+            start->click();
+            QCOMPARE(status->text(), QStringLiteral("Choose a writable output folder."));
+            folder->setText(directory.path());
+        }
         if (doubleByte) {
             const int japanese = model->findData(QByteArray("ibm-930"));
             QVERIFY(japanese >= 0);
             model->setCurrentIndex(japanese);
         }
-        folder->setText(directory.path());
         if (startupRetry) {
-            auto *device = dialog.findChild<QLineEdit *>("printerDeviceName");
+            auto *device = printer.findChild<QLineEdit *>("printerDeviceName");
             QVERIFY(device);
             device->setText("PRINTER");
         }
@@ -409,6 +420,8 @@ class TestPrinterSession : public QObject {
         QTRY_VERIFY(readPeer().contains(doubleByte ? "IBM-5553-B01" : "IBM-3812-1"));
         QVERIFY(received.contains("IBMTRANSFORM\x01" "0"));
         QVERIFY(received.contains("IBMSENDCONFREC\x01YES"));
+        if (previewOnly)
+            QVERIFY(received.contains("DEVNAME\x01PCPRINTER"));
         QVERIFY(!received.contains("KBDTYPE"));
         if (doubleByte)
             QVERIFY(received.contains("IBMIGCFEAT\x01" "2424J0"));
@@ -469,6 +482,7 @@ class TestPrinterSession : public QObject {
         const int expectedBeforeFinal = batchRecords ? 2 : 1;
         const auto ack = QByteArray::fromHex("000a12a0010204000001ffef");
         QTRY_COMPARE(readPeer().count(ack), expectedBeforeFinal);
+        QCOMPARE(jobs->count(), 0);
         const QDir outputDirectory(directory.path());
         QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
 
@@ -488,6 +502,7 @@ class TestPrinterSession : public QObject {
             sendRecord(peer, printRecord(QByteArray(1, '\0')));
             QTRY_VERIFY(readPeer().contains(ScsPrinter::response(1, false) + QByteArray::fromHex("ffef")));
             QCOMPARE(received.count(ack), 1);
+            QCOMPARE(jobs->count(), 0);
             QVERIFY(jobStatus->text().contains("Could not save"));
             QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
             return;
@@ -533,14 +548,48 @@ class TestPrinterSession : public QObject {
         } else {
             QTRY_COMPARE(readPeer().count(ack), expectedBeforeFinal + 1);
         }
+        QCOMPARE(jobs->count(), 1);
+        const auto expected = batchRecords ? QStringLiteral("AB")
+            : doubleByte ? QStringLiteral("日本\n") : QStringLiteral("HELLO\n");
+        if (!checkFullPage && !checkFixedPitch)
+            QCOMPARE(preview->toPlainText(), expected);
+        if (previewOnly) {
+            QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
+            if (!closeAfterFinalRecord) {
+                sendRecord(peer, printRecord(QByteArray::fromHex("c1")));
+                sendRecord(peer, printRecord({}));
+                QTRY_COMPARE(readPeer().count(ack), 4);
+                QCOMPARE(preview->toPlainText(), QStringLiteral("A"));
+                jobs->setCurrentRow(1);
+                QCOMPARE(preview->toPlainText(), expected);
+
+                sendRecord(peer, printRecord(QByteArray::fromHex("c2")));
+                sendRecord(peer, printRecord({}));
+                QTRY_COMPARE(readPeer().count(ack), 6);
+                QCOMPARE(jobs->count(), 3);
+                QCOMPARE(preview->toPlainText(), expected);
+                for (int i = 0; i < 100; ++i) {
+                    sendRecord(peer, printRecord(QByteArray::fromHex("c4")));
+                    sendRecord(peer, printRecord({}));
+                }
+                QTRY_COMPARE(readPeer().count(ack), 206);
+                QCOMPARE(jobs->count(), 100);
+                jobs->setCurrentRow(0);
+                QCOMPARE(preview->toPlainText(), QStringLiteral("D"));
+                start->click();
+                QCOMPARE(status->text(), QStringLiteral("Disconnected"));
+                QCOMPARE(jobs->count(), 100);
+                QCOMPARE(preview->toPlainText(), QStringLiteral("D"));
+            }
+            return;
+        }
         const auto files = outputDirectory.entryList({extension}, QDir::Files);
         QCOMPARE(files.size(), 1);
         QFile handle(outputDirectory.filePath(files.first()));
         QVERIFY(handle.open(QIODevice::ReadOnly));
         const auto content = handle.readAll();
         if (format == 0)
-            QCOMPARE(content, batchRecords ? QByteArray("AB")
-                : doubleByte ? QStringLiteral("日本\n").toUtf8() : QByteArray("HELLO\n"));
+            QCOMPARE(content, expected.toUtf8());
         else
             QVERIFY(content.startsWith("%PDF-"));
         if (checkFullPage) {
