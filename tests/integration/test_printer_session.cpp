@@ -25,11 +25,16 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <QtTest/QtTest>
+#ifdef Q_OS_LINUX
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 using core::printing::ScsPrinter;
 
@@ -137,11 +142,16 @@ class TestPrinterSession : public QObject {
         QTest::addColumn<QString>("extension");
         QTest::addColumn<bool>("doubleByte");
         QTest::addColumn<bool>("closeAfterFinalRecord");
-        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false;
-        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false;
-        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true;
+        QTest::addColumn<bool>("forceWriteFailure");
+        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false;
+        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false;
+        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false;
         if (ScsPrinter::supportsDbcs("ibm-930"))
-            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false;
+            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false;
+#ifdef Q_OS_LINUX
+        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true;
+        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true;
+#endif
     }
 
     void printerSessionWritesOnlyAfterHostCompletesTheJob() {
@@ -149,6 +159,7 @@ class TestPrinterSession : public QObject {
         QFETCH(QString, extension);
         QFETCH(bool, doubleByte);
         QFETCH(bool, closeAfterFinalRecord);
+        QFETCH(bool, forceWriteFailure);
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         QTcpServer host;
@@ -200,6 +211,30 @@ class TestPrinterSession : public QObject {
         QTRY_COMPARE(readPeer().count(ack), 1);
         const QDir outputDirectory(directory.path());
         QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
+
+#ifdef Q_OS_LINUX
+        if (forceWriteFailure) {
+            struct rlimit original;
+            QVERIFY(getrlimit(RLIMIT_FSIZE, &original) == 0);
+            const auto prior = std::signal(SIGXFSZ, SIG_IGN);
+            QVERIFY(prior != SIG_ERR);
+            const auto restore = qScopeGuard([&] {
+                setrlimit(RLIMIT_FSIZE, &original);
+                std::signal(SIGXFSZ, prior);
+            });
+            struct rlimit limited = original;
+            limited.rlim_cur = 3;
+            QVERIFY(setrlimit(RLIMIT_FSIZE, &limited) == 0);
+            sendRecord(peer, printRecord(QByteArray(1, '\0')));
+            QTRY_VERIFY(readPeer().contains(ScsPrinter::response(1, false) + QByteArray::fromHex("ffef")));
+            QCOMPARE(received.count(ack), 1);
+            QVERIFY(status->text().contains("Could not save"));
+            QVERIFY(outputDirectory.entryList(QDir::Files).isEmpty());
+            return;
+        }
+#else
+        Q_UNUSED(forceWriteFailure);
+#endif
 
         sendRecord(peer, printRecord(QByteArray(1, '\0')));
         if (closeAfterFinalRecord) {
