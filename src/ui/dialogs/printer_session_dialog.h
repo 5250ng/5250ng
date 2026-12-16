@@ -56,6 +56,7 @@ class PrinterSessionDialog : public QDialog {
     std::unique_ptr<QPrinter> m_printer;
     QTimer m_startupTimer;
     bool m_confirmed = false;
+    QString m_startupRejection;
     int m_jobsPrinted = 0;
     Output m_output = Output::Text;
     QString m_outputDirectory;

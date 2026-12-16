@@ -144,16 +144,19 @@ class TestPrinterSession : public QObject {
         QTest::addColumn<bool>("closeAfterFinalRecord");
         QTest::addColumn<bool>("forceWriteFailure");
         QTest::addColumn<bool>("reducedPrinterFunction");
-        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false;
-        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false;
-        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false;
+        QTest::addColumn<int>("startupRetry");
+        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0;
+        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0;
+        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false << 0;
         if (ScsPrinter::supportsDbcs("ibm-930"))
-            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false << false;
+            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false << false << 0;
 #ifdef Q_OS_LINUX
-        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true << false;
-        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true << false;
+        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true << false << 0;
+        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true << false << 0;
 #endif
-        QTest::newRow("i901-reduced-function") << 0 << QStringLiteral("*.txt") << false << false << false << true;
+        QTest::newRow("i901-reduced-function") << 0 << QStringLiteral("*.txt") << false << false << false << true << 0;
+        QTest::newRow("device-name-retry") << 0 << QStringLiteral("*.txt") << false << false << false << false << 1;
+        QTest::newRow("device-refused") << 0 << QStringLiteral("*.txt") << false << false << false << false << 2;
     }
 
     void printerSessionWritesOnlyAfterHostCompletesTheJob() {
@@ -163,6 +166,7 @@ class TestPrinterSession : public QObject {
         QFETCH(bool, closeAfterFinalRecord);
         QFETCH(bool, forceWriteFailure);
         QFETCH(bool, reducedPrinterFunction);
+        QFETCH(int, startupRetry);
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         QTcpServer host;
@@ -187,6 +191,11 @@ class TestPrinterSession : public QObject {
             model->setCurrentIndex(japanese);
         }
         folder->setText(directory.path());
+        if (startupRetry) {
+            auto *device = dialog.findChild<QLineEdit *>("printerDeviceName");
+            QVERIFY(device);
+            device->setText("PRINTER");
+        }
         start->click();
         QTRY_VERIFY(host.hasPendingConnections());
         auto *peer = host.nextPendingConnection();
@@ -206,6 +215,20 @@ class TestPrinterSession : public QObject {
         QByteArray confirmation = QByteArray::fromHex(
             "004912a090000560060020c0003d0000c9f9f0f2e3c1d9c7c5e34040"
             "d7c3d7d9c9d5e3c5d940") + QByteArray(35, '\0');
+        if (startupRetry) {
+            auto refused = confirmation;
+            refused.replace(16, 4, QByteArray::fromHex("f8f9f0f2"));
+            sendRecord(peer, refused);
+            if (startupRetry == 1) {
+                peer->write(QByteArray::fromHex("fffa270103") + "DEVNAME" + QByteArray::fromHex("fff0"));
+                QTRY_VERIFY(readPeer().contains("DEVNAME\x01PRINTER1"));
+            } else {
+                peer->disconnectFromHost();
+                QTRY_COMPARE(start->text(), QStringLiteral("Connect"));
+                QVERIFY(status->text().contains("declined the printer session (8902)"));
+                return;
+            }
+        }
         if (reducedPrinterFunction)
             confirmation[19] = char(0xf1);
         sendRecord(peer, confirmation);
