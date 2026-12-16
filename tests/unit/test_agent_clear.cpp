@@ -250,6 +250,41 @@ class TestAgentClear : public QObject {
         }
     }
 
+    void actionButtonUsesReadableThemeColors() {
+        auto &theme = ui::themes::ThemeManager::instance();
+        theme.loadBuiltinThemes();
+        const auto previous = theme.currentThemeName();
+        const auto restore = qScopeGuard([&] { theme.setCurrentTheme(previous); });
+        ui::widgets::QAgentPanelWidget panel;
+        auto *action = findButton(panel, "Run Script");
+        QVERIFY(action);
+        const QRegularExpression colors(R"(background-color: (#[a-f0-9]{6}); color: (#[a-f0-9]{6});)");
+        for (const QString &name : {QString("dark"), QString("light"), QString("highcontrast")}) {
+            QVERIFY(theme.setCurrentTheme(name));
+            const auto style = action->styleSheet();
+            auto matches = colors.globalMatch(style);
+            QVERIFY(matches.hasNext());
+            const auto enabled = matches.next();
+            QCOMPARE(enabled.captured(1), theme.color("agent.tool.success"));
+            QVERIFY(ui::themes::contrastRatio(QColor(enabled.captured(2)), QColor(enabled.captured(1))) >= 4.5);
+            QVERIFY(matches.hasNext());
+            const auto disabled = matches.next();
+            QCOMPARE(QColor(disabled.captured(1)), QApplication::palette().color(QPalette::Disabled, QPalette::Button));
+            QVERIFY(ui::themes::contrastRatio(QColor(disabled.captured(2)), QColor(disabled.captured(1))) >= 4.5);
+            action->resize(action->sizeHint());
+            for (const bool active : {true, false}) {
+                action->setEnabled(active);
+                QImage painted(action->size(), QImage::Format_RGB32);
+                action->render(&painted);
+                const auto expected = active ? enabled : disabled;
+                const auto background = painted.pixelColor(8, painted.height() / 2);
+                QCOMPARE(background, QColor(expected.captured(1)));
+                QVERIFY(ui::themes::contrastRatio(QColor(expected.captured(2)), background) >= 4.5);
+            }
+            QCOMPARE(action->font().weight(), QFont::Normal);
+        }
+    }
+
     void inputHistoryRestoresDraftsAndPreservesMultilineEditing() {
         ui::widgets::QAgentPanelWidget panel;
         FakeProvider provider;
