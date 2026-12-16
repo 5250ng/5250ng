@@ -20,8 +20,13 @@
 #include <QApplication>
 #include <QFile>
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+#ifdef Q_OS_LINUX
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 class TestMcpWriteFile : public QObject {
     Q_OBJECT
@@ -32,6 +37,7 @@ class TestMcpWriteFile : public QObject {
     void testMissingContentLeavesFileUntouched_data();
     void testMissingContentLeavesFileUntouched();
     void testEmptyContentTruncates();
+    void testStorageFailurePreservesExistingFile();
     void testReadFilePreservesTextEncodingAndLineEndings();
     void testReadFileRejectsMalformedAndBinaryInputs();
 
@@ -112,6 +118,38 @@ void TestMcpWriteFile::testEmptyContentTruncates() {
 
     QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
     QCOMPARE(readAll(path), QByteArray());
+}
+
+void TestMcpWriteFile::testStorageFailurePreservesExistingFile() {
+#ifdef Q_OS_LINUX
+    const QString path = m_dir->filePath("target.txt");
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(kOriginal), kOriginal.size());
+    }
+    QJsonObject result;
+    {
+        struct rlimit original;
+        QVERIFY(getrlimit(RLIMIT_FSIZE, &original) == 0);
+        const auto signalHandler = std::signal(SIGXFSZ, SIG_IGN);
+        QVERIFY(signalHandler != SIG_ERR);
+        const auto restore = qScopeGuard([&] {
+            setrlimit(RLIMIT_FSIZE, &original);
+            std::signal(SIGXFSZ, signalHandler);
+        });
+        struct rlimit limited = original;
+        limited.rlim_cur = 3;
+        QVERIFY(setrlimit(RLIMIT_FSIZE, &limited) == 0);
+        result = m_handler->callTool(agent::kToolWriteFile,
+                                    {{"path", path}, {"content", "replacement bytes"}});
+    }
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY(resultText(result).contains("file"));
+    QCOMPARE(readAll(path), kOriginal);
+#else
+    QSKIP("This test injects a Linux file size limit to force a partial write.");
+#endif
 }
 
 void TestMcpWriteFile::testReadFilePreservesTextEncodingAndLineEndings() {
