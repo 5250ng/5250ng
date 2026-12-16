@@ -47,6 +47,8 @@ void MainWindow::setupKeypadBar(QMenu *viewMenu) {
     auto addKey = [this, &hiddenKeys](MappedAction key, const QString &label, QMenu *menu) {
         const QString name = core::KeyboardMapping::actionName(key);
         auto *action = m_keypadBar->addAction(label, this, [this, key] {
+            if (key == MappedAction::Print && m_displayWidget && m_displayWidget->requestLocalPrint(true))
+                return;
             if (keypadAcceptsInput(key))
                 m_displayWidget->dispatchMappedAction(key);
         });
@@ -99,6 +101,8 @@ bool MainWindow::keypadAcceptsInput(core::MappedAction action) const {
     if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size())
         return false;
     const auto *session = m_sessions[m_activeIndex];
+    if (action == core::MappedAction::Print && session->displayWidget->requestLocalPrint(false))
+        return true;
     using State = tn5250::client::TN5250Client::ConnectionState;
     return session->connectionStatus->state() == State::Connected &&
            !session->config.isReplay() && !session->displayWidget->isReadOnly() &&

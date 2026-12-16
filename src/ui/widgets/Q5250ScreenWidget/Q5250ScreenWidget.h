@@ -213,6 +213,7 @@ class Q5250ScreenWidget : public QWidget {
     // Returns whether the tab handles Print locally. The handler opens the
     // dialog only when activate is true.
     void setLocalPrintHandler(std::function<bool(bool activate)> handler);
+    bool requestLocalPrint(bool activate) const;
 
   public slots:
     void updateScreen();

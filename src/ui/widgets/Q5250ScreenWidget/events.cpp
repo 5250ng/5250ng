@@ -40,9 +40,13 @@ void Q5250ScreenWidget::setLocalPrintHandler(std::function<bool(bool)> handler) 
     m_localPrintHandler = std::move(handler);
 }
 
+bool Q5250ScreenWidget::requestLocalPrint(bool activate) const {
+    return m_localPrintHandler && m_localPrintHandler(activate);
+}
+
 bool Q5250ScreenWidget::handleLocalPrint(const QKeyEvent &event, core::MappedAction action) const {
-    return action == core::MappedAction::Print && event.spontaneous() && m_localPrintHandler &&
-        m_localPrintHandler(event.type() != QEvent::ShortcutOverride && !event.isAutoRepeat());
+    return action == core::MappedAction::Print && event.spontaneous()
+        && requestLocalPrint(event.type() != QEvent::ShortcutOverride && !event.isAutoRepeat());
 }
 
 bool Q5250ScreenWidget::event(QEvent *ev) {
