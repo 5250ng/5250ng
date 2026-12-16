@@ -103,6 +103,8 @@ void MainWindow::onEditKeyboardMapping() {
 void MainWindow::onVirtualKeyboardAction(core::MappedAction action) {
     if (m_displayWidget) {
         m_displayWidget->setFocus();
+        if (action == core::MappedAction::Print && m_displayWidget->requestLocalPrint(true))
+            return;
         // Same rules as typed keys: no input in read-only sessions, and no
         // second AID while the host still has the keyboard locked
         if (!m_displayWidget->acceptsInput(action))

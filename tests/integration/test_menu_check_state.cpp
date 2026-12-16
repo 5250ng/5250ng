@@ -510,12 +510,13 @@ class TestMenuCheckState : public QObject {
             QCOMPARE(window.toolBarArea(bar), Qt::BottomToolBarArea);
 
             auto *enter = bar->findChild<QAction *>("keypadEnter");
+            auto *print = bar->findChild<QAction *>("keypadPrint");
             auto *pf24 = bar->findChild<QAction *>("keypadPF24");
             auto *attn = bar->findChild<QAction *>("keypadAttn");
             auto *sysReq = bar->findChild<QAction *>("keypadSysReq");
             auto *reset = bar->findChild<QAction *>("keypadReset");
             auto *help = bar->findChild<QAction *>("keypadHelp");
-            QVERIFY(enter && pf24 && attn && sysReq && reset && help);
+            QVERIFY(enter && print && pf24 && attn && sysReq && reset && help);
             QVERIFY(!enter->isEnabled());
 
             session::SessionConfig config;
@@ -530,6 +531,11 @@ class TestMenuCheckState : public QObject {
             auto *screen = window.findChild<ui::widgets::Q5250ScreenWidget *>();
             QVERIFY(screen);
             QSignalSpy sent(screen, &ui::widgets::Q5250ScreenWidget::inputReady);
+            QVERIFY(print->isEnabled());
+            print->trigger();
+            QCOMPARE(sent.size(), 1);
+            QCOMPARE(sent.takeFirst().at(0).toByteArray(), QByteArray::fromHex("0101f6"));
+            screen->setKeyboardState(Keyboard::Unlocked);
             QVERIFY(pf24->isEnabled());
             pf24->trigger();
             QCOMPARE(sent.size(), 1);
@@ -572,9 +578,22 @@ class TestMenuCheckState : public QObject {
             QCOMPARE(window.toolBarArea(bar), Qt::LeftToolBarArea);
             auto *disconnect = action(window, "&Disconnect");
             QVERIFY(disconnect && disconnect->isEnabled());
+            int localPrints = 0;
+            screen->setLocalPrintHandler([&localPrints](bool activate) {
+                if (activate)
+                    ++localPrints;
+                return true;
+            });
             QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
             QTRY_VERIFY(!disconnect->isEnabled());
             QVERIFY(!enter->isEnabled());
+            QVERIFY(print->isEnabled());
+            print->trigger();
+            QCOMPARE(localPrints, 1);
+            QVERIFY(QMetaObject::invokeMethod(&window, "onVirtualKeyboardAction",
+                                              Q_ARG(core::MappedAction, core::MappedAction::Print)));
+            QCOMPARE(localPrints, 2);
+            QVERIFY(sent.isEmpty());
             QVERIFY(window.close());
         }
 
