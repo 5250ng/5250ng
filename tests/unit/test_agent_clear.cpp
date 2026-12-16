@@ -594,13 +594,13 @@ class TestAgentClear : public QObject {
         const auto entries = QJsonDocument::fromJson(provider.results.constLast().output.toUtf8()).array();
         QCOMPARE(entries.size(), 2);
         const auto newest = entries.at(0).toObject();
-        QCOMPARE(newest.value("index").toInt(-1), 0);
+        QCOMPARE(newest.value("index").toInt(-1), 1);
         QCOMPARE(newest.value("rows").toInt(), 24);
         QCOMPARE(newest.value("cols").toInt(), 80);
         QCOMPARE(newest.value("cursor").toObject(), (QJsonObject{{"row", 5}, {"column", 7}}));
         QCOMPARE(newest.value("summary").toString(), QString("Newest result"));
         const auto earlier = entries.at(1).toObject();
-        QCOMPARE(earlier.value("index").toInt(-1), 1);
+        QCOMPARE(earlier.value("index").toInt(-1), 0);
         QCOMPARE(earlier.value("summary").toString(), QString("Earlier ERROR details"));
         QVERIFY(QDateTime::fromString(earlier.value("timestamp").toString(), Qt::ISODateWithMs).isValid());
 
@@ -611,7 +611,7 @@ class TestAgentClear : public QObject {
         emit provider.toolCallReceived({"hidden", agent::kToolListScreenHistory, R"({"search":"private"})", {}});
         QCOMPARE(QJsonDocument::fromJson(provider.results.constLast().output.toUtf8()).array(), QJsonArray{});
 
-        emit provider.toolCallReceived({"read", agent::kToolReadScreenHistory, R"({"index":1})", {}});
+        emit provider.toolCallReceived({"read", agent::kToolReadScreenHistory, R"({"index":0})", {}});
         const auto result = provider.results.constLast();
         QVERIFY(result.success);
         QCOMPARE(result.toolCallId, QString("read"));
@@ -627,7 +627,43 @@ class TestAgentClear : public QObject {
 
         emit provider.toolCallReceived({"old", agent::kToolReadScreenHistory, R"({"index":2})", {}});
         QVERIFY(!provider.results.constLast().success);
-        QVERIFY(provider.results.constLast().output.contains("0 to 1"));
+        QVERIFY(provider.results.constLast().output.contains("entry is unavailable"));
+    }
+
+    void historyReferencesStayStableUntilEviction() {
+        ui::widgets::Q5250ScreenWidget terminal;
+        terminal.setScreenSize(24, 80);
+        terminal.screenHistory()->setMaxDepth(2);
+        const auto record = [&](char ch) {
+            terminal.beginHostScreenUpdate();
+            terminal.screenBuffer()->writeChar(0, 0, core::EBCDIC::charToEBCDIC(QChar(ch)), {});
+            terminal.endHostScreenUpdate();
+        };
+        record('A');
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&terminal);
+        emit provider.toolCallReceived({"list", agent::kToolListScreenHistory, "{}", {}});
+        const auto list = QJsonDocument::fromJson(provider.results.constLast().output.toUtf8()).array();
+        QCOMPARE(list.size(), 1);
+        const auto reference = list.first().toObject().value("index").toInteger(-1);
+        QVERIFY(reference >= 0);
+        const auto arguments = QStringLiteral(R"({"index":%1})").arg(reference);
+
+        record('B');
+        emit provider.toolCallReceived({"retained", agent::kToolReadScreenHistory, arguments, {}});
+        QVERIFY(provider.results.constLast().success);
+        QVERIFY(provider.results.constLast().output.contains("01 | A\n"));
+        record('C');
+        emit provider.toolCallReceived({"evicted", agent::kToolReadScreenHistory, arguments, {}});
+        QVERIFY(!provider.results.constLast().success);
+        QVERIFY(provider.results.constLast().output.contains("entry is unavailable"));
+
+        terminal.screenHistory()->clear();
+        record('D');
+        emit provider.toolCallReceived({"cleared", agent::kToolReadScreenHistory, arguments, {}});
+        QVERIFY(!provider.results.constLast().success);
     }
 
     void historyListAppliesDefaultLimitAndRetentionDepth() {

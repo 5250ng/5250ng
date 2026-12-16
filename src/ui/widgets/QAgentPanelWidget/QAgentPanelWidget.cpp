@@ -1015,7 +1015,7 @@ std::optional<QString> QAgentPanelWidget::screenToolArguments(const agent::ToolC
 
     const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
     if (call.name == agent::kToolReadScreenHistory) {
-        const int index = args.value("index").toInt(-1);
+        const qint64 index = args.value("index").toInteger(-1);
         return index >= 0 ? tr("entry %1").arg(index) : QString();
     }
     if (call.name == agent::kToolListScreenHistory) {
@@ -2012,7 +2012,7 @@ void QAgentPanelWidget::onListScreenHistoryToolCall(const agent::ToolCall &call)
             summary = printableScreenRow(cells.mid(row * screen.cols, screen.cols)).trimmed();
 
         entries.append(QJsonObject{
-            {"index", index},
+            {"index", history.referenceAt(index)},
             {"timestamp", screen.timestamp.toUTC().toString(Qt::ISODateWithMs)},
             {"rows", screen.rows},
             {"cols", screen.cols},
@@ -2034,22 +2034,21 @@ void QAgentPanelWidget::onReadScreenHistoryToolCall(const agent::ToolCall &call)
         return;
     }
     const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
-    const int index = args.value("index").toInt(-1);
-    if (index < 0 || index >= history.count()) {
-        sendToolResult({call.id, false, QStringLiteral("Use a screen history index from 0 to %1. "
-                                                       "Older screens are outside the retained history.")
-                                          .arg(history.count() - 1)}, call.name);
+    const qint64 index = args.value("index").toInteger(-1);
+    const auto *screen = history.findByReference(index);
+    if (!screen) {
+        sendToolResult({call.id, false, QStringLiteral("The screen history entry is unavailable. "
+                                                       "Use an index returned by list_screen_history.")}, call.name);
         return;
     }
 
-    const auto &screen = history.at(index);
     QString text = QStringLiteral("Screen history index: %1\nTimestamp: %2\n")
-        .arg(index).arg(screen.timestamp.toUTC().toString(Qt::ISODateWithMs));
-    text += screenGeometry(screen.rows, screen.cols, screen.cursorRow, screen.cursorCol);
+        .arg(index).arg(screen->timestamp.toUTC().toString(Qt::ISODateWithMs));
+    text += screenGeometry(screen->rows, screen->cols, screen->cursorRow, screen->cursorCol);
     text += QStringLiteral("Screen text (row | characters):\n");
-    const QString cells = QString::fromUtf8(screen.cellData);
-    for (int row = 0; row < screen.rows; ++row)
-        text += numberedScreenRow(row, cells.mid(row * screen.cols, screen.cols));
+    const QString cells = QString::fromUtf8(screen->cellData);
+    for (int row = 0; row < screen->rows; ++row)
+        text += numberedScreenRow(row, cells.mid(row * screen->cols, screen->cols));
     sendToolResult({call.id, true, text});
 }
 

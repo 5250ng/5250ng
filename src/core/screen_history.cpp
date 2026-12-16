@@ -30,6 +30,7 @@ void ScreenHistory::setMaxDepth(int depth) {
 
 void ScreenHistory::push(const ScreenSnapshot &snapshot) {
     m_history.prepend(snapshot);
+    ++m_nextReference;
     if (m_history.size() > m_maxDepth)
         m_history.removeLast();
 }
@@ -40,6 +41,18 @@ void ScreenHistory::clear() {
 
 const ScreenSnapshot &ScreenHistory::at(int index) const {
     return m_history.at(index);
+}
+
+qint64 ScreenHistory::referenceAt(int position) const {
+    Q_ASSERT(position >= 0 && position < count());
+    return m_nextReference - 1 - position;
+}
+
+const ScreenSnapshot *ScreenHistory::findByReference(qint64 reference) const {
+    if (reference < 0 || reference >= m_nextReference)
+        return nullptr;
+    const qint64 position = m_nextReference - 1 - reference;
+    return position < count() ? &at(static_cast<int>(position)) : nullptr;
 }
 
 QVector<int> ScreenHistory::search(const QString &text) const {
