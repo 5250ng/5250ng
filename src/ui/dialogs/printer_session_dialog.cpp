@@ -222,6 +222,12 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
     m_status->setTextFormat(Qt::PlainText);
     m_status->setWordWrap(true);
     layout->addWidget(m_status);
+    m_jobStatus = new QLabel(this);
+    m_jobStatus->setObjectName(QStringLiteral("printerJobStatus"));
+    m_jobStatus->setTextFormat(Qt::PlainText);
+    m_jobStatus->setWordWrap(true);
+    layout->addWidget(m_jobStatus);
+    m_jobStatus->hide();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     m_start = buttons->addButton(tr("Connect"), QDialogButtonBox::ActionRole);
     m_start->setObjectName(QStringLiteral("printerConnect"));
@@ -292,6 +298,8 @@ void PrinterSessionDialog::start() {
     const auto codePage = static_cast<core::CodePage::ID>(m_codePage->currentData().toInt());
     m_job = std::make_unique<core::printing::ScsPrinter>(codePage, encoding);
     m_jobsPrinted = 0;
+    m_jobFailed = false;
+    setJobStatus({});
     m_startupRejection.clear();
     m_start->setText(tr("Disconnect"));
     m_fields->setEnabled(false);
@@ -314,6 +322,8 @@ void PrinterSessionDialog::start() {
 void PrinterSessionDialog::stop() {
     if (!m_job)
         return;
+    if (m_job->hasPendingJob())
+        reportInterruptedJob();
     m_job.reset();
     m_printer.reset();
     m_confirmed = false;
@@ -322,6 +332,16 @@ void PrinterSessionDialog::stop() {
     m_fields->setEnabled(true);
     m_start->setText(tr("Connect"));
     m_client.disconnectFromHost();
+}
+
+void PrinterSessionDialog::setJobStatus(const QString &status) {
+    m_jobStatus->setText(status);
+    m_jobStatus->setVisible(!status.isEmpty());
+}
+
+void PrinterSessionDialog::reportInterruptedJob() {
+    if (!m_jobFailed)
+        setJobStatus(tr("The connection closed before the print job completed. The incomplete job was discarded."));
 }
 
 void PrinterSessionDialog::receive(const QByteArray &block) {
@@ -372,19 +392,33 @@ void PrinterSessionDialog::receiveRecord(const QByteArray &record) {
         return;
     }
 
+    const bool pending = m_job->hasPendingJob();
     const auto result = m_job->receive(record);
     if (result.terminated) {
+        if (pending)
+            reportInterruptedJob();
         stop();
         return;
+    }
+    const bool stillPending = m_job->hasPendingJob();
+    if (!pending && stillPending) {
+        m_jobFailed = false;
+        setJobStatus(tr("Receiving print job…"));
     }
     QString error = result.error;
     if (result.complete) {
         error = writeJob(result);
         if (error.isEmpty())
-            m_status->setText(tr("Completed print jobs: %1").arg(++m_jobsPrinted));
+            setJobStatus(tr("Completed print jobs: %1").arg(++m_jobsPrinted));
     }
-    if (!error.isEmpty())
-        m_status->setText(error);
+    if (!error.isEmpty()) {
+        if (!pending || !m_jobFailed)
+            setJobStatus(error);
+        m_jobFailed = true;
+    } else if (pending && !stillPending && !result.complete && !m_jobFailed) {
+        // Clear or an empty decoded job ends the receiving state.
+        setJobStatus(m_jobsPrinted > 0 ? tr("Completed print jobs: %1").arg(m_jobsPrinted) : QString());
+    }
     if (result.opcode)
         m_client.sendRawData(core::printing::ScsPrinter::response(result.opcode, error.isEmpty()));
 }

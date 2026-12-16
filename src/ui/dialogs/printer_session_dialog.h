@@ -50,6 +50,8 @@ class PrinterSessionDialog : public QDialog {
     void stop();
     void receive(const QByteArray &block);
     void receiveRecord(const QByteArray &record);
+    void setJobStatus(const QString &status);
+    void reportInterruptedJob();
     QString writeJob(const core::printing::ScsPrinter::Result &job);
 
     tn5250::client::TN5250Client m_client;
@@ -62,6 +64,7 @@ class PrinterSessionDialog : public QDialog {
     const QString m_profileClientCert;
     const QString m_profileClientKey;
     bool m_confirmed = false;
+    bool m_jobFailed = false;
     QString m_startupRejection;
     int m_jobsPrinted = 0;
     Output m_output = Output::Text;
@@ -77,6 +80,7 @@ class PrinterSessionDialog : public QDialog {
     QComboBox *m_destination;
     QLineEdit *m_directory;
     QLabel *m_status;
+    QLabel *m_jobStatus;
     QPushButton *m_start;
 };
 
