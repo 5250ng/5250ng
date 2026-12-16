@@ -24,12 +24,15 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSpinBox>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QXmlStreamReader>
 #include <QtEndian>
 #include <QtTest/QtTest>
 #ifdef Q_OS_LINUX
@@ -257,18 +260,20 @@ class TestPrinterSession : public QObject {
         QTest::addColumn<bool>("forceWriteFailure");
         QTest::addColumn<bool>("reducedPrinterFunction");
         QTest::addColumn<int>("startupRetry");
-        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0;
-        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0;
-        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false << 0;
+        QTest::addColumn<bool>("checkFixedPitch");
+        QTest::newRow("text") << 0 << QStringLiteral("*.txt") << false << false << false << false << 0 << false;
+        QTest::newRow("pdf") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << false;
+        QTest::newRow("text-at-eof") << 0 << QStringLiteral("*.txt") << false << true << false << false << 0 << false;
         if (ScsPrinter::supportsDbcs("ibm-930"))
-            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false << false << 0;
+            QTest::newRow("japanese-text") << 0 << QStringLiteral("*.txt") << true << false << false << false << 0 << false;
 #ifdef Q_OS_LINUX
-        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true << false << 0;
-        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true << false << 0;
+        QTest::newRow("text-write-failure") << 0 << QStringLiteral("*.txt") << false << false << true << false << 0 << false;
+        QTest::newRow("pdf-write-failure") << 1 << QStringLiteral("*.pdf") << false << false << true << false << 0 << false;
 #endif
-        QTest::newRow("i901-reduced-function") << 0 << QStringLiteral("*.txt") << false << false << false << true << 0;
-        QTest::newRow("device-name-retry") << 0 << QStringLiteral("*.txt") << false << false << false << false << 1;
-        QTest::newRow("device-refused") << 0 << QStringLiteral("*.txt") << false << false << false << false << 2;
+        QTest::newRow("i901-reduced-function") << 0 << QStringLiteral("*.txt") << false << false << false << true << 0 << false;
+        QTest::newRow("device-name-retry") << 0 << QStringLiteral("*.txt") << false << false << false << false << 1 << false;
+        QTest::newRow("device-refused") << 0 << QStringLiteral("*.txt") << false << false << false << false << 2 << false;
+        QTest::newRow("pdf-fixed-column-pitch") << 1 << QStringLiteral("*.pdf") << false << false << false << false << 0 << true;
     }
 
     void printerSessionWritesOnlyAfterHostCompletesTheJob() {
@@ -279,6 +284,10 @@ class TestPrinterSession : public QObject {
         QFETCH(bool, forceWriteFailure);
         QFETCH(bool, reducedPrinterFunction);
         QFETCH(int, startupRetry);
+        QFETCH(bool, checkFixedPitch);
+        const auto extractor = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
+        if (checkFixedPitch && extractor.isEmpty())
+            QSKIP("PDF bounding-box extraction requires pdftotext.");
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         QTcpServer host;
@@ -347,7 +356,10 @@ class TestPrinterSession : public QObject {
         QTRY_VERIFY(status->text().endsWith(QStringLiteral("PCPRINTER")));
         QCOMPARE(status->text().contains("reduced printer function"), reducedPrinterFunction);
 
-        sendRecord(peer, printRecord(QByteArray::fromHex(doubleByte ? "0e456245660f15" : "c8c5d3d3d615")));
+        const QByteArray payload = checkFixedPitch
+            ? QByteArray(132, char(0xc1)) + char(0x15) + QByteArray(10, char(0xc1))
+            : QByteArray::fromHex(doubleByte ? "0e456245660f15" : "c8c5d3d3d615");
+        sendRecord(peer, printRecord(payload));
         const auto ack = QByteArray::fromHex("000a12a0010204000001ffef");
         QTRY_COMPARE(readPeer().count(ack), 1);
         const QDir outputDirectory(directory.path());
@@ -393,6 +405,26 @@ class TestPrinterSession : public QObject {
             QCOMPARE(content, doubleByte ? QStringLiteral("日本\n").toUtf8() : QByteArray("HELLO\n"));
         else
             QVERIFY(content.startsWith("%PDF-"));
+        if (checkFixedPitch) {
+            QProcess process;
+            process.start(extractor, {QStringLiteral("-bbox"), handle.fileName(), QStringLiteral("-")});
+            QVERIFY(process.waitForFinished(5000));
+            QCOMPARE(process.exitCode(), 0);
+            QXmlStreamReader xml(process.readAllStandardOutput());
+            QList<qreal> advances;
+            while (!xml.atEnd()) {
+                xml.readNext();
+                if (!xml.isStartElement() || xml.name() != QStringLiteral("word"))
+                    continue;
+                const auto left = xml.attributes().value("xMin").toDouble();
+                const auto right = xml.attributes().value("xMax").toDouble();
+                const auto word = xml.readElementText();
+                if (word.size() == 132 || word.size() == 10)
+                    advances.append((right - left) / word.size());
+            }
+            QCOMPARE(advances.size(), 2);
+            QVERIFY(qAbs(advances.first() - advances.last()) < 0.1);
+        }
         if (!closeAfterFinalRecord) {
             start->click();
             QCOMPARE(status->text(), QStringLiteral("Disconnected"));

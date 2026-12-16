@@ -77,23 +77,24 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
         return job.pageLengthStart >= 0 && job.pageLengthStart <= pageEnd;
     };
     qreal tallestHostPage = 0;
-    if (job.pageLengthStart >= 0) {
-        qsizetype position = 0;
-        qsizetype index = 0;
-        qreal spacing = lineSpacing;
-        const qreal glyphHeight = metrics.ascent() + qMax(metrics.descent(), underlineOffset + underlineWidth / 2);
-        for (const auto &page : pages) {
-            const bool hostPage = hasHostPageLength(position + page.size());
-            qreal y = 0;
-            for (const auto &line : page.split(QLatin1Char('\n'))) {
-                applyDensity(position, index, spacing);
-                if (hostPage && !line.isEmpty())
-                    tallestHostPage = qMax(tallestHostPage, y + glyphHeight);
-                position += line.size() + 1;
-                y += spacing;
-            }
+    qreal widestLine = 0;
+    qsizetype position = 0;
+    qsizetype index = 0;
+    qreal spacing = lineSpacing;
+    const qreal glyphHeight = metrics.ascent() + qMax(metrics.descent(), underlineOffset + underlineWidth / 2);
+    for (const auto &page : pages) {
+        const bool hostPage = hasHostPageLength(position + page.size());
+        qreal y = 0;
+        for (const auto &line : page.split(QLatin1Char('\n'))) {
+            widestLine = qMax(widestLine, metrics.horizontalAdvance(line));
+            applyDensity(position, index, spacing);
+            if (hostPage && !line.isEmpty())
+                tallestHostPage = qMax(tallestHostPage, y + glyphHeight);
+            position += line.size() + 1;
+            y += spacing;
         }
     }
+    const qreal horizontalScale = widestLine > area.width() ? area.width() / widestLine : 1;
     // Keep host page breaks when the destination's printable area is shorter.
     const qreal verticalScale = tallestHostPage > area.height() ? area.height() / tallestHostPage : 1;
     for (const QString &page : pages) {
@@ -108,9 +109,7 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
                 firstPage = false;
                 y = 0;
             }
-            const qreal width = metrics.horizontalAdvance(lines[i]);
             painter.save();
-            const qreal horizontalScale = width > area.width() ? area.width() / width : 1;
             painter.scale(horizontalScale, hostPage ? verticalScale : 1);
             const qreal baseline = metrics.ascent() + y;
             painter.drawText(QPointF(0, baseline), lines[i]);
