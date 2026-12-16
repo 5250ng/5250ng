@@ -19,6 +19,7 @@
 #include <QBitArray>
 #include <QChar>
 #include <QtEndian>
+#include <algorithm>
 
 #ifdef HAVE_ICU
 #include <memory>
@@ -146,6 +147,13 @@ void ScsPrinter::decode(Result &result) const {
     qsizetype column = 0;
     qsizetype lineCount = 0;
     qsizetype pageRow = 0;
+    qsizetype lineWidth = maxLineColumns;
+    int pageHeightPoints = 0;
+    int verticalPosition = 0;
+    int lineDensity = 0;
+    int recordedDensity = 0;
+    QList<qsizetype> tabStops;
+    bool customTabStops = false;
     bool shiftedOut = false;
     if (!m_dbcsEncoding.isEmpty() && !supportsDbcs(m_dbcsEncoding)) {
         *error = QStringLiteral("The requested double-byte printer encoding is unavailable.");
@@ -157,6 +165,10 @@ void ScsPrinter::decode(Result &result) const {
 #endif
 
     const auto appendLine = [&] {
+        if (lineDensity != recordedDensity) {
+            result.lineDensities.append({output.size(), lineDensity});
+            recordedDensity = lineDensity;
+        }
         for (qsizetype start = 0; start < line.size();) {
             if (!underline.testBit(start)) {
                 ++start;
@@ -172,17 +184,35 @@ void ScsPrinter::decode(Result &result) const {
         line.clear();
         underline.fill(false);
     };
+    const auto beginLine = [&] {
+        if (pageHeightPoints > 0 && verticalPosition >= pageHeightPoints && line.isEmpty()) {
+            // Convert the previous line ending only when another line is needed.
+            if (output.endsWith(QLatin1Char('\n')))
+                output.back() = QLatin1Char('\f');
+            verticalPosition = 0;
+            pageRow = 0;
+        }
+    };
     auto nextLine = [&](QChar separator, bool keepColumn) {
+        if (separator != QLatin1Char('\f'))
+            beginLine();
         appendLine();
         output.append(separator);
         if (!keepColumn)
             column = 0;
-        pageRow = separator == '\f' ? 0 : pageRow + 1;
+        if (separator == QLatin1Char('\f')) {
+            pageRow = 0;
+            verticalPosition = 0;
+        } else {
+            ++pageRow;
+            verticalPosition += lineDensity > 0 ? lineDensity : 12;
+        }
         ++lineCount;
     };
     auto addCharacter = [&](QChar character) {
-        if (column == maxLineColumns)
+        if (column >= lineWidth)
             nextLine(QLatin1Char('\n'), false);
+        beginLine();
         if (column >= line.size()) {
             line.append(QString(column - line.size(), QLatin1Char(' ')) + character);
         } else if (character == QLatin1Char('_') && !line.at(column).isSpace() && line.at(column) != character) {
@@ -237,10 +267,16 @@ void ScsPrinter::decode(Result &result) const {
             case 0x2a: // Switch (no operation on 3812).
             case 0x2f: // Bell.
                 break;
-            case 0x05: // Horizontal tab, eight-column tab stops.
-                column = ((column / 8) + 1) * 8;
-                column = qMin(column, maxLineColumns);
+            case 0x05: { // Horizontal tab.
+                if (customTabStops) {
+                    const auto next = std::upper_bound(tabStops.cbegin(), tabStops.cend(), column);
+                    column = next != tabStops.cend() ? *next : column + 1;
+                } else {
+                    column = ((column / 8) + 1) * 8;
+                }
+                column = qMin(column, lineWidth);
                 break;
+            }
             case 0x06: // Required new line.
             case 0x15: // New line.
             case 0x1e: // Record separator.
@@ -266,13 +302,61 @@ void ScsPrinter::decode(Result &result) const {
             case 0x25: // Line feed.
                 nextLine(QLatin1Char('\n'), true);
                 break;
-            case 0x2b: { // Multibyte formatting control. Length includes itself.
-                if (index + 2 >= m_data.size() || !byte(index + 2) ||
-                    index + 2 + byte(index + 2) > m_data.size()) {
+            case 0x2b: { // SCS formatting control. Length includes itself.
+                if (index + 2 >= m_data.size()) {
                     *error = QStringLiteral("Incomplete SCS formatting order.");
                     break;
                 }
-                index += 1 + byte(index + 2);
+                const qsizetype length = byte(index + 2);
+                if (!length || index + 2 + length > m_data.size()) {
+                    *error = QStringLiteral("Incomplete SCS formatting order.");
+                    break;
+                }
+                const auto code = byte(index + 1);
+                const qsizetype parameters = index + 3;
+                if (code == 0xc1 && length <= 2) { // Set Horizontal Format.
+                    const int columns = length == 2 ? byte(parameters) : 0;
+                    lineWidth = columns > 0 ? columns : 132;
+                    if (column > lineWidth || line.size() > lineWidth)
+                        *error = QStringLiteral("SCS horizontal format is narrower than the current line.");
+                } else if (code == 0xc2 && length <= 2) { // Set Vertical Format.
+                    beginLine();
+                    if (pageRow != 0) {
+                        *error = QStringLiteral("Unsupported SCS page length change within a page.");
+                        break;
+                    }
+                    const int lines = length == 2 ? byte(parameters) : 0;
+                    if (lineDensity == 0)
+                        lineDensity = 12;
+                    pageHeightPoints = (lines > 0 ? lines : 66) * lineDensity;
+                    if (result.pageLengthStart < 0)
+                        result.pageLengthStart = output.size();
+                } else if (code == 0xc6 && (length == 1 || (length == 2 && byte(parameters) <= 0x55))) {
+                    const int points = length == 2 ? byte(parameters) : 0;
+                    lineDensity = points > 0 ? points : 12;
+                } else if (code == 0xd2 && length >= 3 && byte(parameters) == 1) {
+                    if (byte(parameters + 1) != 0 || (length - 3) % 3 != 0) {
+                        *error = QStringLiteral("Unsupported SCS horizontal tab format. Column tab stops are supported.");
+                        break;
+                    }
+                    QList<qsizetype> stops;
+                    for (qsizetype pos = parameters + 2; pos < index + 2 + length; pos += 3) {
+                        const auto stop = qFromBigEndian<quint16>(m_data.constData() + pos + 1);
+                        if (stop == 0)
+                            continue;
+                        if (stop > maxLineColumns) {
+                            *error = QStringLiteral("Unsupported SCS horizontal tab position.");
+                            break;
+                        }
+                        stops.append(stop - 1);
+                    }
+                    std::sort(stops.begin(), stops.end());
+                    tabStops = std::move(stops);
+                    customTabStops = true;
+                } else if (code != 0xc8) { // Set Graphic Error Action does not position text.
+                    *error = QStringLiteral("Unsupported SCS formatting order 0x2b%1.").arg(code, 2, 16, QLatin1Char('0'));
+                }
+                index += 1 + length;
                 break;
             }
             case 0x34: { // Print position (absolute/relative, horizontal/vertical).
@@ -282,16 +366,28 @@ void ScsPrinter::decode(Result &result) const {
                 }
                 const auto function = byte(++index);
                 const qsizetype position = byte(++index);
-                if (function == 0xc0) {
-                    column = qMax<qsizetype>(0, position - 1);
-                } else if (function == 0xc8) {
-                    column = qMin(maxLineColumns, column + position);
-                } else if (function == 0xc4 || function == 0xcc) {
-                    const auto target = function == 0xcc ? pageRow + position
-                                                        : qMax<qsizetype>(0, position - 1);
-                    if (target < pageRow)
+                if (function == 0xc0 || function == 0xc8) {
+                    const auto target = function == 0xc0 ? qMax<qsizetype>(0, position - 1) : column + position;
+                    if (target >= lineWidth && (function == 0xc0 || position != 0)) {
+                        *error = QStringLiteral("SCS horizontal print position extends beyond the line.");
+                        break;
+                    }
+                    column = target;
+                } else if (function == 0xc4 || function == 0x4c || function == 0xcc) {
+                    beginLine();
+                    const bool absolute = function == 0xc4;
+                    const auto target = qMax<qsizetype>(0, position - 1);
+                    const bool newPage = absolute && target < pageRow;
+                    const auto rows = absolute ? target - (newPage ? 0 : pageRow) : position;
+                    const int distance = lineDensity > 0 ? lineDensity : 12;
+                    if (pageHeightPoints > 0 && rows > 0 &&
+                        (newPage ? 0 : verticalPosition) + rows * distance >= pageHeightPoints) {
+                        *error = QStringLiteral("SCS vertical print position extends beyond the page.");
+                        break;
+                    }
+                    if (newPage)
                         nextLine(QLatin1Char('\f'), true);
-                    while (pageRow < target && lineCount <= maxOutputLines)
+                    for (qsizetype row = 0; row < rows && lineCount <= maxOutputLines; ++row)
                         nextLine(QLatin1Char('\n'), true);
                 } else {
                     *error = QStringLiteral("Unsupported SCS print position.");
@@ -317,6 +413,8 @@ void ScsPrinter::decode(Result &result) const {
         result.text = std::move(output);
     } else {
         result.underlines.clear();
+        result.lineDensities.clear();
+        result.pageLengthStart = -1;
     }
 }
 
