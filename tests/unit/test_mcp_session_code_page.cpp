@@ -91,6 +91,38 @@ class TestMcpSessionCodePage : public QObject {
         QCOMPARE(aids.first().first().toUInt(), 0x35u);
     }
 
+    void waitForTextTimeoutDefaultsOnlyWhenOmitted() {
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        widget.screenBuffer()->writeChar(0, 0, core::EBCDIC::charToEBCDIC(QChar('A')));
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+        const auto call = [&](const QJsonValue &timeout) {
+            QJsonObject args{{"session_id", info.sessionId}, {"text", "A"}};
+            if (!timeout.isUndefined())
+                args.insert("timeout", timeout);
+            return handler.callTool(agent::kToolWaitForText, args);
+        };
+        for (const auto &timeout : {QJsonValue(), QJsonValue("invalid"), QJsonValue(true),
+                                    QJsonValue(0.5), QJsonValue(0), QJsonValue(-1), QJsonValue(120001)}) {
+            const auto rejected = call(timeout);
+            QVERIFY(rejected.value("isError").toBool());
+            QVERIFY(text(rejected).contains("integer from 1 to 120000"));
+        }
+        for (const auto &timeout : {QJsonValue(QJsonValue::Undefined), QJsonValue(1), QJsonValue(120000)}) {
+            const auto accepted = call(timeout);
+            QVERIFY2(!accepted.value("isError").toBool(), qPrintable(text(accepted)));
+        }
+        const auto property = agent::toolWaitForTextSchema().value("properties").toObject().value("timeout").toObject();
+        QCOMPARE(property.value("minimum").toInt(), 1);
+        QCOMPARE(property.value("maximum").toInt(), 120000);
+        QCOMPARE(property.value("default").toInt(), 30000);
+    }
+
     void readsUseTheSessionsCodePage() {
         // The active tab is on CP037; this session is on CP273, where bytes
         // 4A 5A C0 are A, U and a with umlaut (CP037: cent, !, left brace;

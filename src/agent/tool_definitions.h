@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include "wait_for_text.h"
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -815,7 +817,10 @@ inline QJsonObject toolWaitForTextSchema() {
 
     QJsonObject timeoutProp;
     timeoutProp["type"] = "integer";
-    timeoutProp["description"] = "Timeout in milliseconds (default 30000)";
+    timeoutProp["description"] = "Timeout in milliseconds";
+    timeoutProp["minimum"] = kMinWaitForTextTimeoutMs;
+    timeoutProp["maximum"] = kMaxWaitForTextTimeoutMs;
+    timeoutProp["default"] = kDefaultWaitForTextTimeoutMs;
 
     QJsonObject properties;
     properties["text"] = textProp;
