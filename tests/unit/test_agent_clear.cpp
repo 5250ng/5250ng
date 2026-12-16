@@ -722,7 +722,8 @@ class TestAgentClear : public QObject {
         const auto icon = request.charFormat().toImageFormat();
         QVERIFY(icon.name().startsWith("agent-icon:/approval.svg"));
         QCOMPARE(icon.stringProperty(QTextFormat::ImageAltText), QString("Approval requested"));
-        QVERIFY(request.block().text().contains("Change <object>"));
+        QVERIFY(request.block().text().contains(agent::kToolRequestApproval));
+        QVERIFY(!request.block().text().contains("Change <object>"));
         QVERIFY(!transcript->toPlainText().contains("Approval requested"));
         const auto summary = doc->find("Change <object>", request.block().position() + request.block().length());
         QVERIFY(!summary.isNull());
@@ -1006,7 +1007,7 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript->toPlainText().contains("Run this:\n  WRKACTJOB\n  DSPJOB\n  <END> & done"));
     }
 
-    void typingToolHeadersShowEscapedCodeChips_data() {
+    void typingToolBodiesShowEscapedCodeChips_data() {
         QTest::addColumn<QString>("tool");
         QTest::addColumn<QString>("label");
         QTest::addColumn<QString>("payload");
@@ -1021,7 +1022,7 @@ class TestAgentClear : public QObject {
             << QStringLiteral("<tag&\"text\">") << QStringList{"<tag&\"text\">"};
     }
 
-    void typingToolHeadersShowEscapedCodeChips() {
+    void typingToolBodiesShowEscapedCodeChips() {
         QFETCH(QString, tool);
         QFETCH(QString, label);
         QFETCH(QString, payload);
@@ -1071,34 +1072,30 @@ class TestAgentClear : public QObject {
         QString heading = header.text();
         heading.remove(QChar(0x200b));
         heading.remove(QChar::ObjectReplacementCharacter);
-        QCOMPARE(heading.simplified(), items.join(QLatin1Char(' ')));
+        QCOMPARE(heading.simplified(), tool);
+        const auto title = doc->find(tool);
+        QVERIFY(!title.isNull());
+        QVERIFY(title.charFormat().fontWeight() < QFont::Bold);
         for (const auto &item : items) {
             const auto token = doc->find(item, header.position());
             QVERIFY(!token.isNull());
-            QCOMPARE(token.block(), header);
+            QVERIFY(token.block() != header);
+            QCOMPARE(token.currentTable(), table);
             const auto format = token.charFormat();
             QVERIFY(format.fontFamilies().toStringList().contains("monospace"));
             QVERIFY(format.fontWeight() < QFont::Bold);
             QVERIFY(format.background().style() != Qt::NoBrush);
             QVERIFY(format.background().color() != table->format().background().color());
         }
+        emit transcript->anchorClicked(QUrl("toggle:0"));
+        const auto mutedTitle = doc->find(tool);
+        const auto detail = doc->find(QRegularExpression("\\.\\.\\. [0-9]+ more lines?"));
+        QVERIFY(!detail.isNull());
+        QCOMPARE(mutedTitle.currentTable(), detail.currentTable());
+        QCOMPARE(mutedTitle.charFormat().foreground(), detail.charFormat().foreground());
     }
 
-    void runScriptTitlesUseTheNameThenMetadata_data() {
-        QTest::addColumn<QString>("name");
-        QTest::addColumn<QString>("script");
-        QTest::addColumn<QString>("expected");
-        const QString namedScript = QStringLiteral("# @script.name = \"From metadata\"\nWAIT 10");
-        QTest::newRow("explicit") << QStringLiteral("  Open\nPDM <TEST>  ") << namedScript
-                                  << QStringLiteral("Open PDM <TEST>");
-        QTest::newRow("metadata") << QString() << namedScript << QStringLiteral("From metadata");
-        QTest::newRow("default") << QStringLiteral(" ") << QStringLiteral("WAIT 10") << QStringLiteral("5250script");
-    }
-
-    void runScriptTitlesUseTheNameThenMetadata() {
-        QFETCH(QString, name);
-        QFETCH(QString, script);
-        QFETCH(QString, expected);
+    void rawScriptTitleIgnoresLegacyNamesAndKeepsSelectionOnResize() {
         auto &config = agent::AgentConfig::instance();
         const bool previous = config.autoAcceptToolCalls();
         const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
@@ -1117,30 +1114,26 @@ class TestAgentClear : public QObject {
         auto *transcript = panel.findChild<QTextBrowser *>();
         QVERIFY(transcript);
         auto *doc = transcript->document();
-        QJsonObject args{{"script", script}};
-        if (!name.isNull())
-            args.insert("name", name);
-        emit provider.toolCallReceived({"named", agent::kToolRunScript,
+        const QJsonObject args{
+            {"script", QStringLiteral("# @script.name = \"From metadata\"\nWAIT 10")},
+            {"name", QStringLiteral("Open PDM for TEST/QCLSRC and check the entries")},
+        };
+        emit provider.toolCallReceived({"legacy-name", agent::kToolRunScript,
             QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)), {}});
-        const auto heading = toolHeaderIcon(doc, "Executing 5250script");
-        QVERIFY(heading.block().text().contains(expected));
-        QVERIFY(!heading.block().text().contains('\n'));
+        const auto heading = toolHeaderIcon(doc, "Executing 5250script").block();
+        QVERIFY(heading.text().contains(agent::kToolRunScript));
+        QVERIFY(!heading.text().contains("From metadata"));
+        QVERIFY(!heading.text().contains("Open PDM"));
+        QVERIFY(!doc->find("WAIT").isNull());
 
-        const QJsonObject longer{{"script", "WAIT 10"},
-            {"name", QStringLiteral("Open PDM for TEST/QCLSRC and check the entries")}};
-        emit provider.toolCallReceived({"long-name", agent::kToolRunScript,
-            QString::fromUtf8(QJsonDocument(longer).toJson(QJsonDocument::Compact)), {}});
-        const auto longTitle = doc->find("Open PDM for TEST/QCLSRC").block();
-        QVERIFY(longTitle.isValid());
         panel.appendAssistantMessage("Keep this selected.");
         transcript->setTextCursor(doc->find("Keep this selected."));
         auto font = transcript->font();
         font.setPointSize(32);
         transcript->setFont(font);
         panel.resize(250, 400);
-        QTRY_VERIFY(longTitle.isValid() && longTitle.text().contains(QChar(0x2026)));
-        doc->documentLayout()->blockBoundingRect(longTitle);
-        QCOMPARE(longTitle.layout()->lineCount(), 1);
+        QCoreApplication::processEvents();
+        QVERIFY(heading.isValid() && heading.text().contains(agent::kToolRunScript));
         QCOMPARE(transcript->textCursor().selectedText(), QString("Keep this selected."));
         QCOMPARE(transcript->horizontalScrollBar()->maximum(), 0);
     }
@@ -1303,7 +1296,8 @@ class TestAgentClear : public QObject {
         panel.setProvider(&provider);
         panel.setDisplayWidget(&screen);
         panel.setTerminalConnected(true);
-        auto *doc = panel.findChild<QTextBrowser *>()->document();
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        auto *doc = transcript->document();
         agent::ToolCall sendKeys;
         sendKeys.name = agent::kToolSendKeys;
         sendKeys.id = "keys";
@@ -1326,6 +1320,8 @@ class TestAgentClear : public QObject {
         move.id = "invalid-move";
         move.arguments = "{}";
         emit provider.toolCallReceived(move);
+        QVERIFY(doc->find("rows=0, cols=0").isNull());
+        emit transcript->anchorClicked(QUrl("toggle:1"));
         const auto invalid = doc->find("rows=0, cols=0");
         QVERIFY(invalid.currentTable());
         QCOMPARE(doc->find("No movement specified.").currentTable(), invalid.currentTable());
@@ -1515,7 +1511,9 @@ class TestAgentClear : public QObject {
             QString title = icon.block().text();
             title.remove(QChar::ObjectReplacementCharacter);
             title.remove(QChar(0x200b));
-            QCOMPARE(title.trimmed(), caption);
+            QCOMPARE(title.trimmed(), name);
+            if (!caption.isEmpty())
+                QVERIFY(doc->find(caption).isNull());
             QCOMPARE(icon.charFormat().stringProperty(QTextFormat::ImageAltText), label);
             QVERIFY(doc->find(output).isNull());
 
@@ -1526,6 +1524,11 @@ class TestAgentClear : public QObject {
             const auto details = doc->find(output);
             QVERIFY2(!details.isNull(), qPrintable(output));
             QCOMPARE(details.currentTable(), toolHeaderIcon(doc, label).currentTable());
+            if (!caption.isEmpty()) {
+                const auto arguments = doc->find(caption);
+                QCOMPARE(arguments.currentTable(), details.currentTable());
+                QVERIFY(arguments.position() < details.position());
+            }
             QVERIFY(details.charFormat().fontFamilies().toStringList().contains("monospace"));
             if (name == agent::kToolReadRegion) {
                 const auto copy = toolHeaderIcon(doc, "Copy tool output");
@@ -1541,7 +1544,7 @@ class TestAgentClear : public QObject {
         }
     }
 
-    void failedToolCallsShowOneBoxWithAReadableHeader() {
+    void failedToolCallsKeepTheirNamesAndErrorsTogether() {
         auto &theme = ui::themes::ThemeManager::instance();
         theme.loadBuiltinThemes();
         ui::widgets::QAgentPanelWidget panel;
@@ -1556,13 +1559,11 @@ class TestAgentClear : public QObject {
         emit provider.toolCallReceived({"history", agent::kToolReadScreenHistory, "{}", {}});
         emit provider.toolCallReceived({"cursor", agent::kToolGetCursorPosition, "{}", {}});
         QCOMPARE(provider.results.size(), 3);
-        const QStringList tools{"Unknown tool", "Read screen history", "Get cursor position"};
-        QVERIFY(!transcript->toPlainText().contains(invalidTool));
-        QVERIFY(!transcript->toPlainText().contains(agent::kToolReadScreenHistory));
+        const QStringList tools{invalidTool, agent::kToolReadScreenHistory, agent::kToolGetCursorPosition};
         for (int i = 0; i < tools.size(); ++i) {
             const auto &result = provider.results.at(i);
             QVERIFY(!result.success);
-            const auto heading = i == 0 ? doc->find(tools.at(i)) : toolHeaderIcon(doc, tools.at(i));
+            const auto heading = doc->find(tools.at(i));
             const auto error = doc->find(result.output);
             auto *table = heading.currentTable();
             QVERIFY(table);
