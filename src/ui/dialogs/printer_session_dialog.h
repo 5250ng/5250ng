@@ -55,6 +55,11 @@ class PrinterSessionDialog : public QDialog {
     std::unique_ptr<core::printing::ScsPrinter> m_job;
     std::unique_ptr<QPrinter> m_printer;
     QTimer m_startupTimer;
+    const QString m_profileHost;
+    const int m_profilePort;
+    const QString m_profileCaFile;
+    const QString m_profileClientCert;
+    const QString m_profileClientKey;
     bool m_confirmed = false;
     QString m_startupRejection;
     int m_jobsPrinted = 0;

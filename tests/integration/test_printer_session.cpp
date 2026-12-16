@@ -26,6 +26,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSpinBox>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -135,6 +136,43 @@ class TestPrinterSession : public QObject {
         QVERIFY(received.contains("IBMASSOCPRT\x01P5250"));
         reloaded.setAssociatedPrinter(QStringLiteral("LONG-INVALID!"));
         QVERIFY(reloaded.associatedPrinter().isEmpty());
+    }
+
+    void printerInheritsTlsFilesOnlyForItsProfileEndpoint() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(992);
+        config.setUseTLS(true);
+        config.setAllowInvalidCertificates(true);
+        config.setTlsCaCertificateFile(directory.filePath("ca.pem"));
+        config.setTlsClientCertificateFile(directory.filePath("client.pem"));
+        config.setTlsClientKeyFile(directory.filePath("client.key"));
+        ui::dialogs::PrinterSessionDialog dialog(config);
+        dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+        auto *client = dialog.findChild<tn5250::client::TN5250Client *>();
+        auto *start = dialog.findChild<QPushButton *>("printerConnect");
+        auto *folder = dialog.findChild<QLineEdit *>("printerDirectory");
+        auto *port = dialog.findChild<QSpinBox *>("printerPort");
+        QVERIFY(client && start && folder && port);
+        folder->setText(directory.path());
+        start->click();
+        QCOMPARE(client->tlsCaCertificateFile(), config.tlsCaCertificateFile());
+        QCOMPARE(client->tlsClientCertificateFile(), config.tlsClientCertificateFile());
+        QCOMPARE(client->tlsClientKeyFile(), config.tlsClientKeyFile());
+        QVERIFY(!client->allowInvalidCertificates());
+        // A build without TLS support may still need an explicit stop here.
+        if (start->text() != QStringLiteral("Connect"))
+            start->click();
+        QCOMPARE(start->text(), QStringLiteral("Connect"));
+
+        port->setValue(1992);
+        start->click();
+        QVERIFY(client->tlsCaCertificateFile().isEmpty());
+        QVERIFY(client->tlsClientCertificateFile().isEmpty());
+        QVERIFY(client->tlsClientKeyFile().isEmpty());
+        QVERIFY(!client->allowInvalidCertificates());
     }
 
     void printerSessionWritesOnlyAfterHostCompletesTheJob_data() {
