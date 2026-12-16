@@ -155,6 +155,9 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
                 }
             }));
 
+    m_connections.append(connect(m_executor, &core::scripting::ScriptExecutor::delayScheduled,
+                                 this, &AgentScriptRunner::delayScheduled));
+
     // Screen change notifications
     m_connections.append(
         connect(m_display, &ui::widgets::Q5250ScreenWidget::screenContentsChanged,

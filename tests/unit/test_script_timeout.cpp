@@ -18,34 +18,39 @@
 #include <QtTest/QtTest>
 #include <climits>
 
-using mcp::scriptTimeoutMs;
+using mcp::ScriptTimeoutBudget;
 
-// Regression tests for issue #405: the MCP script timeout summed WAIT and
-// EXPECT_TIMEOUT values in a plain int, which overflowed for large values.
 class TestScriptTimeout : public QObject {
     Q_OBJECT
 
   private slots:
-    void baseAndSum() {
-        QCOMPARE(scriptTimeoutMs(QStringLiteral("PRESS ENTER")), 60000);
-        QCOMPARE(scriptTimeoutMs(QStringLiteral("WAIT 500\nWAIT 1500\nGLOBAL EXPECT_TIMEOUT 2000")),
-                 64000);
+    void repeatedDelaysAreBudgetedAsTheyRun() {
+        ScriptTimeoutBudget budget;
+        for (int i = 0; i < 70; ++i)
+            QCOMPARE(budget.schedule(1000, i * 1000), 61000);
+        QCOMPARE(budget.schedule(0, 70000), 60000);
     }
 
-    void hugeValuesSaturate() {
-        QCOMPARE(scriptTimeoutMs(QStringLiteral("WAIT 2147483647")), INT_MAX);
-        QCOMPARE(scriptTimeoutMs(QStringLiteral("WAIT 2000000000\nWAIT 2000000000")), INT_MAX);
-        QCOMPARE(scriptTimeoutMs(QStringLiteral("GLOBAL EXPECT_TIMEOUT 2147483647")), INT_MAX);
+    void anEarlyWakeReturnsTheUnusedAllowance() {
+        ScriptTimeoutBudget budget;
+        QCOMPARE(budget.schedule(30000, 0), 90000);
+        QCOMPARE(budget.schedule(0, 1000), 60000);
+        QCOMPARE(budget.schedule(0, 2000), 59000);
     }
 
-    void valuesTooLongForAnIntSaturate() {
-        // These used to parse as 0
-        QCOMPARE(scriptTimeoutMs(QStringLiteral("WAIT 99999999999999999999")), INT_MAX);
+    void anExpiredDeadlineCannotBeExtended() {
+        ScriptTimeoutBudget budget;
+        QCOMPARE(budget.schedule(0, 0), 60000);
+        QCOMPARE(budget.schedule(30000, 60001), 0);
+        QCOMPARE(budget.schedule(30000, 60002), 0);
     }
 
-    void neverNegative() {
-        QVERIFY(scriptTimeoutMs(QStringLiteral("WAIT 2147423648")) > 0);
-        QVERIFY(scriptTimeoutMs(QStringLiteral("WAIT 2147483647\nGLOBAL EXPECT_TIMEOUT 2147483647")) > 0);
+    void absoluteLimitSaturatesAndExpires() {
+        ScriptTimeoutBudget budget;
+        QCOMPARE(budget.schedule(INT_MAX, 0), INT_MAX);
+        QCOMPARE(budget.schedule(INT_MAX, INT_MAX - 1000), 1000);
+        QCOMPARE(budget.schedule(INT_MAX, INT_MAX), 0);
+        QCOMPARE(budget.schedule(-1, qint64(INT_MAX) + 1), 0);
     }
 };
 
