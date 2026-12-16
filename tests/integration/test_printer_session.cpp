@@ -74,6 +74,18 @@ class TestPrinterSession : public QObject {
         QVERIFY(again.error.isEmpty() && !again.complete);
     }
 
+    void scsUnderliningPreservesOverstruckGlyphs() {
+        ScsPrinter printer(core::CodePage::ID::CP037);
+        QVERIFY(printer.receive(printRecord(QByteArray::fromHex("c1c21616"))).error.isEmpty());
+        QVERIFY(printer.receive(printRecord(QByteArray::fromHex("6d6d156d6d"))).error.isEmpty());
+        const auto result = printer.receive(printRecord({}));
+        QVERIFY(result.complete);
+        QCOMPARE(result.text, QStringLiteral("AB\n__"));
+        QCOMPARE(result.underlines.size(), 1);
+        QCOMPARE(result.underlines.first().start, 0);
+        QCOMPARE(result.underlines.first().length, 2);
+    }
+
     void unsupportedOrClearedJobDoesNotBecomeOutput() {
         ScsPrinter printer(core::CodePage::ID::CP037);
         printer.receive(printRecord(QByteArray::fromHex("c103021b45")));

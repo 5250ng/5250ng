@@ -49,7 +49,7 @@ class PrinterSessionDialog : public QDialog {
     void start();
     void stop();
     void receive(const QByteArray &record);
-    QString writeJob(const QString &text);
+    QString writeJob(const core::printing::ScsPrinter::Result &job);
 
     tn5250::client::TN5250Client m_client;
     std::unique_ptr<core::printing::ScsPrinter> m_job;

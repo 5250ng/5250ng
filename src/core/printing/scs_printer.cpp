@@ -16,6 +16,7 @@
 
 #include "scs_printer.h"
 
+#include <QBitArray>
 #include <QChar>
 #include <QtEndian>
 
@@ -107,7 +108,7 @@ ScsPrinter::Result ScsPrinter::receive(const QByteArray &record) {
         if (m_discardingJob) {
             result.error = QStringLiteral("The printer job was discarded.");
         } else if (!m_data.isEmpty()) {
-            result.text = decode(&result.error);
+            decode(result);
             result.complete = result.error.isEmpty() && !result.text.isEmpty();
         }
         reset();
@@ -130,26 +131,43 @@ QByteArray ScsPrinter::response(uint8_t opcode, bool success) {
     return reply;
 }
 
-QString ScsPrinter::decode(QString *error) const {
+void ScsPrinter::decode(Result &result) const {
+    auto *error = &result.error;
     QString output;
     QString line;
+    QBitArray underline(maxLineColumns);
     qsizetype column = 0;
     qsizetype lineCount = 0;
     qsizetype pageRow = 0;
     bool shiftedOut = false;
     if (!m_dbcsEncoding.isEmpty() && !supportsDbcs(m_dbcsEncoding)) {
         *error = QStringLiteral("The requested double-byte printer encoding is unavailable.");
-        return {};
+        return;
     }
 #ifdef HAVE_ICU
     const auto converter = m_dbcsEncoding.isEmpty() ? Converter(nullptr, ucnv_close)
                                                     : makeConverter(m_dbcsEncoding);
 #endif
 
-    auto nextLine = [&](QChar separator, bool keepColumn) {
+    const auto appendLine = [&] {
+        for (qsizetype start = 0; start < line.size();) {
+            if (!underline.testBit(start)) {
+                ++start;
+                continue;
+            }
+            qsizetype end = start + 1;
+            while (end < line.size() && underline.testBit(end))
+                ++end;
+            result.underlines.append({output.size() + start, end - start});
+            start = end;
+        }
         output.append(line);
-        output.append(separator);
         line.clear();
+        underline.fill(false);
+    };
+    auto nextLine = [&](QChar separator, bool keepColumn) {
+        appendLine();
+        output.append(separator);
         if (!keepColumn)
             column = 0;
         pageRow = separator == '\f' ? 0 : pageRow + 1;
@@ -158,10 +176,15 @@ QString ScsPrinter::decode(QString *error) const {
     auto addCharacter = [&](QChar character) {
         if (column == maxLineColumns)
             nextLine(QLatin1Char('\n'), false);
-        if (column >= line.size())
+        if (column >= line.size()) {
             line.append(QString(column - line.size(), QLatin1Char(' ')) + character);
-        else
+        } else if (character == QLatin1Char('_') && !line.at(column).isSpace() && line.at(column) != character) {
+            // SCS underlines a glyph by backing up and overprinting an underscore.
+            underline.setBit(column);
+        } else {
             line[column] = character;
+            underline.clearBit(column);
+        }
         ++column;
     };
 
@@ -282,7 +305,12 @@ QString ScsPrinter::decode(QString *error) const {
     }
     if (shiftedOut && error->isEmpty())
         *error = QStringLiteral("The SCS job ends in double-byte mode.");
-    return error->isEmpty() ? output + line : QString();
+    if (error->isEmpty()) {
+        appendLine();
+        result.text = std::move(output);
+    } else {
+        result.underlines.clear();
+    }
 }
 
 } // namespace core::printing
