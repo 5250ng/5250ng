@@ -898,7 +898,7 @@ QString QAgentPanelWidget::transcriptIcon(const QString &name, const QString &co
     const auto resource = transcriptIconResource(name, color);
     if (resource.isEmpty())
         return description.toHtmlEscaped();
-    return QStringLiteral("<img src='%1' width='16' height='16' alt='%2' title='%2'/>")
+    return QStringLiteral("<img src='%1' width='16' height='16' style='vertical-align:middle;' alt='%2' title='%2'/>")
         .arg(resource.toString().toHtmlEscaped(), description.toHtmlEscaped());
 }
 
@@ -1001,17 +1001,17 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
             const auto noWrap = block.runTimer.isValid() || block.durationSeconds.has_value()
                 ? QStringLiteral(" style='white-space:nowrap;'") : QString();
             headerControls = QStringLiteral(
-                "<td width='1' align='right'%1><nobr><span style='color:%2; font-size:11px;'>%3</span></nobr></td>")
+                "<td width='1' align='right' valign='middle'%1><nobr><span style='color:%2; font-size:11px;'>%3</span></nobr></td>")
                 .arg(noWrap, themes::readableTextColor(muted, background).name(), detail.toHtmlEscaped());
             ++columns;
         }
         if (expandable) {
             if (!block.collapsed && !block.copyUrl.isEmpty()) {
-                headerControls += QStringLiteral("<td width='28' align='right'><a href='%1'>%2</a></td>")
+                headerControls += QStringLiteral("<td width='28' align='right' valign='middle'><a href='%1'>%2</a></td>")
                     .arg(block.copyUrl, transcriptIcon("copy", transcriptText, block.highlightScript ? tr("Copy script") : tr("Copy file content")));
                 ++columns;
             }
-            headerControls += QStringLiteral("<td width='28' align='right'><a href='toggle:%1'>%2</a></td>")
+            headerControls += QStringLiteral("<td width='28' align='right' valign='middle'><a href='toggle:%1'>%2</a></td>")
                 .arg(QString::number(blockId), toggle);
             ++columns;
         }

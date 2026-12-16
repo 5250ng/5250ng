@@ -998,6 +998,22 @@ class TestAgentClear : public QObject {
         QCOMPARE(iconFormat.stringProperty(QTextFormat::ImageAltText), label);
         auto *table = icon.currentTable();
         QVERIFY(table);
+        QCOMPARE(table->columns(), 3);
+        for (int column = 0; column < table->columns(); ++column) {
+            const auto cell = table->cellAt(0, column);
+            if (column != 0)
+                QCOMPARE(cell.format().verticalAlignment(), QTextCharFormat::AlignMiddle);
+            bool hasCenteredIcon = false;
+            const auto block = cell.firstCursorPosition().block();
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const auto format = it.fragment().charFormat();
+                if (format.isImageFormat()) {
+                    QCOMPARE(format.verticalAlignment(), QTextCharFormat::AlignMiddle);
+                    hasCenteredIcon = true;
+                }
+            }
+            QVERIFY(hasCenteredIcon);
+        }
         const auto header = table->cellAt(0, 0).firstCursorPosition().block();
         QString heading = header.text();
         heading.remove(QChar(0x200b));
@@ -1106,8 +1122,10 @@ class TestAgentClear : public QObject {
             auto *layout = doc->documentLayout();
             const auto durationBounds = layout->blockBoundingRect(duration);
             QCOMPARE(duration.layout()->lineCount(), 1);
-            QCOMPARE(durationBounds.top(), layout->blockBoundingRect(title).top());
-            QCOMPARE(durationBounds.top(), layout->blockBoundingRect(toggle).top());
+            const auto titleBounds = layout->blockBoundingRect(title);
+            QVERIFY(titleBounds.top() <= durationBounds.center().y());
+            QVERIFY(titleBounds.bottom() >= durationBounds.center().y());
+            QVERIFY(qAbs(durationBounds.center().y() - layout->blockBoundingRect(toggle).center().y()) <= 1);
             QCOMPARE(transcript->horizontalScrollBar()->maximum(), 0);
         };
         for (int step = 0; step < 26; ++step)
