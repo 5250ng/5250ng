@@ -161,7 +161,82 @@ class TestAgentClear : public QObject {
         const QString transcript = panel.findChild<QTextBrowser *>()->toPlainText();
         QVERIFY(transcript.contains("An earlier reply"));
         QVERIFY(transcript.contains("Run a sample wait"));
-        QVERIFY(transcript.contains("Stopped"));
+        const auto cancelled = transcript.indexOf("Cancelled.");
+        QVERIFY(cancelled >= 0);
+        QVERIFY(transcript.indexOf("Stopped") > cancelled);
+    }
+
+    void stoppedMarkerSeparatesThePartialReplyAndFollowsTheme() {
+        auto &theme = ui::themes::ThemeManager::instance();
+        theme.loadBuiltinThemes();
+        const auto previous = theme.currentThemeName();
+        const auto restore = qScopeGuard([&] { theme.setCurrentTheme(previous); });
+        QVERIFY(theme.setCurrentTheme("dark"));
+
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.resize(420, 400);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+        auto *input = panel.findChild<QPlainTextEdit *>();
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        auto *stop = findButton(panel, "Stop");
+        QVERIFY(input && transcript && stop);
+        input->setPlainText("Example request");
+        QTest::keyClick(input, Qt::Key_Return);
+        emit provider.streamingChunk("Partial answer");
+        QVERIFY(stop->isEnabled());
+        stop->click();
+
+        auto *doc = transcript->document();
+        const auto markerColor = [doc] {
+            return doc->find("Stopped").charFormat().foreground().color();
+        };
+        QVERIFY(doc->toPlainText().contains("Stopped"));
+        const auto darkColor = markerColor();
+        for (const QString &themeName : {QString("dark"), QString("light"), QString("highcontrast")}) {
+            QVERIFY(theme.setCurrentTheme(themeName));
+            const auto marker = doc->find("Stopped");
+            auto *table = marker.currentTable();
+            QVERIFY(table);
+            QCOMPARE(table->columns(), 3);
+            QCOMPARE(table->cellAt(marker).column(), 1);
+            const auto partial = doc->find("Partial answer");
+            QVERIFY(!partial.isNull());
+            QVERIFY(marker.position() > partial.position());
+            QVERIFY(marker.charFormat().fontWeight() < QFont::Bold);
+            const auto left = table->cellAt(0, 0).lastCursorPosition().block();
+            const auto right = table->cellAt(0, 2).lastCursorPosition().block();
+            for (const auto &rule : {left, right}) {
+                const auto format = rule.blockFormat();
+                QVERIFY(format.hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth));
+                QCOMPARE(format.background().color(), markerColor());
+            }
+            if (themeName == "light")
+                QVERIFY(markerColor() != darkColor);
+            QVERIFY(ui::themes::contrastRatio(markerColor(), transcript->palette().color(QPalette::Base)) >= 4.5);
+
+            auto *layout = doc->documentLayout();
+            for (const int size : {6, 12, 24, 32}) {
+                auto font = transcript->font();
+                font.setPointSize(size);
+                transcript->setFont(font);
+                for (int width = 215; width <= 501; ++width) {
+                    panel.resize(width, 400);
+                    QCoreApplication::processEvents();
+                    const auto frame = layout->frameBoundingRect(table);
+                    const auto label = layout->blockBoundingRect(marker.block());
+                    QVERIFY(qAbs(frame.center().x() - label.center().x()) <= 1);
+                    for (const auto &rule : {left, right})
+                        QVERIFY(qAbs(layout->blockBoundingRect(rule).center().y() - label.center().y()) <= 1);
+                    const auto available = transcript->viewport()->width() - 2 * doc->documentMargin();
+                    QVERIFY(frame.width() >= available - 2);
+                    QCOMPARE(transcript->horizontalScrollBar()->maximum(), 0);
+                }
+            }
+        }
     }
 
     void inputHistoryRestoresDraftsAndPreservesMultilineEditing() {

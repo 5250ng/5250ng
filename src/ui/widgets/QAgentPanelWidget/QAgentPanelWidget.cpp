@@ -155,7 +155,7 @@ QAgentPanelWidget::QAgentPanelWidget(QWidget *parent) : QWidget(parent) {
         removeThinkingIndicator();
         if (!partial.isEmpty())
             appendAssistantMessage(partial);
-        appendToolStatus("Stopped");
+        appendStoppedMarker();
         setInputEnabled(true);
     });
     m_stopShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
@@ -806,11 +806,21 @@ void QAgentPanelWidget::appendError(const QString &text) {
     });
 }
 
-void QAgentPanelWidget::appendToolStatus(const QString &label, const QString &detailHtml) {
-    appendTranscript([label, detailHtml] {
-        const auto color = ui::themes::ThemeManager::instance().color("agent.assistant.label", "#50c878");
-        return QStringLiteral("<span style='color:%1;'><b>%2</b>%3</span>")
-            .arg(color, label.toHtmlEscaped(), detailHtml);
+void QAgentPanelWidget::appendStoppedMarker() {
+    appendTranscript([this] {
+        const auto palette = m_chatHistory->palette();
+        const auto muted = themes::readableTextColor(palette.color(QPalette::Mid), palette.color(QPalette::Base)).name();
+        // Qt inserts an empty paragraph before each rule when appending HTML.
+        const auto rule = QStringLiteral(
+            "<td valign='middle' style='line-height:0px; -qt-line-height-type:fixed;'>"
+            "<hr width='100%' style='background-color:%1;'/></td>").arg(muted);
+        // Leave subpixel room for Qt to round the two equally wide rule cells.
+        return QStringLiteral(
+            "<table width='99.9%' cellspacing='0' cellpadding='0'>"
+            "<tr>%1<td width='1' align='center' valign='middle' style='white-space:nowrap;'>"
+            "<span style='color:%2; font-size:small;'>&nbsp;%3&nbsp;</span></td>"
+            "%1</tr></table>")
+            .arg(rule, muted, tr("Stopped").toHtmlEscaped());
     });
 }
 

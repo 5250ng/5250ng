@@ -95,7 +95,7 @@ class QAgentPanelWidget : public QWidget {
     void setToolBoxContent(const QString &content, const QString &details = {}, bool collapsed = false);
     void appendTranscript(QString html);
     void appendTranscript(std::function<QString()> render);
-    void appendToolStatus(const QString &label, const QString &detailHtml = {});
+    void appendStoppedMarker();
     void rebuildTranscript();
     void updateOrderedListMargins();
     void onReadFileToolCall(const agent::ToolCall &call);
