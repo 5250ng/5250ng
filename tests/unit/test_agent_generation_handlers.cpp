@@ -20,6 +20,7 @@
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include <QFile>
 #include <QStandardPaths>
+#include <QTextBrowser>
 #include <QtTest/QtTest>
 
 // Records the tool results the panel sends back; nothing goes on the network
@@ -71,9 +72,31 @@ class TestAgentGenerationHandlers : public QObject {
                  "agent prompt resources are linked into this test");
     }
 
+    void generationTitleUsesNameWithoutEchoingTheTask();
     void eachGenerationAnsweredOnce();
     void chainedGenerationsAnsweredOnce();
 };
+
+void TestAgentGenerationHandlers::generationTitleUsesNameWithoutEchoingTheTask() {
+    ui::widgets::QAgentPanelWidget panel;
+    FakeProvider provider;
+    panel.setProvider(&provider);
+    emit provider.toolCallReceived({"named", agent::kToolGenerateScript,
+        R"({"name":"Open PDM","task":"Use the library, then navigate to the source file."})", {}});
+    provider.callGenerate("unnamed");
+
+    auto *transcript = panel.findChild<QTextBrowser *>();
+    QVERIFY(transcript);
+    const auto text = transcript->toPlainText();
+    QVERIFY(text.contains("Open PDM"));
+    QVERIFY(text.contains("Generated script"));
+    QVERIFY(!text.contains("Use the library"));
+    QVERIFY(!text.contains("sign on"));
+    for (const auto &schema : {agent::toolGenerateScriptSchema(), agent::toolRunScriptSchema()}) {
+        QVERIFY(schema.value("properties").toObject().contains("name"));
+        QVERIFY(!schema.value("required").toArray().contains("name"));
+    }
+}
 
 void TestAgentGenerationHandlers::eachGenerationAnsweredOnce() {
     ui::widgets::QAgentPanelWidget panel;

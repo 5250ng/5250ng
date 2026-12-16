@@ -97,6 +97,7 @@ class QAgentPanelWidget : public QWidget {
     void appendTranscript(std::function<QString()> render);
     void appendStoppedMarker();
     void rebuildTranscript();
+    void scheduleCompactTitleLayout();
     void updateOrderedListMargins();
     void onReadFileToolCall(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
@@ -185,6 +186,8 @@ class QAgentPanelWidget : public QWidget {
     struct CollapsibleBlock {
         QString title;
         ToolHeader header;
+        bool compactTitle = false;
+        bool nameFromGeneratedScript = false;
         QString content;
         QString copyUrl;
         bool collapsed = true;
@@ -205,6 +208,7 @@ class QAgentPanelWidget : public QWidget {
     };
     std::optional<ActiveToolBox> m_activeToolBox;
     QTimer *m_toolDurationTimer;
+    bool m_compactTitleLayoutQueued = false;
     int appendCollapsibleBlock(CollapsibleBlock block);
     bool finishToolBox(const QString &toolCallId, bool success, const QString &outcome);
     void cancelToolBox(const QString &reason);

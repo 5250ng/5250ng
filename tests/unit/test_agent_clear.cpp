@@ -1042,6 +1042,67 @@ class TestAgentClear : public QObject {
         }
     }
 
+    void runScriptTitlesUseTheNameThenMetadata_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("script");
+        QTest::addColumn<QString>("expected");
+        const QString namedScript = QStringLiteral("# @script.name = \"From metadata\"\nWAIT 10");
+        QTest::newRow("explicit") << QStringLiteral("  Open\nPDM <TEST>  ") << namedScript
+                                  << QStringLiteral("Open PDM <TEST>");
+        QTest::newRow("metadata") << QString() << namedScript << QStringLiteral("From metadata");
+        QTest::newRow("default") << QStringLiteral(" ") << QStringLiteral("WAIT 10") << QStringLiteral("5250script");
+    }
+
+    void runScriptTitlesUseTheNameThenMetadata() {
+        QFETCH(QString, name);
+        QFETCH(QString, script);
+        QFETCH(QString, expected);
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        ui::widgets::QAgentPanelWidget panel;
+        FakeProvider provider;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+        panel.resize(520, 400);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+        auto *transcript = panel.findChild<QTextBrowser *>();
+        QVERIFY(transcript);
+        auto *doc = transcript->document();
+        QJsonObject args{{"script", script}};
+        if (!name.isNull())
+            args.insert("name", name);
+        emit provider.toolCallReceived({"named", agent::kToolRunScript,
+            QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)), {}});
+        const auto heading = toolHeaderIcon(doc, "Executing 5250script");
+        QVERIFY(heading.block().text().contains(expected));
+        QVERIFY(!heading.block().text().contains('\n'));
+
+        const QJsonObject longer{{"script", "WAIT 10"},
+            {"name", QStringLiteral("Open PDM for TEST/QCLSRC and check the entries")}};
+        emit provider.toolCallReceived({"long-name", agent::kToolRunScript,
+            QString::fromUtf8(QJsonDocument(longer).toJson(QJsonDocument::Compact)), {}});
+        const auto longTitle = doc->find("Open PDM for TEST/QCLSRC").block();
+        QVERIFY(longTitle.isValid());
+        panel.appendAssistantMessage("Keep this selected.");
+        transcript->setTextCursor(doc->find("Keep this selected."));
+        auto font = transcript->font();
+        font.setPointSize(32);
+        transcript->setFont(font);
+        panel.resize(250, 400);
+        QTRY_VERIFY(longTitle.isValid() && longTitle.text().contains(QChar(0x2026)));
+        doc->documentLayout()->blockBoundingRect(longTitle);
+        QCOMPARE(longTitle.layout()->lineCount(), 1);
+        QCOMPARE(transcript->textCursor().selectedText(), QString("Keep this selected."));
+        QCOMPARE(transcript->horizontalScrollBar()->maximum(), 0);
+    }
+
     void collapsedScriptBoxFitsTranscriptWidth() {
         auto &config = agent::AgentConfig::instance();
         const bool previous = config.autoAcceptToolCalls();
