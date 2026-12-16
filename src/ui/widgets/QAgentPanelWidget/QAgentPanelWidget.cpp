@@ -72,7 +72,7 @@ static QRegularExpressionMatchIterator sendKeyItems(const QString &keys) {
     return tokenPattern.globalMatch(keys);
 }
 
-static QString sendKeyChipsHtml(const QStringList &items, const QColor &background, const QColor &text) {
+static QString toolChipsHtml(const QStringList &items, const QColor &background, const QColor &text) {
     const int endpoint = background.lightness() < 128 ? 255 : 0;
     const auto channel = [endpoint](int value) { return qRound(value + (endpoint - value) * 0.22); };
     const QColor chipBackground(channel(background.red()), channel(background.green()), channel(background.blue()));
@@ -1018,7 +1018,7 @@ QString QAgentPanelWidget::buildCollapsibleHtml(int blockId) const {
         QString title = block.title.isEmpty() ? QString()
             : QStringLiteral("<span style='white-space:pre-wrap;'>%1</span>").arg(block.title.toHtmlEscaped());
         if (!block.header.chips.isEmpty())
-            title = sendKeyChipsHtml(block.header.chips, QColor(codeBg), QColor(codeText));
+            title = toolChipsHtml(block.header.chips, QColor(codeBg), QColor(codeText));
         if (!block.header.icon.isEmpty()) {
             // Qt attaches named anchors to text fragments, including in an icon-only header.
             const auto icon = QStringLiteral("&#8203;")
@@ -1185,7 +1185,9 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         }
     } else if (call.name == agent::kToolTypeText) {
         box.header = {QStringLiteral("keyboard"), tr("Typing"), {}};
-        box.title = tr("\"%1\"").arg(call.typeText());
+        const auto text = call.typeText();
+        if (!text.isEmpty())
+            box.header.chips.append(text);
     } else if (call.name == agent::kToolSetCursorPosition) {
         box.header = {QStringLiteral("mouse"), tr("Moving cursor to"), {}};
         box.title = tr("row=%1, col=%2").arg(call.row()).arg(call.col());
