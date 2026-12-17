@@ -24,12 +24,14 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDialog>
 #include <QFile>
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStandardPaths>
@@ -38,6 +40,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QUuid>
 #include <QWheelEvent>
 #include <QtTest/QtTest>
 #include <algorithm>
@@ -58,6 +61,8 @@ class TestSaveSessionProfileEdits : public QObject {
     void cleanup();
 
     void saveAsksBeforeReplacingEditedProfile();
+    void saveAsCompletesAfterClosingOriginatingTab();
+    void overwriteCompletesAfterClosingOriginatingTab();
     void editBeforeQuickThemeStillAsks();
     void settingsApplyToAllSavesTheme();
     void replayThemeDoesNotChangeSameNamedProfile();
@@ -179,6 +184,53 @@ void TestSaveSessionProfileEdits::saveAsksBeforeReplacingEditedProfile() {
     QCOMPARE(savedUser(), QStringLiteral("ORIGINAL"));
     save();
     QCOMPARE(m_questions.size(), 2);
+}
+
+void TestSaveSessionProfileEdits::saveAsCompletesAfterClosingOriginatingTab() {
+    const QString name = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto remove = qScopeGuard([&] { session::SessionManager().deleteSession(name); });
+    auto *tabs = m_window->findChild<QTabWidget *>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->count(), 1);
+    bool closed = false;
+    QTimer::singleShot(0, m_window, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        auto *nameEdit = dialog ? dialog->findChild<QLineEdit *>() : nullptr;
+        if (!nameEdit) {
+            if (dialog) dialog->reject();
+            return;
+        }
+        closed = QMetaObject::invokeMethod(m_window, "onCloseTabRequested", Q_ARG(int, 0));
+        nameEdit->setText(name);
+        dialog->accept();
+    });
+
+    QVERIFY(QMetaObject::invokeMethod(m_window, "onSaveSessionAs"));
+    QVERIFY(closed);
+    QCOMPARE(tabs->count(), 0);
+    session::SessionConfig saved;
+    QVERIFY(session::SessionManager().loadSession(name, saved));
+    QCOMPARE(saved.username(), QStringLiteral("ORIGINAL"));
+}
+
+void TestSaveSessionProfileEdits::overwriteCompletesAfterClosingOriginatingTab() {
+    editProfile();
+    m_answer = QStringLiteral("Yes");
+    m_responder->stop();
+    auto *tabs = m_window->findChild<QTabWidget *>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->count(), 1);
+    bool closed = false;
+    QTimer::singleShot(0, m_window, [&] {
+        closed = QMetaObject::invokeMethod(m_window, "onCloseTabRequested", Q_ARG(int, 0));
+        m_responder->start(20);
+    });
+
+    save();
+    QVERIFY(closed);
+    QCOMPARE(tabs->count(), 0);
+    QCOMPARE(m_questions.size(), 1);
+    QCOMPARE(savedUser(), QStringLiteral("ORIGINAL"));
 }
 
 void TestSaveSessionProfileEdits::editBeforeReconnectStillAsks() {
