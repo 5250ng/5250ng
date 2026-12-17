@@ -875,7 +875,7 @@ bool loadCapture(const QByteArray &data, QVector<ReplaySession> &sessions, bool 
         if (!tcp.payload.isEmpty()) {
             TcpSegment seg;
             seg.tsUsec = pkt.tsUsec;
-            seg.seq = tcp.seq;
+            seg.seq = tcp.seq + (tcp.syn ? 1u : 0u); // SYN consumes one sequence number before the payload.
             seg.payload = tcp.payload;
             dir.payloadBytes += tcp.payload.size();
             dir.segments.append(seg);

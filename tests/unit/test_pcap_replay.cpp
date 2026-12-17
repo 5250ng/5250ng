@@ -298,7 +298,7 @@ struct ConversationBuilder {
     qint64 ts = 1700000000000000LL; // µs
     quint16 serverPort = SERVER_PORT;
 
-    void handshake() {
+    void handshake(const QByteArray &synAckPayload = {}) {
         TcpParams syn;
         syn.srcIp = CLIENT_IP; syn.dstIp = SERVER_IP;
         syn.srcPort = CLIENT_PORT; syn.dstPort = serverPort;
@@ -312,10 +312,11 @@ struct ConversationBuilder {
         synAck.srcPort = serverPort; synAck.dstPort = CLIENT_PORT;
         synAck.seq = serverSeq; synAck.ack = clientSeq + 1;
         synAck.flags = TCP_SYN | TCP_ACK;
+        synAck.payload = synAckPayload;
         synAck.ipv6 = ipv6;
         packets.append({ts, buildFrame(synAck)});
         ts += 1000;
-        serverSeq++;
+        serverSeq += 1 + synAckPayload.size();
         clientSeq++;
     }
 
@@ -722,6 +723,23 @@ class TestPcapReplay : public QObject {
                  qPrintable(error));
         QCOMPARE(session.records.size(), 1);
         QCOMPARE(session.records[0].data, rec);
+    }
+
+    void testPayloadOnSynAckKeepsFirstByte() {
+        ConversationBuilder conv;
+        conv.serverSeq = std::numeric_limits<quint32>::max(); // Payload starts at zero.
+        const QByteArray record = gdsRecord(QByteArray("SYN-PAYLOAD"));
+        const QByteArray wire = withEor(record);
+        conv.handshake(wire.left(7));
+        conv.serverSends(wire.mid(7));
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records.first().data, record);
+        QVERIFY(session.gaps.isEmpty());
     }
 
     void testRetransmissionDeduplicated() {
