@@ -330,6 +330,7 @@ class TestAgentClear : public QObject {
         layout.addWidget(&panel);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QApplication::setActiveWindow(&window);
 
         auto *input = panel.findChild<QPlainTextEdit *>();
         QVERIFY(input);
@@ -374,6 +375,7 @@ class TestAgentClear : public QObject {
         QSignalSpy selectedInWindow(&windowSelectAll, &QShortcut::activated);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QApplication::setActiveWindow(&window);
         transcript->setFocus();
         QTRY_VERIFY(transcript->hasFocus());
 
@@ -726,6 +728,7 @@ class TestAgentClear : public QObject {
         panel.setTerminalConnected(true);
         panel.show();
         QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        QApplication::setActiveWindow(&panel);
         auto *input = panel.findChild<QPlainTextEdit *>();
         auto *transcript = panel.findChild<QTextBrowser *>();
         auto *stop = findButton(panel, "Stop");
@@ -930,6 +933,7 @@ class TestAgentClear : public QObject {
         panel.resize(420, 500);
         panel.show();
         QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        QApplication::setActiveWindow(&panel);
         auto *transcript = panel.findChild<QTextBrowser *>();
         QVERIFY(transcript);
         const QString first = QStringLiteral("  a  b\n\n<first>");
