@@ -19,12 +19,14 @@
 #include <QClipboard>
 #include <QDebug>
 #include <QFocusEvent>
+#include <QFontInfo>
 #include <QFontMetrics>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QtMath>
 
 namespace ui::widgets {
 
@@ -51,12 +53,11 @@ QSize Q5250ScreenWidget::minimumSizeHint() const {
 /**
  * Compute character cell size and font scaling to fit the widget dimensions.
  *
- * In Packed mode, the font aspect ratio is preserved and the grid is centered
+ * In Packed mode, the cell aspect ratio is fixed and the grid is centered
  * within the widget (some horizontal or vertical space is unused).
  *
  * In Wide mode, cells are stretched to fill the entire widget width and height.
- * The font is scaled to fit the cell height; characters are drawn centered
- * inside their (potentially wider) cells.
+ * The font fits the cell height and width in both modes.
  */
 void Q5250ScreenWidget::calculateCellSize() {
     if (!m_screenBuffer) {
@@ -88,55 +89,63 @@ void Q5250ScreenWidget::calculateCellSize() {
         m_cellHeightF = static_cast<qreal>(widgetSize.height()) / rows;
         if (m_cellWidthF < 1.0) m_cellWidthF = 1.0;
         if (m_cellHeightF < 1.0) m_cellHeightF = 1.0;
-        m_cellSize = QSize(qRound(m_cellWidthF), qRound(m_cellHeightF));
-
-        // Scale font to match cell height
-        QFontMetrics fm(m_baseFont);
-        int baseFontHeight = fm.height();
-        if (baseFontHeight > 0 && baseFontHeight != m_cellSize.height()) {
-            double scaleFactor = m_cellHeightF / baseFontHeight;
-            int newPixelSize = qMax(1, qRound(m_baseFont.pixelSize() * scaleFactor));
-            m_font = m_baseFont;
-            m_font.setPixelSize(newPixelSize);
-        } else {
-            m_font = m_baseFont;
-        }
     } else {
-        // Packed mode: preserve font aspect ratio
+        // Packed mode: preserve cell aspect ratio
         double idealCellWidth = static_cast<double>(widgetSize.width()) / cols;
         double idealCellHeight = static_cast<double>(widgetSize.height()) / rows;
-
-        double fontAR = kCellAspectRatio;
 
         double cellAspectRatio = idealCellWidth / idealCellHeight;
 
         double finalCellWidth, finalCellHeight;
-        if (cellAspectRatio > fontAR) {
+        if (cellAspectRatio > kCellAspectRatio) {
             finalCellHeight = idealCellHeight;
-            finalCellWidth = finalCellHeight * fontAR;
+            finalCellWidth = finalCellHeight * kCellAspectRatio;
         } else {
             finalCellWidth = idealCellWidth;
-            finalCellHeight = finalCellWidth / fontAR;
+            finalCellHeight = finalCellWidth / kCellAspectRatio;
         }
 
         m_cellWidthF = finalCellWidth;
         m_cellHeightF = finalCellHeight;
-        m_cellSize = QSize(qRound(finalCellWidth), qRound(finalCellHeight));
-
-        // Scale font using fm.height() which matches QPainter::drawText layout
-        QFontMetrics fm(m_baseFont);
-        int baseFontHeight = fm.height();
-        int targetFontHeight = m_cellSize.height();
-
-        if (baseFontHeight != targetFontHeight && baseFontHeight > 0) {
-            double scaleFactor = static_cast<double>(targetFontHeight) / baseFontHeight;
-            int newPixelSize = qMax(1, qRound(m_baseFont.pixelSize() * scaleFactor));
-            m_font = m_baseFont;
-            m_font.setPixelSize(newPixelSize);
-        } else {
-            m_font = m_baseFont;
-        }
     }
+    m_cellSize = QSize(qRound(m_cellWidthF), qRound(m_cellHeightF));
+
+    // Adjacent cell boundaries are rounded individually. Fit the smallest
+    // resulting rectangle so a glyph fits regardless of its row or column.
+    const int width = qMax(1, qFloor(m_cellWidthF));
+    const int height = qMax(1, qFloor(m_cellHeightF));
+    const QFontMetricsF baseMetrics(m_baseFont, this);
+    const int basePixels = QFontInfo(m_baseFont).pixelSize();
+    m_font = m_baseFont;
+    int smallest = 1;
+    int largest = qMax(1, qRound(basePixels * (height / baseMetrics.height())));
+    const auto &codePage = displayedCodePage();
+    auto fitsCell = [&](int pixels) {
+        m_font.setPixelSize(pixels);
+        const QFontMetricsF metrics(m_font, this);
+        if (metrics.height() > height)
+            return false;
+        for (int byte = 0; byte < 256; ++byte) {
+            const QChar ch = codePage.toUnicode(static_cast<uint8_t>(byte));
+            if (!ch.isPrint() || ch.isSpace())
+                continue;
+            const QRectF ink = metrics.boundingRect(ch);
+            const qreal halfAdvance = metrics.horizontalAdvance(ch) / 2;
+            // Text is centered by its advance. Include any ink beyond either
+            // edge of that centered glyph, including negative bearings.
+            if (halfAdvance - ink.left() > width / 2.0 || ink.right() - halfAdvance > width / 2.0)
+                return false;
+        }
+        return true;
+    };
+    while (smallest < largest) {
+        const int pixels = smallest + (largest - smallest + 1) / 2;
+        if (fitsCell(pixels))
+            smallest = pixels;
+        else
+            largest = pixels - 1;
+    }
+    m_font.setPixelSize(smallest);
 }
 
 void Q5250ScreenWidget::overrideCellWidth(qreal w) {
