@@ -897,8 +897,8 @@ bool loadCapture(const QByteArray &data, QVector<ReplaySession> &sessions, bool 
         if (error) *error = QStringLiteral("No telnet/TN5250 flow found in capture");
         return false;
     }
-    // Preserve the previous default: most TCP payload, with capture order
-    // breaking ties. The chooser also exposes smaller replayable streams.
+    // Rank replayable streams by TCP payload volume, with capture order
+    // breaking ties.
     std::stable_sort(candidates.begin(), candidates.end(), [](const Flow *a, const Flow *b) {
         return a->ab.payloadBytes + a->ba.payloadBytes > b->ab.payloadBytes + b->ba.payloadBytes;
     });
@@ -917,13 +917,13 @@ bool loadCapture(const QByteArray &data, QVector<ReplaySession> &sessions, bool 
                    static_cast<uchar>(record.data[2]) == GDS_RECORD_TYPE_HI &&
                    static_cast<uchar>(record.data[3]) == GDS_RECORD_TYPE_LO;
         };
-        if (!session.records.isEmpty() && (!all ||
-            std::any_of(session.records.cbegin(), session.records.cend(), hasGdsFrame))) {
-            session.serverEndpoint = (serverIsA ? candidate->a : candidate->b).toString();
-            session.clientEndpoint = (serverIsA ? candidate->b : candidate->a).toString();
-            readTerminalNegotiation(serverIsA ? candidate->ba : candidate->ab, session);
-            sessions.append(std::move(session));
-        }
+        if (!std::any_of(session.records.cbegin(), session.records.cend(), hasGdsFrame))
+            continue;
+
+        session.serverEndpoint = (serverIsA ? candidate->a : candidate->b).toString();
+        session.clientEndpoint = (serverIsA ? candidate->b : candidate->a).toString();
+        readTerminalNegotiation(serverIsA ? candidate->ba : candidate->ab, session);
+        sessions.append(std::move(session));
         if (!all)
             break;
     }
