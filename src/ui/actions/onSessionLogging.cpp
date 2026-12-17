@@ -25,15 +25,15 @@ void MainWindow::onToggleSessionLogging() {
     if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size()) return;
     Session *s = m_sessions[m_activeIndex];
 
-    if (!s->sessionLogger) {
-        s->sessionLogger = new core::SessionLogger(s->container);
-    }
+    if (!s->sessionLogger) return;
 
     if (s->sessionLogger->isActive()) {
-        s->sessionLogger->stop();
+        const bool saved = s->sessionLogger->stop();
         m_sessionLoggingAction->setChecked(false);
-        qt_ui_style::StyledMessageBox::information(this, "Session Logging",
-            QString("Logging stopped.\nLog saved to: %1").arg(s->sessionLogger->filePath()));
+        if (saved) {
+            qt_ui_style::StyledMessageBox::information(this, "Session Logging",
+                QString("Logging stopped.\nLog saved to: %1").arg(s->sessionLogger->filePath()));
+        }
     } else {
         QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
                       + "/logs";
@@ -49,9 +49,7 @@ void MainWindow::onToggleSessionLogging() {
             m_sessionLoggingAction->setChecked(true);
             s->sessionLogger->logEvent(
                 QString("Connected to %1:%2").arg(s->config.hostname()).arg(s->config.port()));
-        } else {
-            qt_ui_style::StyledMessageBox::warning(this, "Session Logging",
-                QString("Failed to open log file:\n%1").arg(path));
-        }
+        } else
+            m_sessionLoggingAction->setChecked(false);
     }
 }

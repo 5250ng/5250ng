@@ -22,9 +22,14 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest/QtTest>
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 // Regression tests for issue #352: Session > View Session Logs opened the
 // application log, so a tab's own session log could not be viewed.
@@ -37,6 +42,63 @@ class TestSessionLogView : public QObject {
     }
 
   private slots:
+    void reportsWriteFailure_data() {
+        QTest::addColumn<QString>("phase");
+        QTest::newRow("header") << QString("header");
+        QTest::newRow("event") << QString("event");
+        QTest::newRow("screen") << QString("screen");
+        QTest::newRow("footer") << QString("footer");
+    }
+
+    void reportsWriteFailure() {
+#ifndef Q_OS_UNIX
+        QSKIP("Needs RLIMIT_FSIZE to fail a buffered log write");
+#else
+        QFETCH(QString, phase);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("session.log");
+        core::SessionLogger logger;
+        QSignalSpy failure(&logger, &core::SessionLogger::writeFailed);
+        if (phase != "header")
+            QVERIFY(logger.start(path));
+
+        struct rlimit original;
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &original), 0);
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        const auto restore = qScopeGuard([&] {
+            setrlimit(RLIMIT_FSIZE, &original);
+            std::signal(SIGXFSZ, handler);
+        });
+        struct rlimit limit = original;
+        limit.rlim_cur = 0;
+        QCOMPARE(setrlimit(RLIMIT_FSIZE, &limit), 0);
+        bool reportedSuccess = false;
+        if (phase == "header")
+            reportedSuccess = logger.start(path);
+        else if (phase == "event")
+            logger.logEvent("event");
+        else if (phase == "screen")
+            logger.logScreenTransition("screen", 1, 6);
+        else
+            reportedSuccess = logger.stop();
+        QCOMPARE(setrlimit(RLIMIT_FSIZE, &original), 0);
+
+        QVERIFY(!reportedSuccess);
+        QVERIFY(!logger.isActive());
+        QCOMPARE(failure.size(), 1);
+        QCOMPARE(failure.first().at(0).toString(), path);
+        QVERIFY(!failure.first().at(1).toString().isEmpty());
+        logger.logEvent("ignore after failure");
+        QCOMPARE(failure.size(), 1);
+
+        // A fresh start resets the stream after an earlier error.
+        QVERIFY(logger.start(path));
+        QVERIFY(logger.stop());
+        QCOMPARE(failure.size(), 1);
+#endif
+    }
+
     void showsTheTabsLogAndFollowsIt() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

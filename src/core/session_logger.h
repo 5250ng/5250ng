@@ -42,7 +42,7 @@ class SessionLogger : public QObject {
     static QString logFilePath(const QString &dir, const QString &host, const QDateTime &when);
 
     bool start(const QString &filePath, Verbosity verbosity = ScreensAndKeys);
-    void stop();
+    bool stop();
     bool isActive() const { return m_active; }
 
     void logScreenTransition(const QString &screenText, int rows, int cols);
@@ -54,8 +54,13 @@ class SessionLogger : public QObject {
     Verbosity verbosity() const { return m_verbosity; }
     QString filePath() const { return m_filePath; }
 
+  signals:
+    void writeFailed(const QString &path, const QString &error);
+
   private:
-    void writeLine(const QString &line);
+    void writeLine(const QString &line, Verbosity minimumVerbosity = ScreensOnly);
+    bool flush(QMutexLocker<QMutex> &lock);
+    bool fail(QMutexLocker<QMutex> &lock);
 
     bool m_active = false;
     Verbosity m_verbosity = ScreensAndKeys;
