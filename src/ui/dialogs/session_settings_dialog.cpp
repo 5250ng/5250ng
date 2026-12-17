@@ -1126,8 +1126,13 @@ void SessionSettingsDialog::onDeleteTheme() {
                                          QString("Delete theme \"%1\"?").arg(t.displayName));
     if (result != qt_ui_style::StyledMessageBox::Yes) return;
 
-    mgr.deleteUserTheme(m_currentThemeId);
-    m_currentThemeId = ui::themes::TerminalThemeManager::defaultThemeId();
+    if (!mgr.deleteUserTheme(t.id)) {
+        qt_ui_style::StyledMessageBox::warning(this, "Delete Theme",
+            QString("Could not delete theme \"%1\".").arg(t.displayName));
+        return;
+    }
+    if (m_currentThemeId == t.id)
+        m_currentThemeId = ui::themes::TerminalThemeManager::defaultThemeId();
     populateThemeDropdown();
 }
 

@@ -26,6 +26,7 @@
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest/QtTest>
 #ifdef Q_OS_UNIX
 #include <csignal>
@@ -158,6 +159,110 @@ class TestThemeImportPaths : public QObject {
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), previous);
 #endif
+    }
+
+    void deletesLoadedSourcesAfterSavingEdits() {
+        QDir directory(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                       + "/terminal_themes");
+        QVERIFY(directory.mkpath("."));
+        TerminalTheme theme;
+        theme.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString json = directory.filePath("backup-" + theme.id + ".json");
+        const QString legacy = directory.filePath("copied-" + theme.id + ".5250theme");
+        const auto cleanup = qScopeGuard([&] {
+            QFile::remove(json);
+            QFile::remove(legacy);
+        });
+        auto &manager = TerminalThemeManager::instance();
+        QVERIFY(manager.exportTheme(theme, json));
+        QVERIFY(manager.exportTheme(theme, legacy));
+        manager.loadUserThemes();
+        QVERIFY(manager.hasTheme(theme.id));
+        theme.displayName = "Edited";
+        QVERIFY(manager.saveUserTheme(theme));
+        QVERIFY(!QFile::exists(directory.filePath(theme.id + ".json")));
+
+        QVERIFY(manager.deleteUserTheme(theme.id));
+        QVERIFY(!QFile::exists(json));
+        QVERIFY(!QFile::exists(legacy));
+        manager.loadUserThemes();
+        QVERIFY(!manager.hasTheme(theme.id));
+    }
+
+    void keepsThemeRegisteredWhenSourceRemovalFails() {
+        QDir directory(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                       + "/terminal_themes");
+        QVERIFY(directory.mkpath("."));
+        TerminalTheme theme;
+        theme.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString path = directory.filePath("copied-" + theme.id + ".5250theme");
+        const auto cleanup = qScopeGuard([&] {
+            QFile::remove(path);
+            QDir().rmdir(path);
+        });
+        auto &manager = TerminalThemeManager::instance();
+        QVERIFY(manager.exportTheme(theme, path));
+        manager.loadUserThemes();
+        QVERIFY(manager.hasTheme(theme.id));
+        QVERIFY(QFile::remove(path));
+        QVERIFY(QDir().mkdir(path));
+        QSignalSpy removed(&manager, &TerminalThemeManager::themeRemoved);
+        QVERIFY(!manager.deleteUserTheme(theme.id));
+        QVERIFY(manager.hasTheme(theme.id));
+        QVERIFY(removed.isEmpty());
+
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(manager.deleteUserTheme(theme.id));
+        QCOMPARE(removed.size(), 1);
+    }
+
+    void preservesSourceOfAnotherThemeWhenFilenameMatchesId() {
+        QDir directory(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                       + "/terminal_themes");
+        QVERIFY(directory.mkpath("."));
+        TerminalTheme newcomer;
+        newcomer.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString path = directory.filePath(newcomer.id + ".json");
+        const QString newPath = directory.filePath(newcomer.id + "_1.json");
+        const auto cleanup = qScopeGuard([&] {
+            QFile::remove(path);
+            QFile::remove(newPath);
+        });
+        TerminalTheme existing;
+        existing.id = newcomer.id + "-existing";
+        auto &manager = TerminalThemeManager::instance();
+        QVERIFY(manager.exportTheme(existing, path));
+        manager.loadUserThemes();
+        QVERIFY(manager.saveUserTheme(newcomer));
+        QVERIFY(manager.deleteUserTheme(existing.id));
+        QVERIFY(!QFile::exists(path));
+        QVERIFY(QFile::exists(newPath));
+        manager.loadUserThemes();
+        QVERIFY(manager.hasTheme(newcomer.id));
+        QVERIFY(manager.deleteUserTheme(newcomer.id));
+    }
+
+    void leavesSourceAloneWhenFileNowContainsAnotherTheme() {
+        QDir directory(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                       + "/terminal_themes");
+        QVERIFY(directory.mkpath("."));
+        TerminalTheme theme;
+        theme.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString path = directory.filePath("copied-" + theme.id + ".5250theme");
+        const auto cleanup = qScopeGuard([&] { QFile::remove(path); });
+        auto &manager = TerminalThemeManager::instance();
+        QVERIFY(manager.exportTheme(theme, path));
+        manager.loadUserThemes();
+        QVERIFY(manager.hasTheme(theme.id));
+
+        TerminalTheme replacement;
+        replacement.id = theme.id + "-replacement";
+        QVERIFY(manager.exportTheme(replacement, path));
+        QVERIFY(manager.deleteUserTheme(theme.id));
+        QVERIFY(QFile::exists(path));
+        manager.loadUserThemes();
+        QVERIFY(manager.hasTheme(replacement.id));
+        QVERIFY(manager.deleteUserTheme(replacement.id));
     }
 
   private:

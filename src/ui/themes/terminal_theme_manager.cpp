@@ -17,14 +17,46 @@
 #include "terminal_theme_manager.h"
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUuid>
+#include <algorithm>
 
 namespace ui::themes {
+
+namespace {
+
+enum class ThemeSource { Missing, SameTheme, OtherTheme, Unreadable };
+
+ThemeSource checkThemeSource(const QString &path, const QString &id) {
+    const QFileInfo info(path);
+    if (!info.exists() && !info.isSymLink()) {
+        const QFileInfo parent(info.absolutePath());
+        if (!parent.exists())
+            return ThemeSource::Missing;
+#ifdef Q_OS_UNIX
+        if (!parent.isExecutable())
+            return ThemeSource::Unreadable;
+#endif
+        return parent.isReadable() ? ThemeSource::Missing : ThemeSource::Unreadable;
+    }
+    if (!info.isFile())
+        return ThemeSource::Unreadable;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return ThemeSource::Unreadable;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    const QString storedId = doc.object().value("id").toString();
+    if (storedId.isEmpty())
+        return ThemeSource::Unreadable;
+    return storedId == id ? ThemeSource::SameTheme : ThemeSource::OtherTheme;
+}
+
+} // namespace
 
 TerminalThemeManager &TerminalThemeManager::instance() {
     static TerminalThemeManager inst;
@@ -88,7 +120,9 @@ void TerminalThemeManager::loadUserThemes() {
 
     const QStringList files = dir.entryList({"*.json", "*.5250theme"}, QDir::Files);
     for (const QString &file : files) {
-        QFile f(dir.absoluteFilePath(file));
+        QMutexLocker locker(&m_mutex);
+        const QString path = dir.absoluteFilePath(file);
+        QFile f(path);
         if (!f.open(QIODevice::ReadOnly)) {
             continue;
         }
@@ -105,7 +139,19 @@ void TerminalThemeManager::loadUserThemes() {
             continue;
         }
         theme.builtin = false;
-        registerTheme(theme);
+        // A file edited between loads can now belong to a different theme.
+        for (auto it = m_userThemePaths.begin(); it != m_userThemePaths.end();) {
+            it->removeAll(path);
+            if (it->isEmpty())
+                it = m_userThemePaths.erase(it);
+            else
+                ++it;
+        }
+        auto &paths = m_userThemePaths[theme.id];
+        paths.append(path);
+        m_themes.insert(theme.id, theme);
+        locker.unlock();
+        emit themeRegistered(theme.id);
     }
 }
 
@@ -209,9 +255,37 @@ bool TerminalThemeManager::saveUserTheme(const TerminalTheme &theme) {
         return false;
     }
 
-    QString filename = theme.id;
-    filename.replace(QRegularExpression("[^a-zA-Z0-9_-]"), "_");
-    QString path = dir.absoluteFilePath(filename + ".json");
+    QMutexLocker locker(&m_mutex);
+    auto &paths = m_userThemePaths[theme.id];
+    QString path;
+    while (!paths.isEmpty()) {
+        const auto source = checkThemeSource(paths.last(), theme.id);
+        if (source == ThemeSource::Unreadable)
+            return false;
+        if (source != ThemeSource::OtherTheme) {
+            path = paths.last();
+            break;
+        }
+        paths.removeLast();
+    }
+    if (path.isEmpty()) {
+        QString filename = theme.id;
+        filename.replace(QRegularExpression("[^a-zA-Z0-9_-]"), "_");
+        path = dir.absoluteFilePath(filename + ".json");
+        if (QFileInfo(path).isDir())
+            return false;
+        auto occupied = [this](const QString &candidate) {
+            const QFileInfo info(candidate);
+            return info.exists() || info.isSymLink()
+                || std::any_of(m_userThemePaths.cbegin(), m_userThemePaths.cend(),
+                               [&](const QStringList &sources) { return sources.contains(candidate); });
+        };
+        for (int suffix = 1; occupied(path); ++suffix)
+            path = dir.absoluteFilePath(QStringLiteral("%1_%2.json").arg(filename).arg(suffix));
+    }
+    // Saving a copied theme must not write through a link outside the library.
+    if (QFileInfo(path).isSymLink())
+        return false;
 
     QJsonDocument doc(theme.toJson());
     QSaveFile f(path);
@@ -224,7 +298,11 @@ bool TerminalThemeManager::saveUserTheme(const TerminalTheme &theme) {
     // Update registry
     TerminalTheme saved = theme;
     saved.builtin = false;
-    registerTheme(saved);
+    if (paths.isEmpty())
+        m_userThemePaths[theme.id].append(path);
+    m_themes.insert(saved.id, saved);
+    locker.unlock();
+    emit themeRegistered(saved.id);
     return true;
 }
 
@@ -236,14 +314,22 @@ bool TerminalThemeManager::deleteUserTheme(const QString &id) {
     if (m_themes.value(id).builtin) {
         return false; // Cannot delete builtin themes
     }
+    auto paths = m_userThemePaths.find(id);
+    if (paths != m_userThemePaths.end()) {
+        // More than one supported file can carry the same theme ID.
+        // Drop successfully removed paths so a partial failure can be retried.
+        while (!paths->isEmpty()) {
+            const QString &path = paths->first();
+            const auto source = checkThemeSource(path, id);
+            if (source == ThemeSource::Unreadable
+                || (source == ThemeSource::SameTheme && !QFile::remove(path)))
+                return false;
+            paths->removeFirst();
+        }
+        m_userThemePaths.erase(paths);
+    }
     m_themes.remove(id);
     locker.unlock();
-
-    // Remove file
-    QDir dir(userThemesDir());
-    QString filename = id;
-    filename.replace(QRegularExpression("[^a-zA-Z0-9_-]"), "_");
-    dir.remove(filename + ".json");
 
     emit themeRemoved(id);
     return true;
