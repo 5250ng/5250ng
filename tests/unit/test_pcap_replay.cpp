@@ -503,7 +503,8 @@ class TestPcapReplay : public QObject {
         ConversationBuilder conv;
         conv.handshake();
         conv.serverSends(telnetNegotiation());
-        conv.serverSends(QByteArray::fromHex("aabbffef"));
+        const QByteArray complete = gdsRecord(QByteArray("BEFORE-GAP"));
+        conv.serverSends(withEor(complete));
         conv.serverSends(QByteArray::fromHex("ccff"));
         conv.serverSeq += 3; // FF DD FF never captured
         conv.serverSends(QByteArray::fromHex("ef"));
@@ -514,7 +515,7 @@ class TestPcapReplay : public QObject {
         QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
                  qPrintable(error));
         QCOMPARE(session.records.size(), 1);
-        QCOMPARE(session.records[0].data.toHex(), QByteArray("aabb"));
+        QCOMPARE(session.records[0].data, complete);
         QCOMPARE(session.gaps.size(), 1);
     }
 
@@ -838,6 +839,36 @@ class TestPcapReplay : public QObject {
         QCOMPARE(session.records.size(), 1);
         QCOMPARE(session.records[0].data, rec);
         QCOMPARE(session.serverEndpoint, QStringLiteral("10.0.0.1:23"));
+    }
+
+    void testAutomaticReplaySkipsLargerTelnetFlows_data() {
+        QTest::addColumn<QByteArray>("extraData");
+        QTest::newRow("negotiation-only") << QByteArray();
+        QTest::newRow("non-gds-record") << withEor(QByteArray(32, 'x'));
+    }
+
+    void testAutomaticReplaySkipsLargerTelnetFlows() {
+        QFETCH(QByteArray, extraData);
+        ConversationBuilder conv;
+        conv.handshake();
+        const QByteArray record = gdsRecord(QByteArray("DISPLAY"));
+        conv.serverSends(withEor(record));
+
+        TcpParams telnet;
+        telnet.srcIp = SERVER_IP;
+        telnet.dstIp = CLIENT_IP;
+        telnet.srcPort = SERVER_PORT;
+        telnet.dstPort = CLIENT_PORT + 1;
+        telnet.seq = 1;
+        telnet.payload = telnetNegotiation() + QByteArray::fromHex("FFF1").repeated(64) + extraData;
+        conv.packets.prepend({conv.ts - 50000, buildFrame(telnet)});
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records.first().data, record);
     }
 
     void testServerInferredFromPortWithoutHandshake() {
