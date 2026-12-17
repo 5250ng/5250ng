@@ -26,13 +26,14 @@ using namespace core;
 /**
  * Capture the visible contents of the current session tab as a PNG.
  *
- * Prompts the user for a destination file and saves a snapshot of the tab.
+ * Takes a snapshot before prompting the user for its destination file.
  */
 void MainWindow::onTakeScreenshot() {
     if (m_activeIndex < 0 || m_activeIndex >= m_sessions.size()) {
         qt_ui_style::StyledMessageBox::information(this, "Screenshot", "No active session tab to capture.");
         return;
     }
+    const QPixmap pixmap = m_sessions[m_activeIndex]->container->grab();
     QString defaultPath = QDir::homePath() + "/tn5250ng-screenshot.png";
     QString fileName = QFileDialog::getSaveFileName(
         this, "Save Screenshot", defaultPath, "PNG Images (*.png)"
@@ -40,8 +41,6 @@ void MainWindow::onTakeScreenshot() {
     if (fileName.isEmpty()) {
         return;
     }
-    QWidget *tabWidgetContainer = m_sessions[m_activeIndex]->container;
-    QPixmap pixmap = tabWidgetContainer->grab();
     if (!pixmap.save(fileName, "PNG")) {
         qt_ui_style::StyledMessageBox::warning(this, "Screenshot", "Failed to save screenshot to the selected file.");
     }

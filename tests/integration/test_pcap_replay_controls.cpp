@@ -207,6 +207,37 @@ class TestPcapReplayControls : public QObject {
         QCOMPARE(static_cast<int>(reopened->codePage().id()), 500);
     }
 
+    void screenshotSurvivesClosingItsOriginatingTab() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("screenshot.pcap");
+        const QString screenshot = directory.filePath("terminal.png");
+        QVERIFY(writeCapture(path, {{51000, 0, record(QByteArray::fromHex("0440"))}}));
+
+        MainWindow window;
+        window.show();
+        window.startPcapReplay(path);
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        QTRY_COMPARE(tabs->count(), 1);
+        const QSize imageSize = tabs->widget(0)->grab().size();
+        bool closedTab = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto *picker = window.findChild<QFileDialog *>();
+            if (!picker)
+                return;
+            closedTab = QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0));
+            picker->selectFile(screenshot);
+            static_cast<QDialog *>(picker)->accept();
+        });
+        QVERIFY(QMetaObject::invokeMethod(&window, "onTakeScreenshot"));
+        QVERIFY(closedTab);
+        QCOMPARE(tabs->count(), 0);
+        const QImage saved(screenshot);
+        QVERIFY(!saved.isNull());
+        QCOMPARE(saved.size(), imageSize);
+    }
+
     void closingDuringCaptureLoadIgnoresCompletion() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
