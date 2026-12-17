@@ -17,7 +17,7 @@
 #include "core/macro_recorder.h"
 #include <5250script/script_compiler.h>
 #include <QDir>
-#include <QFile>
+#include <QSaveFile>
 #include <QStandardPaths>
 
 namespace core {
@@ -33,18 +33,22 @@ QFileInfoList listLibraryScripts() {
     return QDir(scriptsDirectory()).entryInfoList({"*.5250script"}, QDir::Files, QDir::Name);
 }
 
-QString createScriptFromTemplate(const QString &name) {
+bool saveLibraryScript(const QString &name, const QString &script, QString &path) {
     QString safeName = MacroRecorder::sanitizeFileName(name);
     QDir dir(scriptsDirectory());
-    QString path = dir.filePath(safeName + ".5250script");
+    path = dir.filePath(safeName + ".5250script");
     int suffix = 1;
     while (QFile::exists(path))
         path = dir.filePath(safeName + "_" + QString::number(suffix++) + ".5250script");
 
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
-        return QString();
-    file.write(QString(
+    QSaveFile file(path);
+    const QByteArray data = script.toUtf8();
+    return file.open(QIODevice::WriteOnly | QIODevice::Text)
+        && file.write(data) == data.size() && file.flush() && file.commit();
+}
+
+QString createScriptFromTemplate(const QString &name) {
+    const QString script = QString(
         "# @script.name = %1\n"
         "# @script.description = \"\"\n"
         "# @script.version = \"1.0\"\n"
@@ -53,9 +57,9 @@ QString createScriptFromTemplate(const QString &name) {
         "EXPECT KEYBOARD UNLOCKED\n"
         "TYPE \"hello\"\n"
         "PRESS ENTER\n"
-    ).arg(core::scripting::ScriptCompiler::quoteMetadataValue(name)).toUtf8());
-    file.close();
-    return path;
+    ).arg(core::scripting::ScriptCompiler::quoteMetadataValue(name));
+    QString path;
+    return saveLibraryScript(name, script, path) ? path : QString();
 }
 
 } // namespace core

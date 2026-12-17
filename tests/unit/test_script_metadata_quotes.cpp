@@ -20,7 +20,12 @@
 #include <5250script/script_compiler.h>
 #include <QFile>
 #include <QStandardPaths>
+#include <QUuid>
 #include <QtTest/QtTest>
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 using core::scripting::ScriptCompiler;
 
@@ -59,6 +64,37 @@ class TestScriptMetadataQuotes : public QObject {
         QFile::remove(path);
         QCOMPARE(meta.name(), name);
         QCOMPARE(meta.menuPath(), name);
+    }
+
+    void libraryWriteFailureLeavesNoScript() {
+#ifndef Q_OS_UNIX
+        QSKIP("Needs RLIMIT_FSIZE to fail a buffered write");
+#else
+        const QString name = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QDir directory(core::scriptsDirectory());
+        const QString templateName = name + "-template";
+        const QString expected = directory.filePath(templateName + ".5250script");
+        struct rlimit original;
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &original), 0);
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        const auto restore = qScopeGuard([&] {
+            setrlimit(RLIMIT_FSIZE, &original);
+            std::signal(SIGXFSZ, handler);
+        });
+        struct rlimit limit = original;
+        limit.rlim_cur = 0;
+        QCOMPARE(setrlimit(RLIMIT_FSIZE, &limit), 0);
+        const bool templateFailed = core::createScriptFromTemplate(templateName).isEmpty();
+        QString recordingPath;
+        const bool recordingSaved = core::saveLibraryScript(name, "PRESS ENTER\n", recordingPath);
+        QCOMPARE(setrlimit(RLIMIT_FSIZE, &original), 0);
+
+        QVERIFY(templateFailed);
+        QVERIFY(!QFile::exists(expected));
+        QVERIFY(!recordingSaved);
+        QCOMPARE(recordingPath, directory.filePath(name + ".5250script"));
+        QVERIFY(!QFile::exists(recordingPath));
+#endif
     }
 };
 
