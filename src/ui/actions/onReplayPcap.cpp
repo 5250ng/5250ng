@@ -31,12 +31,31 @@
 
 namespace {
 
-session::SessionConfig replayConfig(const QString &path) {
+session::SessionConfig replayConfig(const QString &path, core::pcap::ReplaySession replay,
+                                   int codePageOverride = 0, QSize geometryOverride = {}) {
     const QFileInfo file(path);
     session::SessionConfig config;
     config.setName(file.fileName());
     config.setHostname(file.fileName()); // Display-only in replay.
     config.setReplayPcapFile(file.absoluteFilePath());
+    const int page = codePageOverride ? codePageOverride : replay.codePage;
+    if (core::CodePage::isKnownId(page))
+        config.setCodePage(static_cast<core::CodePage::ID>(page));
+
+    QSize size = geometryOverride;
+    config.setReplayGeometryOverride(size.isValid());
+    if (!replay.deviceType.isEmpty()) {
+        config.setDeviceType(replay.deviceType);
+        if (!size.isValid()) {
+            if (const auto *device = tn5250::devices::findSupportedDevice(replay.deviceType))
+                size = QSize(device->columns, device->lines);
+        }
+    }
+    if (size.isValid()) {
+        config.setScreenRows(size.height());
+        config.setScreenCols(size.width());
+    }
+    config.setSelectedReplay(std::move(replay));
     return config;
 }
 
@@ -94,9 +113,7 @@ void MainWindow::loadPcapReplay(const QString &path, bool chooseStream) {
             return;
         }
         if (!chooseStream) {
-            auto config = replayConfig(path);
-            config.setSelectedReplay(std::move(capture->streams.first()));
-            connectToServer(config);
+            connectToServer(replayConfig(path, std::move(capture->streams.first())));
             return;
         }
 
@@ -159,24 +176,9 @@ void MainWindow::loadPcapReplay(const QString &path, bool chooseStream) {
             if (result != QDialog::Accepted)
                 return;
 
-            auto config = replayConfig(path);
             auto &selected = capture->streams[streams->currentIndex()];
-            config.setCodePage(static_cast<core::CodePage::ID>(codePage->currentData().toInt()));
-            QSize size = geometry->currentData().toSize();
-            config.setReplayGeometryOverride(size.isValid());
-            if (!selected.deviceType.isEmpty()) {
-                config.setDeviceType(selected.deviceType);
-                if (!size.isValid()) {
-                    if (const auto *device = tn5250::devices::findSupportedDevice(selected.deviceType))
-                        size = QSize(device->columns, device->lines);
-                }
-            }
-            if (size.isValid()) {
-                config.setScreenRows(size.height());
-                config.setScreenCols(size.width());
-            }
-            config.setSelectedReplay(std::move(selected));
-            connectToServer(config);
+            connectToServer(replayConfig(path, std::move(selected), codePage->currentData().toInt(),
+                                         geometry->currentData().toSize()));
         });
         dialog->open();
     });
