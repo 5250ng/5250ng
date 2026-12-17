@@ -352,18 +352,10 @@ bool TerminalThemeManager::exportTheme(const TerminalTheme &theme, const QString
         }
     }
 
-    QJsonDocument doc(t.toJson());
-    QFile f(filePath);
-    if (!f.open(QIODevice::WriteOnly)) {
-        return false;
-    }
-    QByteArray data = doc.toJson(QJsonDocument::Indented);
-    if (f.write(data) != data.size()) {
-        f.close();
-        return false;
-    }
-    f.close();
-    return true;
+    const QByteArray data = QJsonDocument(t.toJson()).toJson(QJsonDocument::Indented);
+    QSaveFile f(filePath);
+    return f.open(QIODevice::WriteOnly)
+        && f.write(data) == data.size() && f.flush() && f.commit();
 }
 
 } // namespace ui::themes
