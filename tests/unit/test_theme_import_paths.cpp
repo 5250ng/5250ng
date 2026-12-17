@@ -23,9 +23,14 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 using ui::themes::TerminalTheme;
 using ui::themes::TerminalThemeManager;
@@ -118,6 +123,41 @@ class TestThemeImportPaths : public QObject {
                                    .value("background").toObject();
         QVERIFY(!bg.contains("imageData"));
         QVERIFY(TerminalThemeManager::instance().deleteUserTheme(t.id));
+    }
+
+    void failedExportPreservesPreviousTheme() {
+#ifndef Q_OS_UNIX
+        QSKIP("Needs RLIMIT_FSIZE to fail a buffered write");
+#else
+        const QString path = m_tmp.filePath("previous.5250theme");
+        auto &manager = TerminalThemeManager::instance();
+        TerminalTheme theme;
+        theme.id = "previous";
+        QVERIFY(manager.exportTheme(theme, path));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray previous = file.readAll();
+        QVERIFY(!previous.isEmpty());
+        file.close();
+
+        struct rlimit original;
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &original), 0);
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        const auto restore = qScopeGuard([&] {
+            setrlimit(RLIMIT_FSIZE, &original);
+            std::signal(SIGXFSZ, handler);
+        });
+        struct rlimit limit = original;
+        limit.rlim_cur = 0;
+        QCOMPARE(setrlimit(RLIMIT_FSIZE, &limit), 0);
+        theme.displayName = "Replacement";
+        const bool exported = manager.exportTheme(theme, path);
+        QCOMPARE(setrlimit(RLIMIT_FSIZE, &original), 0);
+
+        QVERIFY(!exported);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), previous);
+#endif
     }
 
   private:
