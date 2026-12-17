@@ -26,6 +26,10 @@ QString scriptsDirectory();
 // Scripts in the library folder, sorted by file name.
 QFileInfoList listLibraryScripts();
 
+// Choose a free path for the script and write it atomically. The attempted
+// destination is available to the caller even if the save fails.
+bool saveLibraryScript(const QString &name, const QString &script, QString &path);
+
 // Create a new script from the starter template in the library folder,
 // picking a free file name derived from `name`. Returns the new file's path,
 // or an empty string if it could not be written.
