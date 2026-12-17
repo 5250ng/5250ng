@@ -248,6 +248,16 @@ void Q5250ScreenWidget::setFont(const QFont &font) {
     update();
 }
 
+void Q5250ScreenWidget::setCodePage(core::CodePage::ID id) {
+    if (m_encoder) m_encoder->setCodePage(id);
+    if (m_codePage.id() == id)
+        return;
+    m_codePage = core::CodePage(id);
+    calculateCellSize();
+    updateGeometry();
+    update();
+}
+
 /**
  * @brief Applies a terminal theme (colors, font, cursor, grid, overlays).
  * @param theme Theme to apply.
@@ -276,7 +286,9 @@ void Q5250ScreenWidget::applyTerminalTheme(const ui::themes::TerminalTheme &them
     m_fgColor = theme.adjustColor(theme.colorGreen);
 
     // Apply font
-    QFont newFont(theme.fontFamily);
+    QFont newFont;
+    newFont.setFamilies({theme.fontFamily, QStringLiteral("IBM Plex Mono")});
+    newFont.setStyleHint(QFont::Monospace);
     newFont.setPixelSize(theme.fontSize);
     m_baseFont = newFont;
     m_font = newFont;
