@@ -19,6 +19,7 @@
 #include "core/script_library.h"
 #include <5250script/script_compiler.h>
 #include <QFile>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QUuid>
 #include <QtTest/QtTest>

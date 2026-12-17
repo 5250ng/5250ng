@@ -36,6 +36,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -120,10 +121,24 @@ void MainWindow::onRecordScript() {
                     QString("Script '%1' saved with %2 steps.")
                         .arg(name).arg(macro.steps.size()));
             } else {
-                // Save failed — show the generated script so the user can recover it manually
-                qt_ui_style::StyledMessageBox::information(this, "Save Failed",
-                    QString("Could not save script to:\n%1\n\nGenerated script:\n\n%2")
-                        .arg(path, scriptText));
+                qt_ui_style::BaseFramelessDialog recovery(this);
+                recovery.setWindowTitle("Save Failed");
+                recovery.resize(560, 360);
+                auto *message = new QLabel(QString("Could not save script to:\n%1\n\n"
+                                                   "Copy the generated script below to recover it.").arg(path),
+                                           &recovery);
+                message->setTextFormat(Qt::PlainText);
+                message->setWordWrap(true);
+                auto *script = new QPlainTextEdit(scriptText, &recovery);
+                script->setReadOnly(true);
+                auto *close = new QPushButton("Close", &recovery);
+                connect(close, &QPushButton::clicked, &recovery, &QDialog::accept);
+                recovery.contentLayout()->setContentsMargins(12, 8, 12, 12);
+                recovery.contentLayout()->setSpacing(8);
+                recovery.contentLayout()->addWidget(message);
+                recovery.contentLayout()->addWidget(script);
+                recovery.contentLayout()->addWidget(close, 0, Qt::AlignRight);
+                recovery.exec();
             }
         } else {
             s->macroRecorder->discardRecording();
