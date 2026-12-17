@@ -82,10 +82,15 @@ void TestScriptDollarEscape::init() {
     m_registry->addSession(info);
     m_registry->setDisplayWidget(kSessionId, m_widget);
     m_sentToHost.clear();
-    // Stand in for the host: record the AID response and unlock again.
+    // Stand in for the host: record the AID and display the next screen.
     connect(m_widget, &Q5250ScreenWidget::inputReady, this, [this](const QByteArray &data) {
         m_sentToHost += data;
-        QTimer::singleShot(0, this, [this]() {
+        QTimer::singleShot(0, m_widget, [this] {
+            auto *screen = m_widget->screenBuffer();
+            screen->clear();
+            const QString title = QStringLiteral("Previous Sign On");
+            for (int i = 0; i < title.size(); ++i)
+                screen->writeChar(0, 35 + i, core::EBCDIC::charToEBCDIC(title[i]));
             m_widget->setKeyboardState(KeyboardState::Unlocked);
         });
     });
