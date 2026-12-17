@@ -221,7 +221,7 @@ class MainWindow : public MainWindowBase {
         QLabel *historyLabel;      // Screen history position
         QLabel *macroLabel;        // Macro recording/playback indicator
         QWidget *statusBar;
-        session::SessionConfig config;
+        session::SessionConfig config{};
         // Device name as configured, before the per-host de-duplication
         // that gave this tab a unique one (config holds the one in use)
         QString requestedDeviceName;
