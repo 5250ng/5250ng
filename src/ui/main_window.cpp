@@ -1169,6 +1169,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Create per-session macro recorder and session logger
     session->macroRecorder = new core::MacroRecorder(session->container);
     session->sessionLogger = new core::SessionLogger(session->container);
+    connect(session->sessionLogger, &core::SessionLogger::writeFailed, this,
+            [this](const QString &path, const QString &error) {
+                const Session *active = m_sessions.value(m_activeIndex, nullptr);
+                m_sessionLoggingAction->setChecked(
+                    active && active->sessionLogger && active->sessionLogger->isActive());
+                auto *warning = new QMessageBox(QMessageBox::Warning, "Session Logging",
+                    QString("Could not write the session log:\n%1\n\n%2").arg(path, error),
+                    QMessageBox::Ok, this);
+                warning->setTextFormat(Qt::PlainText);
+                warning->setAttribute(Qt::WA_DeleteOnClose);
+                warning->open();
+            }, Qt::QueuedConnection);
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::displayedScreenRecorded,
             session->sessionLogger, &core::SessionLogger::logScreenTransition);
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::sessionKeyUsed,
