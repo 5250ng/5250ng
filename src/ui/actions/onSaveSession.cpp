@@ -19,6 +19,7 @@
 #include "session/manager.h"
 #include <QtUiStyle/StyledMessageBox.h>
 #include <QJsonDocument>
+#include <QPointer>
 
 /**
  * The tab's configuration as it should be saved: without runtime-only
@@ -57,6 +58,8 @@ void MainWindow::onSaveSession() {
         onSaveSessionAs();
         return;
     }
+    const auto config = savedConfig(s);
+    const QPointer<QWidget> origin = s->container;
     // The profile may have been edited (Connect dialog, another tab) since
     // this tab read it; saving writes the tab's whole copy over those edits
     if (savedProfileJson(s) != s->profileSnapshot) {
@@ -64,18 +67,20 @@ void MainWindow::onSaveSession() {
             this, "Save Session",
             QString("The saved session '%1' was changed since this tab opened it.\n\n"
                     "Replace it with this tab's settings? The other changes will be lost.")
-                .arg(s->config.name()));
+                .arg(config.name()));
         if (answer != qt_ui_style::StyledMessageBox::Yes)
             return;
     }
-    if (!mgr.saveSession(savedConfig(s))) {
+    if (!mgr.saveSession(config)) {
         qt_ui_style::StyledMessageBox::warning(this, "Save Session", "Failed to save session.");
         return;
     }
-    s->profileSnapshot = savedProfileJson(s);
+    const int originIndex = origin ? m_tabWidget->indexOf(origin) : -1;
+    if (Session *session = m_sessions.value(originIndex, nullptr); session && session->config.name() == config.name())
+        session->profileSnapshot = savedProfileJson(session);
     qt_ui_style::StyledMessageBox::information(
         this, "Save Session",
-        QString("Session '%1' saved successfully.").arg(s->config.name()));
+        QString("Session '%1' saved successfully.").arg(config.name()));
 }
 
 /**
@@ -91,16 +96,22 @@ void MainWindow::onSaveSessionAs() {
         return;
     }
 
+    const QPointer<QWidget> origin = s->container;
     session::SessionConfig config = savedConfig(s);
     if (!ConnectDialog::promptSaveSessionAs(this, config))
         return;
 
-    // The tab now belongs to the saved session it was written to
-    s->config.setName(config.name());
-    s->profileSnapshot = savedProfileJson(s);
-    m_currentSession.setName(config.name());
-    m_tabWidget->setTabText(m_activeIndex, config.name());
-    updateDetachedAgentTitle(s);
+    // The profile can be saved after the tab closes. Update the original
+    // tab only if its page is still registered in the tab widget.
+    const int originIndex = origin ? m_tabWidget->indexOf(origin) : -1;
+    if (Session *session = m_sessions.value(originIndex, nullptr)) {
+        session->config.setName(config.name());
+        session->profileSnapshot = savedProfileJson(session);
+        if (originIndex == m_activeIndex)
+            m_currentSession.setName(config.name());
+        m_tabWidget->setTabText(originIndex, config.name());
+        updateDetachedAgentTitle(session);
+    }
     if (m_emptyOpenCombo)
         fillSessionsCombo(m_emptyOpenCombo, "(Open saved session)");
     qt_ui_style::StyledMessageBox::information(
