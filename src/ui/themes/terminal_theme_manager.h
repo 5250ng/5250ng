@@ -74,6 +74,7 @@ class TerminalThemeManager : public QObject {
     QString uniqueId(const QString &baseId) const;
 
     QMap<QString, TerminalTheme> m_themes;
+    QMap<QString, QStringList> m_userThemePaths;
     mutable QMutex m_mutex;
 };
 
