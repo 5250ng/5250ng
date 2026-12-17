@@ -36,6 +36,7 @@ struct Packet {
     quint16 terminalPort;
     quint32 sequence;
     QByteArray payload;
+    bool fromTerminal = false;
 };
 
 bool writeCapture(const QString &path, const QList<Packet> &packets) {
@@ -48,11 +49,12 @@ bool writeCapture(const QString &path, const QList<Packet> &packets) {
         << quint32(0) << quint32(0) << quint32(65535) << quint32(101); // DLT_RAW
     quint32 time = 1700000000;
     for (const Packet &packet : packets) {
-        QByteArray frame = QByteArray::fromHex(
-            "4500000000004000400600000A0000010A0000020017000000000000000000005010200000000000");
+        QByteArray frame = QByteArray::fromHex(packet.fromTerminal
+            ? "4500000000004000400600000A0000020A0000010000001700000000000000005010200000000000"
+            : "4500000000004000400600000A0000010A0000020017000000000000000000005010200000000000");
         frame.append(packet.payload);
         qToBigEndian<quint16>(frame.size(), frame.data() + 2);
-        qToBigEndian(packet.terminalPort, frame.data() + 22);
+        qToBigEndian(packet.terminalPort, frame.data() + (packet.fromTerminal ? 20 : 22));
         qToBigEndian(packet.sequence, frame.data() + 24);
         out << time++ << quint32(0) << quint32(frame.size()) << quint32(frame.size());
         out.writeRawData(frame.constData(), frame.size());
@@ -151,6 +153,29 @@ class TestPcapReplayControls : public QObject {
         timeline->setValue(0);
         QTRY_VERIFY(timeline->isEnabled());
         QCOMPARE(replay->screenBuffer()->character(0, 0), uint8_t(0x40));
+    }
+
+    void automaticReplayUsesCapturedTerminalMetadata() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("negotiated.pcap");
+        const QByteArray metadata = QByteArray::fromHex("FFFA1800") + "IBM-3477-FC"
+            + QByteArray::fromHex("FFF0FFFA270003") + "CODEPAGE" + char(1) + "500"
+            + QByteArray::fromHex("FFF0");
+        QVERIFY(writeCapture(path, {{51000, 0, metadata, true},
+                                    {51000, 0, record(QByteArray::fromHex("041100004A"))}}));
+
+        MainWindow window;
+        window.startPcapReplay(path);
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        QTRY_COMPARE(tabs->count(), 1);
+        auto *replay = tabs->widget(0)->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(replay);
+        QTRY_COMPARE(replay->screenBuffer()->character(0, 0), uint8_t(0x4A));
+        QCOMPARE(replay->screenBuffer()->rows(), 27);
+        QCOMPARE(replay->screenBuffer()->cols(), 132);
+        QCOMPARE(replay->codePage().id(), core::CodePage::ID::CP500);
     }
 
     void chooserOpensSmallerStreamWithOverrides() {
