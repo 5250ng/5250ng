@@ -14,39 +14,45 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-#include "printer_session_dialog.h"
+#include "printer_session_widget.h"
 #include "session/config.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
-#include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QLocale>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QPlainTextEdit>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSpinBox>
+#include <QSplitter>
+#include <QTime>
 #include <QUuid>
 #include <QVBoxLayout>
 #include <QtEndian>
 #include <QtMath>
 
-namespace ui::dialogs {
+namespace ui::widgets {
 
 namespace {
 
 using State = tn5250::client::TN5250Client::ConnectionState;
+constexpr int maxRetainedJobs = 100;
+constexpr qsizetype maxRetainedTextUnits = 8 * 1024 * 1024;
 
 bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::ScsPrinter::Result &job) {
     QPainter painter(&device);
@@ -138,36 +144,41 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
 
 } // namespace
 
-PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &defaults, QWidget *parent)
-    : QDialog(parent), m_client(this), m_startupTimer(this), m_profileHost(defaults.hostname().trimmed()),
+PrinterSessionWidget::PrinterSessionWidget(const session::SessionConfig &defaults, QWidget *parent)
+    : QWidget(parent), m_client(this), m_startupTimer(this), m_profileHost(defaults.hostname().trimmed()),
       m_profilePort(defaults.port()), m_profileCaFile(defaults.tlsCaCertificateFile()),
       m_profileClientCert(defaults.tlsClientCertificateFile()), m_profileClientKey(defaults.tlsClientKeyFile()) {
-    setWindowTitle(tr("TN5250 Printer Session"));
-    setAttribute(Qt::WA_DeleteOnClose);
-
     auto *layout = new QVBoxLayout(this);
     m_fields = new QWidget(this);
     layout->addWidget(m_fields);
-    auto *form = new QFormLayout(m_fields);
+    auto *form = new QGridLayout(m_fields);
     form->setContentsMargins(0, 0, 0, 0);
+    form->setColumnStretch(1, 2);
+    form->setColumnStretch(5, 1);
+    const auto addField = [this, form](int row, int column, const QString &name, QWidget *field) {
+        auto *label = new QLabel(name, m_fields);
+        label->setBuddy(field);
+        form->addWidget(label, row, column);
+        form->addWidget(field, row, column + 1);
+    };
 
     m_host = new QLineEdit(defaults.hostname(), m_fields);
     m_host->setObjectName(QStringLiteral("printerHost"));
-    form->addRow(tr("&Host"), m_host);
+    addField(0, 0, tr("&Host"), m_host);
     m_port = new QSpinBox(m_fields);
     m_port->setObjectName(QStringLiteral("printerPort"));
     m_port->setRange(1, 65535);
     m_port->setValue(defaults.port());
-    form->addRow(tr("&Port"), m_port);
+    addField(0, 2, tr("&Port"), m_port);
     m_tls = new QCheckBox(tr("Use TLS"), m_fields);
     m_tls->setChecked(defaults.useTLS());
-    form->addRow(m_tls);
+    form->addWidget(m_tls, 0, 4, 1, 2, Qt::AlignRight);
 
-    m_device = new QLineEdit(m_fields);
+    m_device = new QLineEdit(defaults.associatedPrinter(), m_fields);
     m_device->setObjectName(QStringLiteral("printerDeviceName"));
     m_device->setMaxLength(10);
     m_device->setPlaceholderText(tr("Assigned by the host"));
-    form->addRow(tr("De&vice name"), m_device);
+    addField(1, 0, tr("De&vice name"), m_device);
     m_model = new QComboBox(m_fields);
     m_model->setObjectName(QStringLiteral("printerModel"));
     m_model->addItem(tr("IBM 3812-1 (single-byte)"));
@@ -181,13 +192,13 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
     addDoubleByte(tr("Korean"), "ibm-933", "2424K0");
     addDoubleByte(tr("Traditional Chinese"), "ibm-937", "2424C0");
     addDoubleByte(tr("Simplified Chinese"), "ibm-935", "2424S0");
-    form->addRow(tr("Printer &model"), m_model);
+    addField(1, 2, tr("&Model"), m_model);
 
     m_codePage = new QComboBox(m_fields);
     for (const auto id : core::CodePage::supportedCodePages())
         m_codePage->addItem(core::CodePage::codepageName(id), static_cast<int>(id));
     m_codePage->setCurrentIndex(qMax(0, m_codePage->findData(static_cast<int>(defaults.codePage()))));
-    form->addRow(tr("&Code page"), m_codePage);
+    addField(1, 4, tr("&Code page"), m_codePage);
     connect(m_model, &QComboBox::currentIndexChanged, this, [this](int index) {
         m_codePage->setEnabled(index == 0);
     });
@@ -197,7 +208,9 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
     m_destination->addItem(tr("Text files"), int(Output::Text));
     m_destination->addItem(tr("PDF files"), int(Output::Pdf));
     m_destination->addItem(tr("System printer"), int(Output::Printer));
-    form->addRow(tr("&Output"), m_destination);
+    m_destination->addItem(tr("Preview only"), int(Output::Preview));
+    m_destination->setCurrentIndex(m_destination->findData(int(Output::Preview)));
+    addField(2, 0, tr("&Output"), m_destination);
     auto *folder = new QWidget(m_fields);
     auto *folderLayout = new QHBoxLayout(folder);
     folderLayout->setContentsMargins(0, 0, 0, 0);
@@ -207,35 +220,75 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
     m_directory->setReadOnly(true);
     folderLayout->addWidget(m_directory, 1);
     folderLayout->addWidget(browse);
-    form->addRow(tr("&Folder"), folder);
+    auto *folderLabel = new QLabel(tr("&Folder"), m_fields);
+    folderLabel->setBuddy(m_directory);
+    form->addWidget(folderLabel, 2, 2);
+    form->addWidget(folder, 2, 3, 1, 3);
     connect(browse, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getExistingDirectory(this, tr("Choose Print Output Folder"), m_directory->text());
         if (!path.isEmpty())
             m_directory->setText(QDir::toNativeSeparators(path));
     });
-    connect(m_destination, &QComboBox::currentIndexChanged, this, [this, folder] {
-        folder->setEnabled(m_destination->currentData().toInt() != int(Output::Printer));
-    });
+    const auto updateFolder = [this, folder, folderLabel] {
+        const auto output = static_cast<Output>(m_destination->currentData().toInt());
+        const bool usesFolder = output == Output::Text || output == Output::Pdf;
+        folderLabel->setEnabled(usesFolder);
+        folder->setEnabled(usesFolder);
+    };
+    connect(m_destination, &QComboBox::currentIndexChanged, this, updateFolder);
+    updateFolder();
 
-    m_status = new QLabel(tr("Choose an output destination to start."), this);
+    auto *connection = new QHBoxLayout;
+    m_status = new QLabel(tr("Disconnected"), this);
     m_status->setObjectName(QStringLiteral("printerStatus"));
     m_status->setTextFormat(Qt::PlainText);
     m_status->setWordWrap(true);
-    layout->addWidget(m_status);
+    connection->addWidget(m_status, 1);
+    m_start = new QPushButton(tr("Connect"), this);
+    m_start->setObjectName(QStringLiteral("printerConnect"));
+    connect(m_start, &QPushButton::clicked, this, [this] {
+        if (m_job)
+            stop();
+        else
+            start();
+    });
+    connection->addWidget(m_start);
+    layout->addLayout(connection);
+
     m_jobStatus = new QLabel(this);
     m_jobStatus->setObjectName(QStringLiteral("printerJobStatus"));
     m_jobStatus->setTextFormat(Qt::PlainText);
     m_jobStatus->setWordWrap(true);
     layout->addWidget(m_jobStatus);
     m_jobStatus->hide();
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    m_start = buttons->addButton(tr("Connect"), QDialogButtonBox::ActionRole);
-    m_start->setObjectName(QStringLiteral("printerConnect"));
-    connect(m_start, &QPushButton::clicked, this, [this] {
-        if (m_job) stop(); else start();
+    auto *splitter = new QSplitter(Qt::Horizontal, this);
+    auto *jobList = new QWidget(splitter);
+    auto *jobListLayout = new QVBoxLayout(jobList);
+    jobListLayout->setContentsMargins(0, 0, 0, 0);
+    auto *jobLabel = new QLabel(tr("Recent print &jobs"), jobList);
+    jobListLayout->addWidget(jobLabel);
+    m_jobs = new QListWidget(jobList);
+    m_jobs->setObjectName(QStringLiteral("printerJobs"));
+    m_jobs->setAccessibleName(tr("Recent print jobs"));
+    jobLabel->setBuddy(m_jobs);
+    jobListLayout->addWidget(m_jobs);
+    m_preview = new QPlainTextEdit(splitter);
+    m_preview->setObjectName(QStringLiteral("printerJobPreview"));
+    m_preview->setAccessibleName(tr("Print job preview"));
+    m_preview->setReadOnly(true);
+    m_preview->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_preview->setPlaceholderText(tr("Print jobs sent to this device appear here."));
+    splitter->addWidget(jobList);
+    splitter->addWidget(m_preview);
+    splitter->setSizes({220, 780});
+    splitter->setStretchFactor(1, 1);
+    layout->addWidget(splitter, 1);
+    connect(m_jobs, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
+        auto text = item ? item->data(Qt::UserRole).toString() : QString();
+        text.replace(QLatin1Char('\f'), QStringLiteral("\n\n"));
+        m_preview->setPlainText(text);
     });
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    layout->addWidget(buttons);
 
     m_startupTimer.setSingleShot(true);
     m_startupTimer.setInterval(30000);
@@ -246,7 +299,7 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
         m_status->setText(error);
     });
     connect(&m_client, &tn5250::client::TN5250Client::stateChanged, this, [this](State state) {
-        if (state == State::Connected)
+        if (state == State::Connected && !m_confirmed)
             m_startupTimer.start();
         else if (state == State::Error || state == State::Disconnected)
             stop();
@@ -257,17 +310,15 @@ PrinterSessionDialog::PrinterSessionDialog(const session::SessionConfig &default
     // Both live in the GUI thread. Complete a delivered record before a
     // following disconnect can discard the job or a new connection starts.
     connect(&m_client, &tn5250::client::TN5250Client::dataReceived, this,
-            &PrinterSessionDialog::receive);
-    connect(this, &QDialog::finished, this, &PrinterSessionDialog::stop);
-    resize(490, sizeHint().height());
+            &PrinterSessionWidget::receive);
 }
 
-PrinterSessionDialog::~PrinterSessionDialog() {
+PrinterSessionWidget::~PrinterSessionWidget() {
     disconnect(&m_client, nullptr, this, nullptr);
     stop();
 }
 
-void PrinterSessionDialog::start() {
+void PrinterSessionWidget::start() {
     const QString host = m_host->text().trimmed();
     const QString device = m_device->text().trimmed().toUpper();
     static const QRegularExpression name(QStringLiteral("^[A-Z$#@][A-Z0-9_$#@]{0,9}$"));
@@ -285,7 +336,7 @@ void PrinterSessionDialog::start() {
             m_printer.reset();
             return;
         }
-    } else {
+    } else if (m_output == Output::Text || m_output == Output::Pdf) {
         const QFileInfo location(m_directory->text());
         if (!location.isDir() || !location.isWritable() || m_directory->text().isEmpty()) {
             m_status->setText(tr("Choose a writable output folder."));
@@ -319,7 +370,7 @@ void PrinterSessionDialog::start() {
     m_client.connectToHost(host, port, useTls);
 }
 
-void PrinterSessionDialog::stop() {
+void PrinterSessionWidget::stop() {
     if (!m_job)
         return;
     if (m_job->hasPendingJob())
@@ -334,17 +385,17 @@ void PrinterSessionDialog::stop() {
     m_client.disconnectFromHost();
 }
 
-void PrinterSessionDialog::setJobStatus(const QString &status) {
+void PrinterSessionWidget::setJobStatus(const QString &status) {
     m_jobStatus->setText(status);
     m_jobStatus->setVisible(!status.isEmpty());
 }
 
-void PrinterSessionDialog::reportInterruptedJob() {
+void PrinterSessionWidget::reportInterruptedJob() {
     if (!m_jobFailed)
         setJobStatus(tr("The connection closed before the print job completed. The incomplete job was discarded."));
 }
 
-void PrinterSessionDialog::receive(const QByteArray &block) {
+void PrinterSessionWidget::receive(const QByteArray &block) {
     for (qsizetype offset = 0; m_job && offset < block.size();) {
         const qsizetype remaining = block.size() - offset;
         const qsizetype length = remaining >= 2 ? qFromBigEndian<quint16>(block.constData() + offset) : 0;
@@ -358,7 +409,7 @@ void PrinterSessionDialog::receive(const QByteArray &block) {
     }
 }
 
-void PrinterSessionDialog::receiveRecord(const QByteArray &record) {
+void PrinterSessionWidget::receiveRecord(const QByteArray &record) {
     if (!m_job)
         return;
     if (!m_confirmed) {
@@ -408,8 +459,10 @@ void PrinterSessionDialog::receiveRecord(const QByteArray &record) {
     QString error = result.error;
     if (result.complete) {
         error = writeJob(result);
-        if (error.isEmpty())
+        if (error.isEmpty()) {
+            showJob(result.text);
             setJobStatus(tr("Completed print jobs: %1").arg(++m_jobsPrinted));
+        }
     }
     if (!error.isEmpty()) {
         if (!pending || !m_jobFailed)
@@ -423,7 +476,27 @@ void PrinterSessionDialog::receiveRecord(const QByteArray &record) {
         m_client.sendRawData(core::printing::ScsPrinter::response(result.opcode, error.isEmpty()));
 }
 
-QString PrinterSessionDialog::writeJob(const core::printing::ScsPrinter::Result &job) {
+void PrinterSessionWidget::showJob(const QString &text) {
+    const bool followingLatest = m_jobs->currentRow() <= 0;
+    const auto time = QLocale().toString(QTime::currentTime(), QLocale::ShortFormat);
+    auto *item = new QListWidgetItem(tr("Job %1 · %2").arg(++m_jobNumber).arg(time));
+    item->setData(Qt::UserRole, text);
+    m_jobs->insertItem(0, item);
+    m_retainedTextUnits += text.size();
+    if (followingLatest)
+        m_jobs->setCurrentItem(item);
+
+    while (m_jobs->count() > maxRetainedJobs || m_retainedTextUnits > maxRetainedTextUnits) {
+        auto *oldest = m_jobs->takeItem(m_jobs->count() - 1);
+        m_retainedTextUnits -= oldest->data(Qt::UserRole).toString().size();
+        delete oldest;
+    }
+}
+
+QString PrinterSessionWidget::writeJob(const core::printing::ScsPrinter::Result &job) {
+    if (m_output == Output::Preview)
+        return {};
+
     if (m_output == Output::Printer) {
         m_printer->setDocName(tr("TN5250 Host Print Job"));
         return paintText(*m_printer, m_printer->resolution(), job)
@@ -457,4 +530,4 @@ QString PrinterSessionDialog::writeJob(const core::printing::ScsPrinter::Result 
     return {};
 }
 
-} // namespace ui::dialogs
+} // namespace ui::widgets

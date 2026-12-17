@@ -446,7 +446,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     if (!deviceName.isEmpty()) {
         QSet<QString> usedNames;
         for (const Session *s : m_sessions) {
-            if (s->config.hostname() == config.hostname()
+            if (s->displayWidget && s->config.hostname() == config.hostname()
                 && s->config.port() == config.port()
                 && !s->config.deviceName().isEmpty()) {
                 usedNames.insert(s->config.deviceName().toUpper());
@@ -921,38 +921,23 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         tabDisplayName = QString("%1:%2").arg(config.hostname()).arg(config.port());
     }
 
+    QWidget *previousTab = m_tabWidget->currentWidget();
     // A reconnected tab goes back where it was, under the label it had
     int newIndex = reopened
                        ? m_tabWidget->insertTab(qBound(0, reopened->index, m_tabWidget->count()),
                                                 session->container, reopened->label)
                        : m_tabWidget->addTab(session->container, tabDisplayName);
-    // Close button on the right side of the tab
-    {
-        QPushButton *closeBtn = new QPushButton(QString::fromUtf8("\xe2\x9c\x95"), this);
-        closeBtn->setFlat(true);
-        // DPI-aware close button size
-        int closeBtnSize = qMax(16, qRound(16 * devicePixelRatioF()));
-        closeBtn->setFixedSize(closeBtnSize, closeBtnSize);
-        closeBtn->setToolTip("Close");
-        m_tabWidget->tabBar()->setTabButton(newIndex, QTabBar::RightSide, closeBtn);
-        QWidget *page = session->container;
-        connect(closeBtn, &QPushButton::clicked, this, [this, page]() {
-            int idx = m_tabWidget->indexOf(page);
-            if (idx >= 0) {
-                onCloseTabRequested(idx);
-            }
-        });
-    }
+    addTabCloseButton(newIndex, session->container);
     m_sessions.insert(newIndex, session);
     // A tab an MCP client opens stays in the background when the user already
     // has a tab open, so it does not take the screen away from them (#413)
-    const int previousIndex = m_activeIndex;
+    const int previousIndex = m_tabWidget->indexOf(previousTab);
     // Not for a reconnected tab: it was the current one, and stays so
     if (session->mcpControlled && !reopened && previousIndex >= 0 && previousIndex < m_sessions.size() &&
         previousIndex != newIndex) {
         // The window-wide session and code page were set for the new tab
         // above; give them back to the tab that stays current. The later
-        // setActiveSession(m_activeIndex) keeps it that way.
+        // refresh of the current tab keeps it that way.
         setActiveSession(previousIndex);
     } else {
         m_tabWidget->setCurrentIndex(newIndex);
@@ -1228,7 +1213,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
 
     // Refresh the active pointers now that the tab is wired. This is the new
     // tab, unless it is an MCP tab left in the background above.
-    setActiveSession(m_activeIndex);
+    setActiveSession(m_tabWidget->currentIndex());
 
     // Create command handler for this session
     session->commandHandler = new ui::rendering::TN5250CommandHandler(session->container);
@@ -1473,10 +1458,16 @@ void MainWindow::syncSessionActions(Session *s) {
  * @param index Index in the sessions vector, or -1 to clear active state.
  */
 void MainWindow::setActiveSession(int index) {
-    if (index < 0 || index >= m_sessions.size()) {
+    auto *s = m_sessions.value(index);
+    const bool printerSelected = s && !s->displayWidget;
+    m_globalConnectionStatus->setVisible(!printerSelected);
+    if (!s || printerSelected) {
         m_activeIndex = -1;
         m_displayWidget = nullptr;
         m_parser = nullptr;
+        m_cursorCoordinates = nullptr;
+        if (printerSelected)
+            m_currentSession = s->config;
         m_currentSession.setReplayPcapFile({});
         m_connected = false;
         m_disconnectAction->setEnabled(false);
@@ -1493,7 +1484,6 @@ void MainWindow::setActiveSession(int index) {
         return;
     }
     m_activeIndex = index;
-    Session *s = m_sessions[index];
     m_displayWidget = s->displayWidget;
     m_parser = s->parser;
     m_cursorCoordinates = s->coordinatesLabel;
@@ -1784,8 +1774,9 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
             QAction *rename = menu.addAction(tr("Rename Tab…"));
 
             // Theme submenu in context menu
-            QMenu *themeSubMenu = menu.addMenu("Theme");
-            if (tabIndex >= 0 && tabIndex < m_sessions.size()) {
+            QMenu *themeSubMenu = nullptr;
+            if (m_sessions.value(tabIndex) && m_sessions[tabIndex]->displayWidget) {
+                themeSubMenu = menu.addMenu("Theme");
                 auto &mgr = ui::themes::TerminalThemeManager::instance();
                 QString curId = m_sessions[tabIndex]->config.terminalThemeId();
                 for (const QString &id : mgr.availableThemes()) {
@@ -1816,8 +1807,8 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
             if (chosen == rename) {
                 onRenameTabRequested(targetIndex);
             } else if (chosen == close) {
-                onCloseTabRequested(tabIndex);
-            } else if (chosen && chosen->parent() == themeSubMenu) {
+                onCloseTabRequested(targetIndex);
+            } else if (themeSubMenu && chosen && chosen->parent() == themeSubMenu) {
                 // Theme was chosen from context menu
                 QString themeId = chosen->data().toString();
                 if (!themeId.isEmpty() && targetIndex >= 0 && targetIndex < m_sessions.size()) {

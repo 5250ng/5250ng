@@ -404,7 +404,7 @@ set(UI_SOURCES
     src/ui/actions/onTabMoved.cpp
     src/ui/actions/onTakeScreenshot.cpp
     src/ui/actions/onPrintScreen.cpp
-    src/ui/dialogs/printer_session_dialog.cpp
+    src/ui/widgets/printer_session_widget.cpp
     src/ui/actions/onReconnect.cpp
     src/ui/actions/onDuplicateSession.cpp
     src/ui/actions/onSaveSession.cpp
@@ -622,7 +622,7 @@ if(BUILD_TESTS)
     add_tn5250_test(test_session_log_file_names tests/unit/test_session_log_file_names.cpp)
     add_tn5250_test(test_codepage tests/unit/test_codepage.cpp)
     add_tn5250_test(test_printer_session tests/integration/test_printer_session.cpp)
-    target_sources(test_printer_session PRIVATE src/ui/dialogs/printer_session_dialog.cpp)
+    target_sources(test_printer_session PRIVATE src/ui/widgets/printer_session_widget.cpp)
     add_tn5250_test(test_codepage_new_environ tests/unit/test_codepage_new_environ.cpp)
 
     add_tn5250_test(test_terminal_theme tests/unit/test_terminal_theme.cpp)

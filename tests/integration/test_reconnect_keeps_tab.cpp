@@ -29,10 +29,12 @@
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QtUiStyle/TitleBar.h>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QTabBar>
 #include <QTabWidget>
@@ -66,6 +68,69 @@ class TestReconnectKeepsTab : public QObject {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDirectory.filePath("user"));
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_settingsDirectory.filePath("system"));
+    }
+
+    void printerTabSwitchesAndClosesAlongsideTerminalTabs() {
+        MainWindow window;
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        QVERIFY(QMetaObject::invokeMethod(&window, "onNewPrinterSession"));
+        QCOMPARE(tabs->count(), 1);
+        auto *printer = tabs->currentWidget();
+        QVERIFY(printer->findChild<QWidget *>("printerJobs"));
+
+        QAction *printScreen = nullptr;
+        for (auto *action : window.findChildren<QAction *>()) {
+            if (action->text().contains("Print Screen"))
+                printScreen = action;
+        }
+        QVERIFY(printScreen);
+        QVERIFY(!printScreen->isEnabled());
+
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        auto *mcp = window.findChild<mcp::McpServer *>();
+        QVERIFY(mcp);
+        emit mcp->createSessionRequested(QStringLiteral("printer-background-test"), config);
+        QCOMPARE(tabs->count(), 2);
+        QCOMPARE(tabs->currentWidget(), printer);
+        QVERIFY(!printScreen->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 1)));
+        QCOMPARE(tabs->count(), 1);
+
+        window.autoConnect(config);
+        QTRY_COMPARE(tabs->count(), 2);
+        auto *terminal = tabs->currentWidget();
+        QVERIFY(terminal != printer);
+        QVERIFY(printScreen->isEnabled());
+
+        tabs->tabBar()->moveTab(0, 1);
+        QCOMPARE(tabs->currentWidget(), terminal);
+        tabs->setCurrentWidget(printer);
+        QVERIFY(!printScreen->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0)));
+        QCOMPARE(tabs->currentWidget(), printer);
+        QCOMPARE(tabs->count(), 1);
+        QVERIFY(!printScreen->isEnabled());
+        QTcpServer printerHost;
+        QVERIFY(printerHost.listen(QHostAddress::LocalHost, 0));
+        auto *hostname = printer->findChild<QLineEdit *>("printerHost");
+        auto *port = printer->findChild<QSpinBox *>("printerPort");
+        auto *connectPrinter = printer->findChild<QPushButton *>("printerConnect");
+        QVERIFY(hostname && port && connectPrinter);
+        hostname->setText(QStringLiteral("127.0.0.1"));
+        port->setValue(printerHost.serverPort());
+        connectPrinter->click();
+        QTRY_VERIFY(printerHost.hasPendingConnections());
+        auto *peer = printerHost.nextPendingConnection();
+        auto *close = qobject_cast<QPushButton *>(tabs->tabBar()->tabButton(0, QTabBar::RightSide));
+        QVERIFY(close);
+        close->click();
+        QCOMPARE(tabs->count(), 0);
+        QTRY_COMPARE(peer->state(), QAbstractSocket::UnconnectedState);
     }
 
     void logsRenderedScreensAndProtocolWithoutNonDisplayData() {
@@ -317,7 +382,7 @@ class TestReconnectKeepsTab : public QObject {
         detach->click();
         QPointer<qt_ui_style::BaseFramelessWindow> detached =
             qobject_cast<qt_ui_style::BaseFramelessWindow *>(panel->window());
-        QVERIFY(detached && detached != &window);
+        QVERIFY(detached && panel->window() != &window);
         QVERIFY(detached->isWindow() && detached->windowFlags().testFlag(Qt::FramelessWindowHint));
         QCOMPARE(detached->minimumSize(), QSize(360, 480));
         QVERIFY(panel->isVisible());
@@ -386,7 +451,7 @@ class TestReconnectKeepsTab : public QObject {
         QCOMPARE(tabs->widget(0)->findChild<Panel *>(), panel.data());
         detach->click();
         detached = qobject_cast<qt_ui_style::BaseFramelessWindow *>(panel->window());
-        QVERIFY(detached && detached != &window);
+        QVERIFY(detached && panel->window() != &window);
         QTRY_VERIFY(detached->isActiveWindow());
         QTest::keySequence(input, QKeySequence(QKeySequence::Close));
         QTRY_VERIFY(!detached);
@@ -394,7 +459,7 @@ class TestReconnectKeepsTab : public QObject {
 
         detach->click();
         detached = qobject_cast<qt_ui_style::BaseFramelessWindow *>(panel->window());
-        QVERIFY(detached && detached != &window);
+        QVERIFY(detached && panel->window() != &window);
         QVERIFY(QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0)));
         QTRY_VERIFY(!detached && !panel);
         QCOMPARE(tabs->count(), 1);
