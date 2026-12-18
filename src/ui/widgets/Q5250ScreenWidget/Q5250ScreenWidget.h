@@ -58,6 +58,8 @@ struct TerminalCaptureFooter {
 class TerminalCaptureStyle {
   public:
     explicit TerminalCaptureStyle(const ui::themes::TerminalTheme &theme);
+    TerminalCaptureStyle(const ui::themes::TerminalTheme &theme, const QImage &background);
+    const QImage &backgroundImage() const { return m_background; }
 
   private:
     friend class Q5250ScreenWidget;
@@ -80,6 +82,7 @@ class TerminalCaptureStyle {
     };
 
     Theme m_theme;
+    QImage m_background;
     ScreenAppearance m_appearance;
     QColor m_cursorColor;
     Theme::CursorShape m_cursorShape = Theme::Block;
@@ -350,7 +353,7 @@ class Q5250ScreenWidget : public QWidget {
 
     // Rendering
     void renderScreen(QPainter &painter, QSize pixelSize = {});
-    void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell, bool graphicsVisible);
+    void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell);
     void renderCursorRules(QPainter &painter);
     void renderCellGrid(QPainter &painter);
     void renderSelectionBorder(QPainter &painter);

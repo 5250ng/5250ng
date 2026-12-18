@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "Q5250ScreenWidget.h"
+#include "ui/themes/terminal_presentation.h"
 #include <QScopedValueRollback>
 
 #include <algorithm>
@@ -259,7 +260,11 @@ void Q5250ScreenWidget::setCodePage(core::CodePage::ID id) {
 }
 
 TerminalCaptureStyle::TerminalCaptureStyle(const Theme &theme)
-    : m_theme(theme), m_cursorColor(theme.adjustColor(theme.cursorColor)), m_cursorShape(theme.cursorShape) {
+    : TerminalCaptureStyle(theme, ui::themes::loadTerminalBackgroundImage(theme)) {}
+
+TerminalCaptureStyle::TerminalCaptureStyle(const Theme &theme, const QImage &background)
+    : m_theme(theme), m_background(theme.backgroundMode == Theme::Image ? background : QImage()),
+      m_cursorColor(theme.adjustColor(theme.cursorColor)), m_cursorShape(theme.cursorShape) {
     m_appearance.colors = theme.buildColorScheme();
     m_appearance.background = theme.adjustColor(theme.backgroundColor);
     m_appearance.foreground = theme.adjustColor(theme.colorGreen);
@@ -408,6 +413,14 @@ QImage Q5250ScreenWidget::compositeScreenImage(QSize pixelSize, const TerminalCa
     calculateCellSize(screenSize);
     image.fill(m_appearance.background);
     QPainter painter(&image);
+    const auto &theme = style.m_theme;
+    if (!style.m_background.isNull()) {
+        ui::themes::paintTerminalBackgroundImage(painter, image.rect(), style.m_background,
+                                                theme.backgroundImageLayout, theme.backgroundImageOpacity);
+        painter.setOpacity(theme.screenBackgroundOpacity);
+        painter.fillRect(image.rect(), m_appearance.background);
+        painter.setOpacity(1.0);
+    }
     renderScreen(painter, screenSize);
 
     const QPoint cursor = m_screenBuffer->cursorPosition();
@@ -439,7 +452,6 @@ QImage Q5250ScreenWidget::compositeScreenImage(QSize pixelSize, const TerminalCa
             painter.drawText(QRect(x, footerTop, width, footerHeight), Qt::AlignVCenter, visible);
             x += width + 10;
         };
-        const auto &theme = style.m_theme;
         const QColor systemColor = color(theme.footerSystemNameColor, theme.colorCyan);
         indicator(footer->systemName, systemColor);
         indicator(footer->deviceName, systemColor);
@@ -449,6 +461,24 @@ QImage Q5250ScreenWidget::compositeScreenImage(QSize pixelSize, const TerminalCa
         painter.drawText(QRect(right - positionWidth, footerTop, positionWidth, footerHeight),
                          Qt::AlignVCenter | Qt::AlignRight,
                          footerMetrics.elidedText(footer->coordinates, Qt::ElideRight, positionWidth));
+    }
+    if (theme.crtEffectEnabled) {
+        painter.end();
+        const QImage bloom = theme.crtPhosphorBloom > 0.01 ? ui::themes::terminalBloomImage(image) : QImage();
+        QImage overlay(pixelSize, QImage::Format_ARGB32_Premultiplied);
+        if (overlay.isNull())
+            return {};
+        overlay.fill(Qt::transparent);
+        const ui::themes::TerminalCrtSettings settings{
+            theme.crtScanlineIntensity, theme.crtGlowRadius, theme.crtCurvature,
+            theme.crtPhosphorBloom, m_appearance.foreground
+        };
+        QPainter effects(&overlay);
+        ui::themes::paintTerminalCrt(effects, overlay.rect(), settings, bloom);
+        effects.end();
+        if (!painter.begin(&image))
+            return {};
+        painter.drawImage(0, 0, overlay);
     }
     return image;
 }
@@ -505,9 +535,7 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize) {
 
     // The GDDM picture is a background to the alphanumeric data, as the GDDM
     // Programming Guide describes for a display file using ALWGPH, so it is
-    // painted before the cells. renderCell() correspondingly leaves the default
-    // cell background unpainted while the plane is visible, so the picture is
-    // not covered up again cell by cell.
+    // painted before the cells and remains visible through their default backgrounds.
     if (graphicsVisible) {
         painter.save();
         const QSizeF presentationSize(cols * m_cellWidthF, rows * m_cellHeightF);
@@ -525,7 +553,7 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize) {
     for (int row = 0; row < rows; ++row) {
         for (int col = 0; col < cols; ++col) {
             const ScreenCell &cell = buffer->cell(row, col);
-            renderCell(painter, row, col, cell, graphicsVisible);
+            renderCell(painter, row, col, cell);
         }
     }
 
@@ -600,8 +628,7 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize) {
  * Handles color scheme, reverse video, field protection/input overlays, selection,
  * non-display (password) fields, match-replace overlay, blink, and column separator.
  */
-void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const ScreenCell &cell,
-                                   bool graphicsVisible) {
+void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const ScreenCell &cell) {
     QRect cellRect = this->cellRect(row, col);
 
     // Get colors based on attributes
@@ -616,17 +643,12 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
         fgColor = m_appearance.foreground;
     }
 
-    // Reverse video (not applied to nonDisplay marker cells - they always use default bg)
+    // The full screen background and any GDDM graphics have already been
+    // drawn. Reverse-video cells paint their own background above those layers.
     if (cell.attributes.reverse && !cell.attributes.nonDisplay) {
         qSwap(bgColor, fgColor);
-    }
-
-    // Fill background. While a GDDM picture is on screen the default background
-    // is left unpainted so the picture shows through; a cell carrying its own
-    // background, reverse video for instance, still fills, or its text would be
-    // unreadable against the graphics.
-    if (!graphicsVisible || bgColor != m_appearance.background)
         painter.fillRect(cellRect, bgColor);
+    }
 
     // Field protection overlay
     if (m_showFieldProtection) {
