@@ -289,6 +289,24 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertFalse(self.tool("quit").get("isError"))
         self.assertEqual(self.process.wait(timeout=5), 0)
 
+    def test_mcp_catalog_advertises_themed_capture_contracts(self):
+        self.start()
+        result, _ = self.rpc("tools/list", {})
+        tools = {item["name"]: item["inputSchema"] for item in result["tools"]}
+        expected = {
+            "render_pcap_to_video", "screenshot", "start_video_recording", "list_themes", "get_theme",
+            "theme_background_set_image", "theme_background_set_color", "theme_background_remove",
+            "theme_crt_set", "theme_crt_remove", "theme_reset_session", "theme_set_from_file",
+            "theme_import", "theme_export",
+        }
+        self.assertTrue(expected.issubset(tools), expected.difference(tools))
+        for tool in ("screenshot", "start_video_recording", "render_pcap_to_video"):
+            self.assertIn("theme", tools[tool]["properties"])
+        for tool in ("theme_background_set_image", "theme_background_set_color", "theme_background_remove",
+                     "theme_crt_set", "theme_crt_remove", "theme_reset_session", "theme_set_from_file"):
+            self.assertIn("session_id", tools[tool]["required"])
+        self.assertEqual(len(tools["theme_export"]["oneOf"]), 2)
+
     def test_screenshot_theme_is_capture_only(self):
         self.start()
         opened = self.tool("create_session", hostname="127.0.0.1", port=1)
