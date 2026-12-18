@@ -328,6 +328,11 @@ set(DISPLAY_SOURCES
     src/ui/widgets/QScriptEditorWidget/ScriptSyntaxHighlighter.h
 )
 
+set(TERMINAL_THEME_MANAGER_SOURCES
+    src/ui/themes/terminal_theme_manager.cpp
+    src/ui/themes/terminal_theme_manager.h
+)
+
 set(UI_SOURCES
     # main window
     src/ui/main_window.cpp
@@ -388,8 +393,6 @@ set(UI_SOURCES
     src/ui/themes/font_loader.h
     src/ui/themes/terminal_theme.cpp
     src/ui/themes/terminal_theme.h
-    src/ui/themes/terminal_theme_manager.cpp
-    src/ui/themes/terminal_theme_manager.h
     src/ui/themes/theme_ids.h
     src/ui/themes/themes.qrc
     # actions
@@ -485,6 +488,7 @@ add_executable(5250ng
     src/main.cpp
     resources/resources.qrc
     ${UI_SOURCES}
+    ${TERMINAL_THEME_MANAGER_SOURCES}
     ${TELNET_SOURCES}
     ${TN5250_ADAPTER_SOURCES}
     ${HOSTSERVER_SOURCES}
@@ -541,8 +545,7 @@ if(BUILD_TESTS)
     set(THEME_SOURCES
         src/ui/themes/terminal_theme.cpp
         src/ui/themes/terminal_theme.h
-        src/ui/themes/terminal_theme_manager.cpp
-        src/ui/themes/terminal_theme_manager.h
+        ${TERMINAL_THEME_MANAGER_SOURCES}
     )
 
     add_library(tn5250_core STATIC
