@@ -117,9 +117,12 @@ class HeadlessMcpTest(unittest.TestCase):
             with conn:
                 # Telnet binary and EOR, TERMINAL-TYPE SEND, then a Write To Display.
                 conn.sendall(bytes.fromhex("fffb00fffd00fffb19fffd19fffd18fffa1801fff0"))
-                conn.sendall(bytes.fromhex("001612a000000400000304110000110101c8c5d3d3d6ffef"))
+                conn.sendall(bytes.fromhex("001512a0000004000003044004110000c8c5d3d3d6ffef"))
                 conn.settimeout(12)
-                while conn.recv(4096):
+                try:
+                    while conn.recv(4096):
+                        pass
+                except (TimeoutError, ConnectionResetError):
                     pass
 
         threading.Thread(target=serve, daemon=True).start()
@@ -130,13 +133,22 @@ class HeadlessMcpTest(unittest.TestCase):
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             response = self.tool("list_sessions")
-            registered = json.loads(response["content"][0]["text"])
+            registered = response["_meta"]["5250ng/connections"]
             if registered and registered[0]["state"] == "ready":
                 break
             time.sleep(0.05)
         self.assertEqual(len(registered), 1)
         self.assertEqual(registered[0]["state"], "ready")
         args = {"session_id": registered[0]["session_id"]}
+
+        deadline = time.monotonic() + 5
+        while True:
+            screen = self.tool("read_screen", **args)["content"][0]["text"]
+            if "HELLO" in screen or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        self.assertIn("HELLO", screen)
+        self.assertTrue(self.tool("login", username="TEST", **args)["isError"])
 
         for dimensions, expected in (({}, (1280, 720)), ({"width": 641, "height": 361}, (641, 361))):
             path = self.directory / f"capture-{expected[0]}.png"

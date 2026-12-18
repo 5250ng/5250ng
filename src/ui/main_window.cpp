@@ -676,7 +676,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     if (!mcpSessionId.isEmpty()) {
         session->mcpControlled = true;
         session->mcpSessionId = mcpSessionId;
-        session->displayWidget->setReadOnly(true);
+        if (!m_headless)
+            session->displayWidget->setReadOnly(true);
     }
 
     // Replay sessions have no peer to answer input: lock the screen.

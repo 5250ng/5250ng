@@ -251,8 +251,9 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     }
 
     if (name == agent::kToolQuit && m_headless) {
-        emit quitRequested();
-        return makeResult("Headless 5250ng is shutting down.");
+        auto result = makeResult("Headless 5250ng is shutting down.");
+        result["_meta"] = QJsonObject{{"5250ng/shutdown", true}};
+        return result;
     }
 
     // Session lifecycle

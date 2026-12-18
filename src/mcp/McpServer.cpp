@@ -139,9 +139,6 @@ McpServer::McpServer(QObject *parent)
             this, &McpServer::createSessionRequested);
     connect(m_toolHandler, &McpToolHandler::closeSessionRequested,
             this, &McpServer::closeSessionRequested);
-    connect(m_toolHandler, &McpToolHandler::quitRequested, this, [] {
-        QMetaObject::invokeMethod(QCoreApplication::instance(), &QCoreApplication::quit, Qt::QueuedConnection);
-    });
 }
 
 void McpServer::onSessionCreated(const QString &sessionId,
@@ -651,7 +648,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
 
     // Answer with a JSON-RPC response: an object, a batch array, or
     // nothing (only notifications), which is 202 Accepted with no body
-    auto respond = [sendResponse](const QJsonDocument &rpc, const QString &newSessionId = {}) {
+    auto respond = [sendResponse, socket](const QJsonDocument &rpc, const QString &newSessionId = {}) {
         HttpResponse resp;
         resp.statusCode = 200;
         resp.headers["Content-Type"] = "application/json";
@@ -664,6 +661,28 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
             resp.statusText = "Accepted";
         }
         sendResponse(resp);
+
+        // A quit in a batch can be followed by a deferred response. Close
+        // down after the whole HTTP reply, when its bytes have been written.
+        const auto shutdownRequested = [](const QJsonValue &response) {
+            return response.toObject().value("result").toObject()
+                .value("_meta").toObject().value("5250ng/shutdown").toBool();
+        };
+        bool shutdown = shutdownRequested(rpc.object());
+        if (rpc.isArray()) {
+            const auto responses = rpc.array();
+            shutdown = std::any_of(responses.cbegin(), responses.cend(), shutdownRequested);
+        }
+        if (shutdown) {
+            if (socket && socket->bytesToWrite() > 0) {
+                QObject::connect(socket, &QTcpSocket::disconnected, QCoreApplication::instance(),
+                                 &QCoreApplication::quit, Qt::QueuedConnection);
+                socket->disconnectFromHost();
+            } else {
+                QMetaObject::invokeMethod(QCoreApplication::instance(), &QCoreApplication::quit,
+                                          Qt::QueuedConnection);
+            }
+        }
     };
 
     // Parse JSON-RPC request

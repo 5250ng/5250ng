@@ -105,7 +105,6 @@ class McpToolHandler : public QObject {
   signals:
     void createSessionRequested(const QString &sessionId, const session::SessionConfig &config);
     void closeSessionRequested(const QString &sessionId);
-    void quitRequested();
 
   private:
     /// Look up session widget. Returns nullptr and sets error result if invalid.
