@@ -146,6 +146,7 @@ class MainWindow : public MainWindowBase {
     void onOpenScriptEditor();
     void setupScriptEditor();
     void onToggleSessionLogging();
+    void onTogglePcapRecording();
     void onHistoryBack();
     void onHistoryForward();
     void onHistoryExit();
@@ -214,6 +215,7 @@ class MainWindow : public MainWindowBase {
         QLabel *deviceNameLabel;
         QLabel *codePageLabel;
         QToolButton *tlsDetailsButton;
+        bool pcapRecording = false;
         bool hostAvailable = false;
         bool confirmedSystemName = false;
         quint64 connectionGeneration = 0;
@@ -259,6 +261,9 @@ class MainWindow : public MainWindowBase {
     // Checks or disables the per-session View/Scripts/Tools items
     void syncSessionActions(Session *s);
     static void updateOperatorStatus(Session *session);
+    QJsonObject runPcapTool(Session *session, const QString &name, const QJsonObject &args);
+    void updateRecordingIndicator(Session *session);
+    void showRecordingError(const QString &title, const QString &path, const QString &error);
     void syncHistoryActions(const ui::widgets::Q5250ScreenWidget *display);
     void persistViewOption(session::SessionViewOption option, bool enabled);
     // The tab configuration as Session > Save writes it
@@ -345,6 +350,7 @@ class MainWindow : public MainWindowBase {
     QAction *m_scriptStopAction;
     QMenu *m_scriptsSubmenu;
     QAction *m_sessionLoggingAction;
+    QAction *m_pcapRecordingAction = nullptr;
     QAction *m_cursorRulesAction;
     QAction *m_showFieldProtectionAction;
     QAction *m_showInputFieldsAction;

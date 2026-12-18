@@ -19,6 +19,7 @@
 #include <utility>
 #include "agent/config.h"
 #include "agent/provider.h"
+#include "agent/tool_definitions.h"
 #include "ui/dialogs/mcp_log_viewer.h"
 #include "ui/dialogs/mcp_password_prompt_dialog.h"
 #include "core/ebcdic.h"
@@ -133,6 +134,8 @@ class McpTabStyle : public QProxyStyle {
                     QVariantMap data = tabBar->tabData(tabOpt->tabIndex).toMap();
                     if (data.value("activity", false).toBool())
                         maxWidth += 14;
+                    if (data.value("recording").toBool())
+                        maxWidth += 14;
                 }
                 s.setWidth(qMin(s.width(), maxWidth));
                 s.setHeight(qMax(s.height(), 28));
@@ -168,6 +171,7 @@ class McpTabStyle : public QProxyStyle {
             data = tabBar->tabData(tabOpt->tabIndex).toMap();
         bool isMcp = data.value("mcp", false).toBool();
         bool hasActivity = data.value("activity", false).toBool();
+        const bool recording = data.value("recording").toBool();
         bool isSelected = tabOpt->state & QStyle::State_Selected;
         bool isHovered = tabOpt->state & QStyle::State_MouseOver;
 
@@ -246,6 +250,11 @@ class McpTabStyle : public QProxyStyle {
             painter->drawEllipse(dotX, dotY, dotSize, dotSize);
         }
 
+        if (recording) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor("#f44336"));
+            painter->drawEllipse(r.left() + (hasActivity ? 22 : 8), r.center().y() - 3, 6, 6);
+        }
         painter->restore();
 
         // --- Draw label (text + icon) ---
@@ -255,6 +264,8 @@ class McpTabStyle : public QProxyStyle {
             labelOpt.text = labelOpt.text.left(19) + QStringLiteral("\xe2\x80\xa6");
         // Shift text right if activity dot is shown to avoid overlap
         if (hasActivity)
+            labelOpt.rect.setLeft(labelOpt.rect.left() + 14);
+        if (recording)
             labelOpt.rect.setLeft(labelOpt.rect.left() + 14);
         if (isMcp) {
             QColor mcpTextColor(themeMgr.color("mcp.tab.text", "#ffffff"));
@@ -764,7 +775,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 // Sync global bottom-bar status from active session
                 m_globalConnectionStatus->setState(state);
                 m_globalConnectionStatus->setStatusText(session->connectionStatus->statusText());
-                updateKeypadActions();
+                syncSessionActions(session);
             }
             // Readiness requires the completed TN5250 negotiation.
             if (session->mcpControlled && m_mcpServer) {
@@ -789,6 +800,15 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 }
             }
         });
+    connect(session->worker, &tn5250::session::Worker::pcapStatusChanged, this,
+            [this, session](const QJsonObject &status) {
+                session->pcapRecording = status.value("recording").toBool();
+                updateRecordingIndicator(session);
+            });
+    connect(session->worker, &tn5250::session::Worker::pcapWriteFailed, this,
+            [this](const QString &path, const QString &error) {
+                showRecordingError(tr("PCAP Recording"), path, error);
+            });
     connect(session->worker, &tn5250::session::Worker::tlsDetailsReceived,
             tlsButton, [tlsButton](const QString &details) {
                 tlsButton->setProperty("tlsDetails", details);
@@ -1007,6 +1027,13 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     applySavedMatchReplace(session);
 
     auto *display = session->displayWidget;
+    display->setRecordingToolHandler([this, display](const QString &name, const QJsonObject &args) {
+        for (auto *candidate : m_sessions) {
+            if (candidate->displayWidget == display)
+                return runPcapTool(candidate, name, args);
+        }
+        return QJsonObject{{"error", "The session has closed."}};
+    });
     display->setLocalPrintHandler([this, display](bool activate) {
         const auto *current = m_sessions.value(m_activeIndex);
         if (!current || current->displayWidget != display)
@@ -1439,6 +1466,10 @@ void MainWindow::syncSessionActions(Session *s) {
     set(m_showFieldProtectionAction, display, display && display->showFieldProtection());
     set(m_showInputFieldsAction, display, display && display->showInputFields());
     set(m_showCellGridAction, display, display && display->showCellGrid());
+    using State = tn5250::client::TN5250Client::ConnectionState;
+    const bool canRecordPcap = display && !s->config.isReplay()
+        && s->connectionStatus && s->connectionStatus->state() == State::Connected;
+    set(m_pcapRecordingAction, canRecordPcap, canRecordPcap && s->pcapRecording);
     set(m_sessionLoggingAction, s, s && s->sessionLogger && s->sessionLogger->isActive());
     set(m_matchReplaceEnableAction, s, s && s->matchReplace && s->matchReplace->isEnabled());
     set(m_scriptRecordAction, s, s && s->macroRecorder && s->macroRecorder->isRecording());

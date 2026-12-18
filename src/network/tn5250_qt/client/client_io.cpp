@@ -15,6 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "client.h"
+
+#include <chrono>
 #include "logger/logger.h"
 
 #ifdef HAVE_QT6_SSL
@@ -95,7 +97,104 @@ void TN5250Client::onSocketReadyRead() {
         QString("[TN5250->Client]: Socket readyRead - received %1 raw bytes")
             .arg(data.size())
     );
+    captureTraffic(true, data);
     processTelnetData(data);
+}
+
+namespace {
+
+constexpr qsizetype maxPreludeBytes = 1024 * 1024;
+constexpr qsizetype maxPreludeChunks = 4096;
+
+qint64 captureTimestamp() {
+    using namespace std::chrono;
+    return duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+} // namespace
+
+qint64 TN5250Client::writeSocket(const QByteArray &data, bool negotiation) {
+    const qint64 queued = m_socket->write(data);
+    if (queued > 0) {
+        const auto accepted = QByteArrayView(data).first(queued);
+        if (negotiation)
+            rememberNegotiation(false, accepted);
+        captureTraffic(false, accepted);
+    }
+    return queued;
+}
+
+void TN5250Client::rememberNegotiation(bool inbound, QByteArrayView data) {
+    if (isPrinterTerminal() || m_negotiationCaptureSize > maxPreludeBytes)
+        return;
+    if (data.size() > maxPreludeBytes - m_negotiationCaptureSize
+        || m_negotiationCapture.size() == maxPreludeChunks) {
+        m_negotiationCaptureSize = maxPreludeBytes + 1;
+        m_negotiationCapture.clear();
+        return;
+    }
+    m_negotiationCapture.append({inbound, data.toByteArray(),
+                                 inbound ? m_lastReadTimestamp : captureTimestamp()});
+    m_negotiationCaptureSize += data.size();
+}
+
+void TN5250Client::captureTraffic(bool inbound, QByteArrayView data) {
+    const qint64 timestamp = captureTimestamp();
+    if (inbound)
+        m_lastReadTimestamp = timestamp;
+    if (m_pcap.active() && !m_pcap.write(inbound, data, timestamp))
+        reportPcapError();
+}
+
+QJsonObject TN5250Client::startPcapRecording(const QString &path) {
+    auto error = [](const QString &message) { return QJsonObject{{"error", message}}; };
+    if (!isConnected() || isPrinterTerminal())
+        return error(QStringLiteral("PCAP recording requires a connected live display session."));
+    if (m_pcap.active())
+        return error(QStringLiteral("This session is already recording to PCAP."));
+    if (path.trimmed().isEmpty())
+        return error(QStringLiteral("Missing required parameter: path"));
+    if (m_negotiationCaptureSize > maxPreludeBytes || m_recordBuffer.size() > maxPreludeBytes
+        || m_telnetReader.pendingSubnegotiationBytes() > maxPreludeBytes)
+        return error(QStringLiteral("The capture prelude exceeded its memory limit."));
+
+    const qint64 firstTimestamp = !m_negotiationCapture.isEmpty()
+        ? m_negotiationCapture.first().timestamp
+        : (m_lastReadTimestamp ? m_lastReadTimestamp : captureTimestamp());
+    if (!m_pcap.start(path, {m_socket->localAddress(), m_socket->localPort()},
+                      {m_socket->peerAddress(), m_socket->peerPort()}, firstTimestamp))
+        return error(m_pcap.error());
+
+    for (const auto &chunk : std::as_const(m_negotiationCapture)) {
+        if (!m_pcap.write(chunk.inbound, chunk.data, chunk.timestamp))
+            return error(m_pcap.error());
+    }
+    // A read can end in the middle of a Telnet command or display record.
+    // Seed only that unfinished prefix, leaving earlier screens out of the file.
+    QByteArray pending = m_recordBuffer;
+    pending.replace(QByteArray(1, char(0xFF)), QByteArray(2, char(0xFF)));
+    pending += m_telnetReader.pendingWireBytes();
+    if (!m_pcap.write(true, pending, m_lastReadTimestamp))
+        return error(m_pcap.error());
+    emit pcapStatusChanged(m_pcap.status());
+    return m_pcap.status();
+}
+
+QJsonObject TN5250Client::stopPcapRecording() {
+    if (!m_pcap.active())
+        return m_pcap.status();
+    if (!m_pcap.stop()) {
+        reportPcapError();
+        return QJsonObject{{"error", m_pcap.error()}, {"path", m_pcap.status().value("path")}};
+    }
+    emit pcapStatusChanged(m_pcap.status());
+    return m_pcap.status();
+}
+
+void TN5250Client::reportPcapError() {
+    const auto status = m_pcap.status();
+    emit pcapStatusChanged(status);
+    emit pcapWriteFailed(status.value("path").toString(), m_pcap.error());
 }
 
 void TN5250Client::onSocketError(QAbstractSocket::SocketError /*error*/) {

@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "../main_window.h"
+#include "agent/tool_definitions.h"
 #include "mcp/McpServer.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include "ui/widgets/printer_session_widget.h"
@@ -32,6 +33,8 @@ void MainWindow::onCloseTabRequested(int index) {
     if (s->mcpControlled && !s->mcpSessionId.isEmpty() && m_mcpServer && s != m_closingForReconnect) {
         m_mcpServer->onSessionClosed(s->mcpSessionId);
     }
+    if (s->pcapRecording)
+        runPcapTool(s, agent::kToolStopPcap, {});
     // Disconnect all signals from worker to prevent queued signals from
     // firing after the session is deleted (use-after-free guard)
     if (s->worker) {

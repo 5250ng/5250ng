@@ -82,6 +82,19 @@ std::optional<StreamReader::Token> StreamReader::next(bool midRecord) {
     return std::nullopt;
 }
 
+QByteArray StreamReader::pendingWireBytes() const {
+    QByteArray pending;
+    if (m_subnegotiationOption) {
+        pending = QByteArray::fromHex("fffa");
+        pending += char(*m_subnegotiationOption);
+        QByteArray payload = m_subnegotiationPayload;
+        payload.replace(QByteArray(1, char(0xFF)), QByteArray(2, char(0xFF)));
+        pending += payload;
+    }
+    pending.append(m_buffer.constData() + m_offset, m_buffer.size() - m_offset);
+    return pending;
+}
+
 void StreamReader::reset() {
     m_buffer.clear();
     m_offset = 0;

@@ -551,6 +551,31 @@ inline QJsonObject toolScreenshotSchema() {
     return schema;
 }
 
+inline const QString kToolStartPcap = QStringLiteral("start_pcap_recording");
+inline const QString kToolStopPcap = QStringLiteral("stop_pcap_recording");
+inline const QString kToolPcapStatus = QStringLiteral("pcap_recording_status");
+inline const QString kToolStartPcapDescription = QStringLiteral(
+    "Record this live display session to a replayable PCAP file. The file contains "
+    "plaintext TN5250 traffic even over TLS, including credentials, password substitutes "
+    "and typed passwords. The file is published when recording stops.");
+inline const QString kToolStopPcapDescription = QStringLiteral("Stop and save the session's PCAP recording.");
+inline const QString kToolPcapStatusDescription = QStringLiteral(
+    "Get the session's PCAP recording status, path, plaintext byte count and packet record count.");
+
+inline bool isPcapTool(const QString &name) {
+    return name == kToolStartPcap || name == kToolStopPcap || name == kToolPcapStatus;
+}
+
+inline QJsonObject recordingControlSchema() {
+    return {{"type", "object"}, {"properties", QJsonObject{}}};
+}
+
+inline QJsonObject toolStartPcapSchema() {
+    return {{"type", "object"}, {"required", QJsonArray{"path"}},
+            {"properties", QJsonObject{{"path", QJsonObject{{"type", "string"},
+                {"description", "Path where the PCAP file will be saved"}}}}}};
+}
+
 // set_debug_logging — turn application debug logging on or off
 inline const QString kToolSetDebugLogging = QStringLiteral("set_debug_logging");
 

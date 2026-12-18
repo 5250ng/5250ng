@@ -1412,6 +1412,11 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
                 box.argumentText = displayedFilePath(QDir::currentPath());
         }
     }
+    if (call.name == agent::kToolStartPcap) {
+        box.header = {QStringLiteral("file-write"), tr("Record session to PCAP")};
+        box.argumentText = displayedFilePath(QFileInfo(call.filePath()).absoluteFilePath());
+        box.highlightScript = false;
+    }
     if (!box.header.icon.isEmpty()) {
         cancelToolBox(tr("Interrupted by a new tool call."));
         m_activeToolBox = ActiveToolBox{call.id, appendCollapsibleBlock(std::move(box))};
@@ -1423,6 +1428,14 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
     });
     if (!advertised || !agent::AgentConfig::instance().toolConfig(call.name).enabled) {
         sendToolResult({call.id, false, QStringLiteral("This tool is unavailable in the Agent panel.")}, call.name);
+        return;
+    }
+
+    if (agent::isPcapTool(call.name)) {
+        if (call.name == agent::kToolStartPcap)
+            onStartRecordingToolCall(call);
+        else
+            sendToolResult(runRecordingTool(call), call.name);
         return;
     }
 
@@ -1893,13 +1906,15 @@ void QAgentPanelWidget::onAcceptFileToolClicked() {
     m_toolCallBar->hide();
 
     const QString path = call.filePath();
-    const bool write = call.name == agent::kToolWriteFile;
+    const bool write = call.name == agent::kToolWriteFile || call.name == agent::kToolStartPcap;
     QString error;
     const QString currentPath = resolvedFileToolPath(path, write, error);
     if (!error.isEmpty() || currentPath != path || !agent::AgentConfig::instance().allowsFilePath(path)) {
         sendToolResult({call.id, false, QStringLiteral("The approved path changed or is no longer allowed.")});
     } else if (write && QFileInfo::exists(path) != fileExisted) {
         sendToolResult({call.id, false, QStringLiteral("The file changed after the write was proposed. Request a new approval.")});
+    } else if (call.name == agent::kToolStartPcap) {
+        sendToolResult(runRecordingTool(call), call.name);
     } else if (write) {
         sendToolResult(writeApprovedFile(call));
     } else if (call.name == agent::kToolListFiles) {
@@ -1931,6 +1946,30 @@ void QAgentPanelWidget::sendToolResult(const agent::ToolResult &result, const QS
     } else {
         setInputEnabled(true);
     }
+}
+
+void QAgentPanelWidget::onStartRecordingToolCall(const agent::ToolCall &call) {
+    QString error;
+    const QString path = resolvedFileToolPath(call.filePath(), true, error);
+    const QFileInfo target(path);
+    if (!error.isEmpty() || !agent::AgentConfig::instance().allowsFilePath(path)
+        || (target.exists() && !target.isFile())) {
+        sendToolResult({call.id, false, error.isEmpty()
+            ? tr("The recording destination must be a regular file in an allowed folder.") : error}, call.name);
+        return;
+    }
+    setToolBoxContent({}, agent::kToolStartPcapDescription, false);
+    queueFileApproval(call, path, tr("Start PCAP Recording"), target.exists());
+}
+
+agent::ToolResult QAgentPanelWidget::runRecordingTool(const agent::ToolCall &call) {
+    if (!m_displayWidget)
+        return {call.id, false, tr("Recording is unavailable in this session.")};
+    const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    const auto result = m_displayWidget->recordingTool(call.name, args);
+    if (result.contains("error"))
+        return {call.id, false, result.value("error").toString()};
+    return {call.id, true, QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact))};
 }
 
 agent::ToolResult QAgentPanelWidget::readApprovedFile(const agent::ToolCall &call) {

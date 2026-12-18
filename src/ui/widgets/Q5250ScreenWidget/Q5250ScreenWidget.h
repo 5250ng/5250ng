@@ -26,6 +26,7 @@
 #include "ui/themes/terminal_theme.h"
 #include <QClipboard>
 #include <QImage>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPointer>
@@ -209,6 +210,12 @@ class Q5250ScreenWidget : public QWidget {
 
     // Returns whether the tab handles Print locally. The handler opens the
     // dialog only when activate is true.
+    using RecordingToolHandler = std::function<QJsonObject(const QString &, const QJsonObject &)>;
+    void setRecordingToolHandler(RecordingToolHandler handler) { m_recordingTool = std::move(handler); }
+    QJsonObject recordingTool(const QString &name, const QJsonObject &args) {
+        return m_recordingTool ? m_recordingTool(name, args)
+                               : QJsonObject{{"error", "Recording is unavailable in this session."}};
+    }
     void setLocalPrintHandler(std::function<bool(bool activate)> handler);
     bool requestLocalPrint(bool activate) const;
 
@@ -463,6 +470,7 @@ class Q5250ScreenWidget : public QWidget {
     bool m_operatorHelpPending = false;
     QPoint m_pendingFieldExit{-1, -1};
     core::KeyChord m_modifierTap;
+    RecordingToolHandler m_recordingTool;
     std::function<bool(bool)> m_localPrintHandler;
     int m_hexDigitsRemaining = 0;
     uint8_t m_hexByte = 0;

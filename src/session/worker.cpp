@@ -83,6 +83,13 @@ void Worker::createClientAndConnect() {
     connect(m_client, &tn5250::client::TN5250Client::applicationBytesQueued,
             this, &Worker::applicationBytesQueued);
 
+    connect(m_client, &tn5250::client::TN5250Client::pcapStatusChanged, this,
+            [this](const QJsonObject &status) {
+                m_pcapStatus = status;
+                emit pcapStatusChanged(status);
+            });
+    connect(m_client, &tn5250::client::TN5250Client::pcapWriteFailed, this, &Worker::pcapWriteFailed);
+
     logger::Logger::instance()->debug(
         QString("Session worker connecting to %1:%2 (TLS=%3)")
             .arg(m_config.hostname())
@@ -178,12 +185,27 @@ void Worker::stop() {
     // The client's own stateChanged/disconnected signals are cut off before
     // it disconnects, so report the user-requested disconnect here; otherwise
     // the tab keeps showing a connected session that drops all input.
+    m_client->stopPcapRecording();
     disconnect(m_client, nullptr, this, nullptr);
     m_client->disconnectFromHost();
     m_client->deleteLater();
     m_client = nullptr;
     emit stateChanged(tn5250::client::TN5250Client::ConnectionState::Disconnected);
     emit disconnected();
+}
+
+QJsonObject Worker::startPcapRecording(const QString &path) {
+    return m_client ? m_client->startPcapRecording(path)
+                    : QJsonObject{{"error", "PCAP recording requires a connected live display session."}};
+}
+
+QJsonObject Worker::stopPcapRecording() {
+    return m_client && m_pcapStatus.value("recording").toBool()
+        ? m_client->stopPcapRecording() : m_pcapStatus;
+}
+
+QJsonObject Worker::pcapStatus() const {
+    return m_pcapStatus.value("recording").toBool() && m_client ? m_client->pcapStatus() : m_pcapStatus;
 }
 
 void Worker::sendInput(const QByteArray &data) {

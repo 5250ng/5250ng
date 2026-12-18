@@ -63,7 +63,7 @@ void TN5250Client::sendDeviceName() {
     negotiation.append(static_cast<uint8_t>(TelnetCommand::SE));
 
     if (m_socket) {
-        m_socket->write(negotiation);
+        writeSocket(negotiation, true);
         m_terminalTypeSent = true;
         logger::Logger::instance()->debug(
             QString("[TN5250->Client]: Sent terminal type: %1").arg(m_terminalType)
@@ -189,7 +189,7 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
 
     negotiation.append(static_cast<uint8_t>(TelnetCommand::IAC));
     negotiation.append(static_cast<uint8_t>(TelnetCommand::SE));
-    m_socket->write(negotiation);
+    writeSocket(negotiation, true);
     m_deviceNameSent = true;
     emit deviceNameRequested(requestedDevice);
     LOG_DEBUG(QString("[TN5250->Client]: Sent NEW_ENVIRON (device name only=%1, password substitute=%2)")

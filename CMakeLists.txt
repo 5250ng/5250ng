@@ -176,6 +176,8 @@ set(CORE_SOURCES
     src/core/system_name.h
     src/core/command_runner.cpp
     src/core/command_runner.h
+    src/core/pcap_recorder.cpp
+    src/core/pcap_recorder.h
     src/core/pcap_replay.cpp
     src/core/pcap_replay.h
 )
@@ -415,6 +417,7 @@ set(UI_SOURCES
     src/ui/actions/onHotspots.cpp
     src/ui/actions/onScripts.cpp
     src/ui/actions/onSessionLogging.cpp
+    src/ui/actions/onSessionRecording.cpp
     src/ui/actions/onDiagnostics.cpp
     src/ui/actions/onScreenHistory.cpp
     src/ui/actions/onToggleAgentPanel.cpp
