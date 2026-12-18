@@ -176,6 +176,7 @@ QJsonArray McpToolHandler::listTools() const {
         {agent::kToolListThemes, agent::kToolListThemesDescription, agent::toolListThemesSchema},
         {agent::kToolThemeSetImage, agent::kToolThemeSetImageDescription, agent::toolThemeSetImageSchema},
         {agent::kToolThemeSetColor, agent::kToolThemeSetColorDescription, agent::toolThemeSetColorSchema},
+        {agent::kToolThemeRemoveImage, agent::kToolThemeRemoveImageDescription, agent::toolThemeRemoveImageSchema},
         {agent::kToolGetTheme, agent::kToolGetThemeDescription, agent::toolGetThemeSchema},
         {agent::kToolSetDebugLogging, agent::kToolSetDebugLoggingDescription, agent::toolSetDebugLoggingSchema},
         {agent::kToolGetLogs, agent::kToolGetLogsDescription, agent::toolGetLogsSchema},
@@ -311,6 +312,8 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     if (name == agent::kToolThemeSetImage)
         return handleThemeMutation(name, arguments);
     if (name == agent::kToolThemeSetColor)
+        return handleThemeMutation(name, arguments);
+    if (name == agent::kToolThemeRemoveImage)
         return handleThemeMutation(name, arguments);
     if (name == agent::kToolGetTheme)         return handleGetTheme(arguments);
 

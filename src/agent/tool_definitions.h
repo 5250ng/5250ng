@@ -674,6 +674,14 @@ inline QJsonObject toolThemeSetColorSchema() {
         {{"color", QJsonObject{{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}}}}, {"color"});
 }
 
+inline const QString kToolThemeRemoveImage = QStringLiteral("theme_background_remove");
+inline const QString kToolThemeRemoveImageDescription = QStringLiteral(
+    "Remove the background image from one session, including an image from its theme.");
+
+inline QJsonObject toolThemeRemoveImageSchema() {
+    return themeSessionToolSchema();
+}
+
 inline const QString kToolGetTheme = QStringLiteral("get_theme");
 inline const QString kToolGetThemeDescription = QStringLiteral(
     "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "

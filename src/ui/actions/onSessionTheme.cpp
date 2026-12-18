@@ -83,6 +83,16 @@ QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &nam
         return {{"color", color}};
     }
 
+    if (name == agent::kToolThemeRemoveImage) {
+        auto &settings = session->themeOverrides;
+        settings.backgroundImage = QByteArray();
+        settings.imagePath.clear();
+        settings.imageOpacity.reset();
+        settings.screenOpacity.reset();
+        refreshSessionTheme(session);
+        return {{"hasImage", false}};
+    }
+
     const auto theme = effectiveTerminalTheme(session);
     using Theme = ui::themes::TerminalTheme;
     const auto &overrides = session->themeOverrides;
