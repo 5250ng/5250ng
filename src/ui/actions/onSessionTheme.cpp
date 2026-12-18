@@ -118,6 +118,19 @@ QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &nam
         return {{"enabled", false}};
     }
 
+    if (name == agent::kToolThemeReset) {
+        const auto &settings = session->themeOverrides;
+        QJsonArray cleared;
+        if (settings.backgroundImage) cleared.append("background_image");
+        if (settings.backgroundColor.isValid()) cleared.append("background_color");
+        if (settings.screenOpacity) cleared.append("screen_opacity");
+        if (settings.crtEnabled) cleared.append("crt");
+        if (settings.fileTheme) cleared.append("theme");
+        session->themeOverrides = {};
+        refreshSessionTheme(session);
+        return {{"id", effectiveTerminalTheme(session).id}, {"cleared", cleared}};
+    }
+
     const auto theme = effectiveTerminalTheme(session);
     using Theme = ui::themes::TerminalTheme;
     const auto &overrides = session->themeOverrides;

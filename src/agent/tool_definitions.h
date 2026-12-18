@@ -700,6 +700,14 @@ inline QJsonObject toolThemeRemoveCrtSchema() {
     return themeSessionToolSchema();
 }
 
+inline const QString kToolThemeReset = QStringLiteral("theme_reset_session");
+inline const QString kToolThemeResetDescription = QStringLiteral(
+    "Clear the terminal theme overrides for one session and restore its profile theme.");
+
+inline QJsonObject toolThemeResetSchema() {
+    return themeSessionToolSchema();
+}
+
 inline const QString kToolGetTheme = QStringLiteral("get_theme");
 inline const QString kToolGetThemeDescription = QStringLiteral(
     "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "
