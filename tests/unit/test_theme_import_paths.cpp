@@ -375,6 +375,33 @@ class TestThemeImportPaths : public QObject {
         QCOMPARE(original.readAll(), QByteArray("existing"));
     }
 
+    void portableThemeCanDeriveFromAnInstalledThemeWithTheSameId() {
+        auto &manager = TerminalThemeManager::instance();
+        TerminalTheme parent;
+        parent.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        parent.backgroundColor = QColor("#aec3db");
+        manager.registerTheme(parent);
+        const auto removeParent = qScopeGuard([&] { manager.deleteUserTheme(parent.id); });
+
+        const QString path = m_tmp.filePath("same-id-child.5250theme");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto input = QJsonDocument(QJsonObject{{"id", parent.id}, {"parentThemeId", parent.id}}).toJson();
+        QCOMPARE(file.write(input), input.size());
+        file.close();
+
+        const auto loaded = manager.loadThemeFile(path);
+        QVERIFY(loaded);
+        QCOMPARE(loaded.theme.id, parent.id);
+        QCOMPARE(loaded.theme.backgroundColor, parent.backgroundColor);
+        const auto imported = manager.saveImportedTheme(loaded);
+        QVERIFY(imported);
+        const auto removeImported = qScopeGuard([&] { manager.deleteUserTheme(imported.id); });
+        QCOMPARE(imported.originalId, parent.id);
+        QVERIFY(imported.id != parent.id);
+        QCOMPARE(manager.resolvedTheme(imported.id).backgroundColor, parent.backgroundColor);
+    }
+
     void exportIsStandaloneAndEmbedsImages() {
         auto &manager = TerminalThemeManager::instance();
         TerminalTheme parent;
