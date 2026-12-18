@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "network/tn5250_qt/client/client.h"
+#include "core/pcap_replay.h"
 
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -228,6 +229,7 @@ class TestTN5250TlsConnection : public QObject {
 
   private slots:
     void testTlsHandshakeStartsTelnetNegotiation();
+    void testPcapRecordsPlaintextAndFinalizesOnDisconnect();
     void testCustomCaCertificateIsTrusted();
     void testUntrustedCertificateRejectedWithoutCa();
     void testClientCertificateIsPresented();
@@ -284,6 +286,63 @@ void TestTN5250TlsConnection::testTlsHandshakeStartsTelnetNegotiation() {
     QTRY_COMPARE_WITH_TIMEOUT(errors.size(), 1, 5000);
     QCOMPARE(errors.first().first().toString(), QString("Telnet negotiation timed out"));
     QCOMPARE(client.state(), TN5250Client::ConnectionState::Disconnected);
+#endif
+}
+
+void TestTN5250TlsConnection::testPcapRecordsPlaintextAndFinalizesOnDisconnect() {
+#ifndef HAVE_QT6_SSL
+    QSKIP("Built without Qt6 SSL support");
+#else
+    if (!QSslSocket::supportsSsl())
+        QSKIP("No SSL backend available at runtime");
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QSslServer server;
+    const auto pki = generatePki();
+    QVERIFY(startTestServer(server, pki, false));
+    QPointer<QTcpSocket> socket;
+    QByteArray received;
+    connect(&server, &QTcpServer::pendingConnectionAvailable, this, [&] {
+        socket = server.nextPendingConnection();
+        connect(socket, &QTcpSocket::readyRead, this, [&] { received += socket->readAll(); });
+        // Both directions of binary/EOR, then NEW-ENVIRON SEND before
+        // TERMINAL-TYPE SEND (the latter completes client negotiation).
+        socket->write(QByteArray::fromHex(
+            "fffb00fffd00fffb19fffd19fffd27fffa2701fff0fffd18fffa1801fff0"));
+    });
+
+    TN5250Client client;
+    client.setAllowInvalidCertificates(true);
+    client.setTerminalType(QStringLiteral("IBM-3477-FC"));
+    client.setCodePage(core::CodePage::ID::CP500);
+    client.connectToHost(QStringLiteral("127.0.0.1"), server.serverPort(), true);
+    QTRY_VERIFY(client.isConnected());
+    const auto path = dir.filePath("session.pcap");
+    QVERIFY(client.startPcapRecording(path).value("recording").toBool());
+    QVERIFY(client.startPcapRecording(path).contains("error"));
+
+    const QByteArray hostRecord = QByteArray::fromHex("000c12a00000040000030440");
+    QSignalSpy screen(&client, &TN5250Client::dataReceived);
+    socket->write(hostRecord + QByteArray::fromHex("ffef"));
+    client.sendRawData(QByteArrayLiteral("client plaintext"));
+    QTRY_VERIFY(!screen.isEmpty());
+    QTRY_VERIFY(received.contains("client plaintext"));
+    socket->disconnectFromHost();
+    QTRY_VERIFY(!client.pcapStatus().value("recording").toBool());
+    QVERIFY(client.pcapStatus().value("bytes").toInt() > hostRecord.size());
+    QVERIFY(client.pcapStatus().value("records").toInt() > 3);
+
+    core::pcap::ReplaySession replay;
+    QString error;
+    QVERIFY2(core::pcap::PcapReplayLoader::loadFile(path, &replay, &error), qPrintable(error));
+    QCOMPARE(replay.records.size(), 1);
+    QCOMPARE(replay.records.first().data, hostRecord);
+    QCOMPARE(replay.deviceType, QString("IBM-3477-FC"));
+    QCOMPARE(replay.codePage, 500);
+    QCOMPARE(replay.serverEndpoint, QString("127.0.0.1:%1").arg(server.serverPort()));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().contains("client plaintext"));
 #endif
 }
 

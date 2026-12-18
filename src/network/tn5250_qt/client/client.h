@@ -29,6 +29,7 @@
 #include <QTimer>
 #include <QtNetwork/QAbstractSocket>
 #include <QtNetwork/QTcpSocket>
+#include "core/pcap_recorder.h"
 #include <memory>
 
 #ifdef HAVE_QT6_SSL
@@ -73,6 +74,10 @@ class TN5250Client : public QObject {
     void disconnectFromHost();
     bool isConnected() const;
     ConnectionState state() const { return m_state; }
+
+    QJsonObject startPcapRecording(const QString &path);
+    QJsonObject stopPcapRecording();
+    QJsonObject pcapStatus() const { return m_pcap.status(); }
 
     // Data transmission
     void sendData(const QByteArray &data);
@@ -140,6 +145,8 @@ class TN5250Client : public QObject {
     void deviceNameRequested(const QString &name);
     void deviceConfirmed(const QString &name, const QString &system);
     void applicationBytesQueued(qsizetype bytes);
+    void pcapStatusChanged(const QJsonObject &status);
+    void pcapWriteFailed(const QString &path, const QString &error);
     void errorOccurred(const QString &error);
     void stateChanged(ConnectionState state);
 
@@ -164,6 +171,23 @@ class TN5250Client : public QObject {
     // Telnet negotiation
     void processTelnetData(const QByteArray &data);
     void flushRecord();
+    qint64 writeSocket(const QByteArray &data);
+    void captureTraffic(bool inbound, QByteArrayView data);
+    void reportPcapError();
+
+    struct CapturedChunk {
+        bool inbound;
+        QByteArray data;
+        qint64 timestamp;
+    };
+    void rememberTraffic(QVector<CapturedChunk> &chunks, bool inbound, QByteArrayView data,
+                         qint64 timestamp, qsizetype &size);
+
+    core::pcap::Recorder m_pcap;
+    QVector<CapturedChunk> m_negotiationCapture;
+    QVector<CapturedChunk> m_partialCapture;
+    qsizetype m_negotiationCaptureSize = 0;
+    qsizetype m_partialCaptureSize = 0;
     void sendTelnetCommand(telnet::TelnetCommand cmd, telnet::TelnetOption opt);
     // Agree to the server's WILL (reply DO) or DO (reply WILL) and record
     // the option as enabled, so a repeat is not acknowledged again

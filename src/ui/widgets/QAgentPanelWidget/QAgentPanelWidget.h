@@ -99,6 +99,8 @@ class QAgentPanelWidget : public QWidget {
     void rebuildTranscript();
     void updateOrderedListMargins();
     void onReadFileToolCall(const agent::ToolCall &call);
+    void onStartRecordingToolCall(const agent::ToolCall &call);
+    agent::ToolResult runRecordingTool(const agent::ToolCall &call);
     void onWriteFileToolCall(const agent::ToolCall &call);
     void requestFileReadOrList(const agent::ToolCall &call, bool directory);
     void queueFileApproval(const agent::ToolCall &call, const QString &path, const QString &buttonText,

@@ -101,6 +101,10 @@ void MainWindow::setupMenuBar() {
     connectAction->setShortcuts(connectShortcuts);
     sessionMenu->addAction("Edit Saved &Sessions...", this, &MainWindow::onEditSavedSessions);
     sessionMenu->addAction("Replay Session from &PCAP...", this, &MainWindow::onReplayPcap);
+    m_pcapRecordingAction = sessionMenu->addAction(
+        "Record Session to PCAP...", this, &MainWindow::onTogglePcapRecording);
+    m_pcapRecordingAction->setCheckable(true);
+    m_pcapRecordingAction->setEnabled(false);
     sessionMenu->addSeparator();
     m_disconnectAction =
         sessionMenu->addAction("&Disconnect", this, &MainWindow::onDisconnect);

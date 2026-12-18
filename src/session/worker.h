@@ -33,6 +33,9 @@ class Worker : public QObject {
     ~Worker();
 
     void setConfig(const ::session::SessionConfig &cfg);
+    QJsonObject startPcapRecording(const QString &path);
+    QJsonObject stopPcapRecording();
+    QJsonObject pcapStatus() const;
 
   public slots:
     void start();
@@ -54,6 +57,8 @@ class Worker : public QObject {
     void deviceNameRequested(const QString &name);
     void deviceConfirmed(const QString &name, const QString &system);
     void applicationBytesQueued(qsizetype bytes);
+    void pcapStatusChanged(const QJsonObject &status);
+    void pcapWriteFailed(const QString &path, const QString &error);
     void replayLoaded(const core::pcap::ReplaySession &replay);
     // Emitted when a dropped session will be reconnected automatically.
     // maxAttempts is 0 when attempts are unlimited.
@@ -63,6 +68,7 @@ class Worker : public QObject {
     ::session::SessionConfig m_config;
     tn5250::client::TN5250Client *m_client;
 
+    QJsonObject m_pcapStatus{{"recording", false}, {"path", QString()}, {"bytes", 0}, {"records", 0}};
     bool m_replayLoaded = false;
 
     void onClientData(const QByteArray &data);

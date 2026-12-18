@@ -112,7 +112,8 @@ static bool isSessionAwareTool(const QString &name) {
         || name == agent::kToolWaitForText
         || name == agent::kToolRunScript
         || name == agent::kToolLogin
-        || name == agent::kToolClearInputs;
+        || name == agent::kToolClearInputs
+        || agent::isPcapTool(name);
 }
 
 QJsonArray McpToolHandler::listTools() const {
@@ -132,6 +133,7 @@ QJsonArray McpToolHandler::listTools() const {
         {agent::kToolListFiles, agent::kToolListFilesDescription, agent::toolListFilesSchema},
         {agent::kToolLogin, agent::kToolLoginDescription, agent::toolLoginSchema},
         {agent::kToolMoveCursor, agent::kToolMoveCursorDescription, agent::toolMoveCursorSchema},
+        {agent::kToolPcapStatus, agent::kToolPcapStatusDescription, agent::recordingControlSchema},
         {agent::kToolPressKey, agent::kToolPressKeyDescription, agent::toolPressKeySchema},
         {agent::kToolPressKeys, agent::kToolPressKeysDescription, agent::toolPressKeysSchema},
         {agent::kToolReadFile, agent::kToolReadFileDescription, agent::toolReadFileSchema},
@@ -141,6 +143,8 @@ QJsonArray McpToolHandler::listTools() const {
         {agent::kToolRunScript, agent::kToolRunScriptDescription, agent::toolRunScriptSchema},
         {agent::kToolSendKeys, agent::kToolSendKeysDescription, agent::toolSendKeysSchema},
         {agent::kToolSetCursorPosition, agent::kToolSetCursorPositionDescription, agent::toolSetCursorPositionSchema},
+        {agent::kToolStartPcap, agent::kToolStartPcapDescription, agent::toolStartPcapSchema},
+        {agent::kToolStopPcap, agent::kToolStopPcapDescription, agent::recordingControlSchema},
         {agent::kToolTypeText, agent::kToolTypeTextDescription, agent::toolTypeTextSchema},
         {agent::kToolWaitForText, agent::kToolWaitForTextDescription, agent::toolWaitForTextSchema},
         {agent::kToolWriteFile, agent::kToolWriteFileDescription, agent::toolWriteFileSchema},
@@ -233,6 +237,17 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     if (name == agent::kToolListSavedSessions) return handleListSavedSessions();
     if (name == agent::kToolListSessions)     return handleListSessions();
     if (name == agent::kToolScreenshot)       return handleScreenshot(arguments);
+
+    if (agent::isPcapTool(name)) {
+        QJsonObject error;
+        auto *widget = resolveSession(arguments, error);
+        if (!widget)
+            return error;
+        const QJsonObject status = widget->recordingTool(name, arguments);
+        if (status.contains("error"))
+            return makeResult(status.value("error").toString(), true);
+        return makeResult(QString::fromUtf8(QJsonDocument(status).toJson(QJsonDocument::Compact)));
+    }
 
     // Session-aware tools (read-only)
     if (name == agent::kToolReadScreen)       return handleReadScreen(arguments);

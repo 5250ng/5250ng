@@ -164,7 +164,7 @@ void TN5250Client::sendTelnetCommand(TelnetCommand cmd, TelnetOption opt) {
     command.append(static_cast<uint8_t>(cmd));
     command.append(static_cast<uint8_t>(opt));
 
-    m_socket->write(command);
+    writeSocket(command);
 
     // Debug logging
     logger::Logger::instance()->debug(
@@ -518,7 +518,7 @@ void TN5250Client::sendRawData(const QByteArray &data) {
     escaped.append(static_cast<uint8_t>(TelnetCommand::IAC));
     escaped.append(static_cast<uint8_t>(TelnetCommand::EOR));
 
-    if (m_socket->write(escaped) == escaped.size())
+    if (writeSocket(escaped) == escaped.size())
         emit applicationBytesQueued(data.size());
 }
 
@@ -581,7 +581,7 @@ void TN5250Client::sendHeartbeat() {
     QByteArray nop;
     nop.append(static_cast<uint8_t>(TelnetCommand::IAC));
     nop.append(static_cast<uint8_t>(TelnetCommand::NOP));
-    m_socket->write(nop);
+    writeSocket(nop);
     LOG_DEBUG("[TN5250->Client]: Sent heartbeat IAC NOP");
 }
 

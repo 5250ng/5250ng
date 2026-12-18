@@ -1,0 +1,94 @@
+// 5250ng - A modern IBM TN5250 terminal emulator
+// Copyright (C) 2025-2026 Remi GASCOU (Podalirius)
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+#include "../main_window.h"
+#include "agent/tool_definitions.h"
+#include "logger/logger.h"
+
+#include <QFileDialog>
+#include <QMessageBox>
+
+QJsonObject MainWindow::runPcapTool(Session *session, const QString &name, const QJsonObject &args) {
+    if (!session->worker || !session->thread || !session->thread->isRunning())
+        return {{"error", "PCAP recording requires a live display session."}};
+
+    auto *worker = session->worker;
+    QJsonObject result;
+    const QString path = args.value("path").toString();
+    QMetaObject::invokeMethod(worker, [&] {
+        if (name == agent::kToolStartPcap)
+            result = worker->startPcapRecording(path);
+        else if (name == agent::kToolStopPcap)
+            result = worker->stopPcapRecording();
+        else
+            result = worker->pcapStatus();
+    }, Qt::BlockingQueuedConnection);
+    if (result.isEmpty())
+        return {{"error", "The session worker is unavailable."}};
+    if (!result.contains("error")) {
+        session->pcapRecording = result.value("recording").toBool();
+        updateRecordingIndicator(session);
+    }
+    return result;
+}
+
+void MainWindow::updateRecordingIndicator(Session *session) {
+    const int index = m_sessions.indexOf(session);
+    if (index < 0 || !session->displayWidget)
+        return;
+    auto *bar = m_tabWidget->tabBar();
+    auto data = bar->tabData(index).toMap();
+    data["recording"] = session->pcapRecording;
+    bar->setTabData(index, data);
+    bar->update();
+    if (index == m_activeIndex)
+        syncSessionActions(session);
+}
+
+void MainWindow::showRecordingError(const QString &title, const QString &path, const QString &error) {
+    const QString message = tr("Could not save the recording:\n%1\n\n%2").arg(path, error);
+    logger::Logger::instance()->error(message);
+    auto *warning = new QMessageBox(QMessageBox::Warning, title, message, QMessageBox::Ok, this);
+    warning->setTextFormat(Qt::PlainText);
+    warning->setAttribute(Qt::WA_DeleteOnClose);
+    warning->open();
+}
+
+void MainWindow::onTogglePcapRecording() {
+    auto *session = m_sessions.value(m_activeIndex, nullptr);
+    if (!session || !session->displayWidget)
+        return;
+    syncSessionActions(session);
+    QPointer display(session->displayWidget);
+    if (session->pcapRecording) {
+        display->recordingTool(agent::kToolStopPcap, {});
+        return;
+    }
+
+    QFileDialog dialog(this, tr("Record Session to PCAP"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    dialog.setNameFilter(tr("PCAP captures (*.pcap)"));
+    dialog.setDefaultSuffix("pcap");
+    dialog.setLabelText(QFileDialog::FileName,
+        tr("Path for the plaintext capture, including credentials and typed passwords"));
+    if (dialog.exec() != QDialog::Accepted || !display)
+        return;
+    const QString path = dialog.selectedFiles().value(0);
+    const auto result = display->recordingTool(agent::kToolStartPcap, {{"path", path}});
+    if (result.contains("error"))
+        showRecordingError(tr("PCAP Recording"), path, result.value("error").toString());
+}
