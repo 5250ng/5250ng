@@ -323,6 +323,8 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertFalse(self.tool("theme_crt_set", scanline_intensity=0.8, **args)["isError"])
         self.assertTrue(appearance()["crt"]["enabled"])
         self.assertEqual(appearance()["crt"]["scanline_intensity"], 0.8)
+        self.assertFalse(self.tool("theme_crt_remove", **args)["isError"])
+        self.assertFalse(appearance()["crt"]["enabled"])
 
     def test_get_theme_returns_resolved_theme_json(self):
         self.start()

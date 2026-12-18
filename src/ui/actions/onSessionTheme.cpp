@@ -112,6 +112,12 @@ QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &nam
         return {{"enabled", true}};
     }
 
+    if (name == agent::kToolThemeRemoveCrt) {
+        session->themeOverrides.crtEnabled = false;
+        refreshSessionTheme(session);
+        return {{"enabled", false}};
+    }
+
     const auto theme = effectiveTerminalTheme(session);
     using Theme = ui::themes::TerminalTheme;
     const auto &overrides = session->themeOverrides;
