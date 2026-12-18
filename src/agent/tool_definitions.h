@@ -650,6 +650,21 @@ inline QJsonObject toolListThemesSchema() {
     return themeToolSchema({{"session_id", QJsonObject{{"type", "string"}}}});
 }
 
+inline QJsonObject themeFractionSchema() {
+    return {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
+}
+
+inline const QString kToolThemeSetImage = QStringLiteral("theme_background_set_image");
+inline const QString kToolThemeSetImageDescription = QStringLiteral(
+    "Set a background image for one session, with optional layout and opacity.");
+
+inline QJsonObject toolThemeSetImageSchema() {
+    return themeSessionToolSchema({
+        {"path", QJsonObject{{"type", "string"}}},
+        {"layout", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"stretch", "tile", "center", "fit"}}}},
+        {"opacity", themeFractionSchema()}, {"screen_opacity", themeFractionSchema()}}, {"path"});
+}
+
 inline const QString kToolGetTheme = QStringLiteral("get_theme");
 inline const QString kToolGetThemeDescription = QStringLiteral(
     "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "

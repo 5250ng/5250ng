@@ -210,6 +210,7 @@ class MainWindow : public MainWindowBase {
         QColor backgroundColor;
         // An empty value removes the base theme image. No value inherits it.
         std::optional<QByteArray> backgroundImage;
+        QString imagePath;
         ui::themes::TerminalTheme::BackgroundImageLayout imageLayout = ui::themes::TerminalTheme::Stretch;
         std::optional<double> imageOpacity;
         std::optional<double> screenOpacity;

@@ -1,0 +1,103 @@
+// 5250ng - A modern IBM TN5250 terminal emulator
+// Copyright (C) 2025-2026 Remi GASCOU (Podalirius)
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+#include "../main_window.h"
+#include "agent/tool_definitions.h"
+
+#include <QBuffer>
+#include <QFileInfo>
+#include <QImageReader>
+
+namespace {
+
+std::optional<double> themeFraction(const QJsonObject &args, const char *key, QString &error) {
+    const auto value = args.value(QLatin1String(key));
+    if (value.isUndefined())
+        return {};
+    if (!value.isDouble() || value.toDouble() < 0 || value.toDouble() > 1) {
+        if (error.isEmpty())
+            error = QString("Parameter %1 must be a number from 0 to 1.").arg(QLatin1String(key));
+        return {};
+    }
+    return value.toDouble();
+}
+
+} // namespace
+
+QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &name, const QJsonObject &args) {
+    if (name == agent::kToolThemeSetImage) {
+        const QString path = args.value("path").toString();
+        if (path.trimmed().isEmpty())
+            return {{"error", "Parameter path must be a non-empty image file path."}};
+        const auto layoutArg = args.value("layout");
+        const QString layout = layoutArg.isUndefined() ? QStringLiteral("stretch") : layoutArg.toString();
+        if (layout != "stretch" && layout != "tile" && layout != "center" && layout != "fit")
+            return {{"error", "Parameter layout must be stretch, tile, center or fit."}};
+        QString error;
+        const auto opacity = themeFraction(args, "opacity", error);
+        const auto screenOpacity = themeFraction(args, "screen_opacity", error);
+        if (!error.isEmpty())
+            return {{"error", error}};
+
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        const auto image = reader.read();
+        if (image.isNull())
+            return {{"error", QString("Could not read background image '%1': %2").arg(path, reader.errorString())}};
+        QByteArray encoded;
+        QBuffer buffer(&encoded);
+        if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+            return {{"error", QString("Could not decode background image '%1' for session use.").arg(path)}};
+
+        auto &settings = session->themeOverrides;
+        settings.backgroundImage = std::move(encoded);
+        settings.imagePath = QFileInfo(path).absoluteFilePath();
+        settings.imageLayout = ui::themes::TerminalTheme::imageLayoutFromString(layout);
+        settings.imageOpacity = opacity;
+        settings.screenOpacity = screenOpacity;
+        refreshSessionTheme(session);
+        return {{"path", settings.imagePath}, {"layout", layout}};
+    }
+
+    const auto theme = effectiveTerminalTheme(session);
+    using Theme = ui::themes::TerminalTheme;
+    const auto &overrides = session->themeOverrides;
+    const bool hasImage = !session->bgImage.isNull();
+    QJsonObject background{{"color", theme.backgroundColor.name()},
+                                 {"hasImage", hasImage},
+                                 {"layout", Theme::imageLayoutToString(theme.backgroundImageLayout)},
+                                 {"opacity", theme.backgroundImageOpacity},
+                                 {"screen_opacity", theme.screenBackgroundOpacity}};
+    if (hasImage && !overrides.imagePath.isEmpty())
+        background["path"] = overrides.imagePath;
+    const QJsonObject crt{{"enabled", theme.crtEffectEnabled},
+                          {"scanline_intensity", theme.crtScanlineIntensity},
+                          {"glow_radius", theme.crtGlowRadius},
+                          {"curvature", theme.crtCurvature},
+                          {"phosphor_bloom", theme.crtPhosphorBloom}};
+    QJsonObject result{{"id", theme.id}, {"displayName", theme.displayName},
+                       {"background", background}, {"crt", crt}};
+    if (!overrides.userThemeId.isEmpty()) {
+        result["source"] = "user_theme";
+        result["user_theme_id"] = overrides.userThemeId;
+    } else if (overrides.fileTheme) {
+        result["source"] = "file";
+        result["path"] = overrides.filePath;
+    } else {
+        result["source"] = "profile";
+    }
+    return result;
+}
