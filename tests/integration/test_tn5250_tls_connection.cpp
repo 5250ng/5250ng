@@ -302,13 +302,19 @@ void TestTN5250TlsConnection::testPcapRecordsPlaintextAndFinalizesOnDisconnect()
     QVERIFY(startTestServer(server, pki, false));
     QPointer<QTcpSocket> socket;
     QByteArray received;
+    bool requestedEnvironment = false;
     connect(&server, &QTcpServer::pendingConnectionAvailable, this, [&] {
         socket = server.nextPendingConnection();
-        connect(socket, &QTcpSocket::readyRead, this, [&] { received += socket->readAll(); });
-        // Both directions of binary/EOR, then NEW-ENVIRON SEND before
-        // TERMINAL-TYPE SEND (the latter completes client negotiation).
-        socket->write(QByteArray::fromHex(
-            "fffb00fffd00fffb19fffd19fffd27fffa2701fff0fffd18fffa1801fff0"));
+        connect(socket, &QTcpSocket::readyRead, this, [&] {
+            received += socket->readAll();
+            if (!requestedEnvironment && received.contains("IBM-3477-FC")) {
+                requestedEnvironment = true;
+                socket->write(QByteArray::fromHex("fffd27fffa2701fff0"));
+            }
+        });
+        // Send NEW-ENVIRON in a later read so it follows the transition
+        // to Connected, as it can with real hosts.
+        socket->write(QByteArray::fromHex("fffb00fffd00fffb19fffd19fffd18fffa1801fff0"));
     });
 
     TN5250Client client;
@@ -317,6 +323,7 @@ void TestTN5250TlsConnection::testPcapRecordsPlaintextAndFinalizesOnDisconnect()
     client.setCodePage(core::CodePage::ID::CP500);
     client.connectToHost(QStringLiteral("127.0.0.1"), server.serverPort(), true);
     QTRY_VERIFY(client.isConnected());
+    QTRY_VERIFY(received.contains("CODEPAGE"));
     const auto path = dir.filePath("session.pcap");
     QVERIFY(client.startPcapRecording(path).value("recording").toBool());
     QVERIFY(client.startPcapRecording(path).contains("error"));

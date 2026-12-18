@@ -58,6 +58,7 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
     m_telnetReader.reset();
     m_recordBuffer.clear();
     m_handshakeBuffer.clear();
+    m_firstApplicationData = false;
     m_negotiationCapture.clear();
     m_partialCapture.clear();
     m_negotiationCaptureSize = m_partialCaptureSize = 0;

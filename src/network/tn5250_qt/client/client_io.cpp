@@ -117,10 +117,10 @@ qint64 captureTimestamp() {
 
 } // namespace
 
-qint64 TN5250Client::writeSocket(const QByteArray &data) {
+qint64 TN5250Client::writeSocket(const QByteArray &data, bool negotiation) {
     const qint64 queued = m_socket->write(data);
     if (queued > 0)
-        captureTraffic(false, QByteArrayView(data).first(queued));
+        captureTraffic(false, QByteArrayView(data).first(queued), negotiation);
     return queued;
 }
 
@@ -135,11 +135,11 @@ void TN5250Client::rememberTraffic(QVector<CapturedChunk> &chunks, bool inbound,
     size += data.size();
 }
 
-void TN5250Client::captureTraffic(bool inbound, QByteArrayView data) {
+void TN5250Client::captureTraffic(bool inbound, QByteArrayView data, bool negotiation) {
     if (data.isEmpty() || isPrinterTerminal())
         return;
     const qint64 timestamp = captureTimestamp();
-    if (m_state == ConnectionState::Negotiating) {
+    if (negotiation || (inbound && !m_firstApplicationData)) {
         rememberTraffic(m_negotiationCapture, inbound, data, timestamp, m_negotiationCaptureSize);
     } else if (m_state == ConnectionState::Connected && inbound) {
         // Preserve the bytes of a record split over reads if recording starts
@@ -186,7 +186,7 @@ QJsonObject TN5250Client::stopPcapRecording() {
         return m_pcap.status();
     if (!m_pcap.stop()) {
         reportPcapError();
-        return QJsonObject{{"error", m_pcap.error()}};
+        return QJsonObject{{"error", m_pcap.error()}, {"path", m_pcap.status().value("path")}};
     }
     emit pcapStatusChanged(m_pcap.status());
     return m_pcap.status();

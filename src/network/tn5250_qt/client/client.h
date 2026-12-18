@@ -171,8 +171,8 @@ class TN5250Client : public QObject {
     // Telnet negotiation
     void processTelnetData(const QByteArray &data);
     void flushRecord();
-    qint64 writeSocket(const QByteArray &data);
-    void captureTraffic(bool inbound, QByteArrayView data);
+    qint64 writeSocket(const QByteArray &data, bool negotiation = false);
+    void captureTraffic(bool inbound, QByteArrayView data, bool negotiation = false);
     void reportPcapError();
 
     struct CapturedChunk {
@@ -183,6 +183,7 @@ class TN5250Client : public QObject {
     void rememberTraffic(QVector<CapturedChunk> &chunks, bool inbound, QByteArrayView data,
                          qint64 timestamp, qsizetype &size);
 
+    bool m_firstApplicationData = false;
     core::pcap::Recorder m_pcap;
     QVector<CapturedChunk> m_negotiationCapture;
     QVector<CapturedChunk> m_partialCapture;

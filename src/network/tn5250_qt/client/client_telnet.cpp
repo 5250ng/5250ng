@@ -117,6 +117,7 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
 
     // Process application data
     if (!processed.isEmpty()) {
+        m_firstApplicationData = true;
         if (m_handshakeComplete) {
             logger::Logger::instance()->debug(
                 QString("[TN5250->Client]: Received %1 bytes of application data")
@@ -138,6 +139,7 @@ void TN5250Client::flushRecord() {
     if (m_recordBuffer.isEmpty()) {
         return;
     }
+    m_firstApplicationData = true;
     const QByteArray record = isPrinterTerminal() ? m_recordBuffer : telnet::repairGdsRecordLength(m_recordBuffer);
     if (record != m_recordBuffer) {
         logger::Logger::instance()->warning(
@@ -164,7 +166,7 @@ void TN5250Client::sendTelnetCommand(TelnetCommand cmd, TelnetOption opt) {
     command.append(static_cast<uint8_t>(cmd));
     command.append(static_cast<uint8_t>(opt));
 
-    writeSocket(command);
+    writeSocket(command, true);
 
     // Debug logging
     logger::Logger::instance()->debug(
