@@ -116,6 +116,7 @@ class McpServer : public QObject {
     QJsonObject handleToolsList(const QJsonObject &params);
     QJsonObject handlePing();
 
+    static QJsonObject invalidRpcRequest(const QJsonObject &request);
     static QJsonObject jsonRpcResult(const QJsonValue &id, const QJsonObject &result);
     static QJsonObject jsonRpcError(const QJsonValue &id, int code, const QString &message);
 

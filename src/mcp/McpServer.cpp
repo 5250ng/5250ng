@@ -29,6 +29,7 @@
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
+#include <cmath>
 #include <openssl/crypto.h>
 #include <openssl/rand.h>
 
@@ -241,8 +242,26 @@ QString McpServer::touchProtocolSession(const QString &sessionId) {
     return stored->version;
 }
 
+// MCP requires a string or integer ID. Only a missing ID is a notification.
+static bool isRpcRequestId(const QJsonValue &id) {
+    return id.isString() || (id.isDouble() && std::trunc(id.toDouble()) == id.toDouble());
+}
+
+QJsonObject McpServer::invalidRpcRequest(const QJsonObject &request) {
+    const auto id = request.value("id");
+    const auto params = request.value("params");
+    if (request.value("jsonrpc").toString() == QLatin1String("2.0")
+        && request.value("method").isString()
+        && (params.isUndefined() || params.isObject())
+        && (id.isUndefined() || isRpcRequestId(id))) {
+        return {};
+    }
+    return jsonRpcError(isRpcRequestId(id) ? id : QJsonValue(QJsonValue::Null),
+                        -32600, QStringLiteral("Invalid Request"));
+}
+
 static QByteArray requestIdKey(const QJsonValue &id) {
-    if (!id.isString() && !id.isDouble())
+    if (!isRpcRequestId(id))
         return {};
     return QJsonDocument(QJsonArray{id}).toJson(QJsonDocument::Compact);
 }
@@ -471,9 +490,14 @@ void McpServer::continueBatch(const std::shared_ptr<BatchRequest> &batch) {
             continue;
         }
         const QJsonObject request = member.toObject();
+        const auto invalid = invalidRpcRequest(request);
+        if (!invalid.isEmpty()) {
+            batch->responses.append(invalid);
+            continue;
+        }
         if (request.value("method").toString() == QLatin1String("initialize")) {
             const QJsonValue id = request.value("id");
-            if (!id.isUndefined() && !id.isNull()) {
+            if (!id.isUndefined()) {
                 batch->responses.append(jsonRpcError(id, -32600,
                                                      "Invalid Request: initialize cannot be batched"));
             }
@@ -698,26 +722,6 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     // Parse JSON-RPC request
     QJsonParseError parseError;
     QJsonDocument doc = QJsonDocument::fromJson(req.body, &parseError);
-    const QJsonObject request = doc.object();
-    const bool initialize = request.value("method").toString() == QLatin1String("initialize");
-    if (sessionId.isEmpty() && !initialize) {
-        rejectMissingSession();
-        return;
-    }
-    if (initialize) {
-        if (!sessionId.isEmpty()) {
-            refuse(400, QStringLiteral("Bad Request"),
-                   QStringLiteral("Omit Mcp-Session-Id to initialize a new session"));
-            return;
-        }
-        const QJsonValue id = request.value("id");
-        if (request.value("jsonrpc").toString() != QLatin1String("2.0") ||
-            (!id.isString() && !id.isDouble())) {
-            respond(QJsonDocument(jsonRpcError(QJsonValue::Null, -32600,
-                "Invalid Request: initialize must be a JSON-RPC request with an id")));
-            return;
-        }
-    }
     if (parseError.error != QJsonParseError::NoError) {
         // QJsonDocument refuses a top-level scalar (1, "x", null) as an
         // illegal value, but that is valid JSON, just not a request
@@ -740,6 +744,10 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
     // each member is handled in order, and the responses that are not to
     // notifications are returned as one array
     if (doc.isArray() && !doc.array().isEmpty()) {
+        if (sessionId.isEmpty()) {
+            rejectMissingSession();
+            return;
+        }
         if (sessionVersion != kMarchProtocol) {
             refuse(400, QStringLiteral("Bad Request"),
                    QStringLiteral("The negotiated MCP version requires one JSON-RPC message per request"));
@@ -769,6 +777,30 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
             QJsonValue::Null, -32600,
             "Invalid Request: expected a JSON-RPC request object or a non-empty batch array")));
         return;
+    }
+
+    const QJsonObject request = doc.object();
+    const auto invalid = invalidRpcRequest(request);
+    if (!invalid.isEmpty()) {
+        respond(QJsonDocument(invalid));
+        return;
+    }
+    const bool initialize = request.value("method").toString() == QLatin1String("initialize");
+    if (sessionId.isEmpty() && !initialize) {
+        rejectMissingSession();
+        return;
+    }
+    if (initialize) {
+        if (!sessionId.isEmpty()) {
+            refuse(400, QStringLiteral("Bad Request"),
+                   QStringLiteral("Omit Mcp-Session-Id to initialize a new session"));
+            return;
+        }
+        if (request.value("id").isUndefined()) {
+            respond(QJsonDocument(jsonRpcError(QJsonValue::Null, -32600,
+                "Invalid Request: initialize must be a JSON-RPC request with an id")));
+            return;
+        }
     }
 
     const auto deferredResult = [this, socket, respond](const QJsonObject &response) {
@@ -835,17 +867,15 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
     // Cancellation targets an in-progress request owned by the authenticated
     // protocol session. A late or malformed notification is still one-way.
     if (method == "notifications/cancelled" && id.isUndefined()) {
-        if (request.value("jsonrpc").toString() == QLatin1String("2.0")) {
-            const auto cancellation = m_activeRequests.value(sessionId)
-                                          .value(requestIdKey(params.value("requestId")));
-            if (cancellation)
-                cancellation->cancel();
-        }
+        const auto cancellation = m_activeRequests.value(sessionId)
+                                      .value(requestIdKey(params.value("requestId")));
+        if (cancellation)
+            cancellation->cancel();
         return QJsonObject();
     }
 
     // Other notifications have no response.
-    if (id.isUndefined() || id.isNull()) {
+    if (id.isUndefined()) {
         return QJsonObject();
     }
 
@@ -870,11 +900,6 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
             response = jsonRpcError(id, -32602, McpToolHandler::unknownToolMessage(name));
         else {
             const QByteArray idKey = requestIdKey(id);
-            if (idKey.isEmpty()) {
-                response = jsonRpcError(QJsonValue::Null, -32600, "Invalid Request: invalid request id");
-                logResponse(response);
-                return response;
-            }
             if (m_activeRequests.value(sessionId).contains(idKey)) {
                 response = jsonRpcError(id, -32600, "Invalid Request: this request id is already active");
                 logResponse(response);
