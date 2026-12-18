@@ -122,6 +122,9 @@ class McpToolHandler : public QObject {
     /// Saved sessions the user allowed MCP clients to open.
     QList<session::SessionConfig> mcpAllowedSavedSessions() const;
 
+    QJsonObject makeJsonResult(const QJsonObject &object) const;
+    QJsonObject handleGetTheme(const QJsonObject &args);
+
     // Screen tools (session-aware)
     QJsonObject handleReadScreen(const QJsonObject &args);
     QJsonObject handleReadLine(const QJsonObject &args);

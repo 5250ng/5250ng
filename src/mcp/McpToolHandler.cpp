@@ -26,6 +26,7 @@
 #include "core/ebcdic.h"
 #include "core/read_text_file.h"
 #include "logger/logger.h"
+#include "ui/themes/terminal_theme_manager.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include <QDir>
@@ -165,13 +166,14 @@ QJsonArray McpToolHandler::listTools() const {
         {agent::kToolWriteFile, agent::kToolWriteFileDescription, agent::toolWriteFileSchema},
     };
 
-    // MCP-only session lifecycle tools
+    // MCP-only tools
     const ToolDef mcpTools[] = {
         {agent::kToolCreateSession, agent::kToolCreateSessionDescription, agent::toolCreateSessionSchema},
         {agent::kToolCloseSession, agent::kToolCloseSessionDescription, agent::toolCloseSessionSchema},
         {agent::kToolListSavedSessions, agent::kToolListSavedSessionsDescription, agent::toolListSavedSessionsSchema},
         {agent::kToolListSessions, agent::kToolListSessionsDescription, agent::toolListSessionsSchema},
         {agent::kToolScreenshot, agent::kToolScreenshotDescription, agent::toolScreenshotSchema},
+        {agent::kToolGetTheme, agent::kToolGetThemeDescription, agent::toolGetThemeSchema},
         {agent::kToolSetDebugLogging, agent::kToolSetDebugLoggingDescription, agent::toolSetDebugLoggingSchema},
         {agent::kToolGetLogs, agent::kToolGetLogsDescription, agent::toolGetLogsSchema},
     };
@@ -302,6 +304,7 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     if (name == agent::kToolWriteFile)        return handleWriteFile(arguments);
     if (name == agent::kToolSetDebugLogging)  return handleSetDebugLogging(arguments);
     if (name == agent::kToolGetLogs)          return handleGetLogs(arguments);
+    if (name == agent::kToolGetTheme)         return handleGetTheme(arguments);
 
     // McpServer answers names outside listTools() with a -32602 error
     // before calling here; this covers a direct caller
@@ -591,6 +594,29 @@ QJsonObject McpToolHandler::handleListSessions() {
     auto result = makeResult(lines.isEmpty() ? QStringLiteral("No active MCP sessions.") : lines.join('\n'));
     result["_meta"] = QJsonObject{{"5250ng/connections", connections}};
     return result;
+}
+
+QJsonObject McpToolHandler::makeJsonResult(const QJsonObject &object) const {
+    return makeResult(QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)));
+}
+
+QJsonObject McpToolHandler::handleGetTheme(const QJsonObject &args) {
+    const QString id = args.value("id").toString();
+    if (id.trimmed().isEmpty())
+        return makeResult("Parameter id must be a non-empty theme ID.", true);
+    auto theme = ui::themes::TerminalThemeManager::instance().resolvedTheme(id);
+    if (theme.id.isEmpty())
+        return makeResult(QString("Unknown theme ID '%1'. Call list_themes for available IDs.").arg(id), true);
+
+    const bool hasImage = theme.backgroundMode == ui::themes::TerminalTheme::Image
+        && (!theme.backgroundImageData.isEmpty() || !theme.backgroundImagePath.isEmpty());
+    theme.backgroundImageData.clear();
+    theme.backgroundImagePath.clear();
+    auto result = theme.toJson();
+    auto background = result.value("background").toObject();
+    background["hasImage"] = hasImage;
+    result["background"] = background;
+    return makeJsonResult(result);
 }
 
 // ---------------------------------------------------------------------------

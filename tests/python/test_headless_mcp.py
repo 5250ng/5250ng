@@ -268,6 +268,21 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertFalse(self.tool("quit").get("isError"))
         self.assertEqual(self.process.wait(timeout=5), 0)
 
+    def test_get_theme_returns_resolved_theme_json(self):
+        self.start()
+        result = self.tool("get_theme", id="ibm_infowindow_ii")
+        self.assertFalse(result["isError"], result)
+        theme = json.loads(result["content"][0]["text"])
+        self.assertEqual(theme["id"], "ibm_infowindow_ii")
+        self.assertTrue(theme["builtin"])
+        self.assertIn("green", theme["colors"])
+        self.assertFalse(theme["background"]["hasImage"])
+        self.assertNotIn("imageData", theme["background"])
+        invalid = self.tool("get_theme", id="unknown-test-theme")
+        self.assertTrue(invalid["isError"])
+        self.assertIn("unknown-test-theme", invalid["content"][0]["text"])
+        self.assertIn("list_themes", invalid["content"][0]["text"])
+
     def test_supplied_token(self):
         self.start(token="x" * 36)
         self.assertFalse(self.tool("quit").get("isError"))

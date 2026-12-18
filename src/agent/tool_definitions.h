@@ -631,6 +631,16 @@ inline QJsonObject toolQuitSchema() {
     return {{"type", "object"}, {"properties", QJsonObject{}}};
 }
 
+inline const QString kToolGetTheme = QStringLiteral("get_theme");
+inline const QString kToolGetThemeDescription = QStringLiteral(
+    "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "
+    "Embedded image bytes are omitted.");
+
+inline QJsonObject toolGetThemeSchema() {
+    return {{"type", "object"}, {"required", QJsonArray{"id"}},
+            {"properties", QJsonObject{{"id", QJsonObject{{"type", "string"}}}}}};
+}
+
 // set_debug_logging — turn application debug logging on or off
 inline const QString kToolSetDebugLogging = QStringLiteral("set_debug_logging");
 

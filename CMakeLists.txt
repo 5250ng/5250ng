@@ -541,6 +541,8 @@ if(BUILD_TESTS)
     set(THEME_SOURCES
         src/ui/themes/terminal_theme.cpp
         src/ui/themes/terminal_theme.h
+        src/ui/themes/terminal_theme_manager.cpp
+        src/ui/themes/terminal_theme_manager.h
     )
 
     add_library(tn5250_core STATIC
@@ -744,7 +746,6 @@ if(BUILD_TESTS)
     # application target)
     add_executable(test_theme_import_paths
         tests/unit/test_theme_import_paths.cpp
-        src/ui/themes/terminal_theme_manager.cpp
     )
     target_link_libraries(test_theme_import_paths PRIVATE tn5250_core Qt6::Test)
     add_test(NAME test_theme_import_paths COMMAND test_theme_import_paths)
@@ -1032,7 +1033,6 @@ if(BUILD_TESTS)
         src/ui/dialogs/connect_dialog.cpp
         src/ui/dialogs/script_editor_window.cpp
         src/ui/dialogs/script_editor_dialog.cpp
-        src/ui/themes/terminal_theme_manager.cpp
     )
     target_link_libraries(test_connect_dialog_session_variables PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
@@ -1043,7 +1043,6 @@ if(BUILD_TESTS)
         src/ui/dialogs/connect_dialog.cpp
         src/ui/dialogs/script_editor_window.cpp
         src/ui/dialogs/script_editor_dialog.cpp
-        src/ui/themes/terminal_theme_manager.cpp
     )
     target_link_libraries(test_connect_dialog_delete_session PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
@@ -1054,7 +1053,6 @@ if(BUILD_TESTS)
         src/ui/dialogs/connect_dialog.cpp
         src/ui/dialogs/script_editor_window.cpp
         src/ui/dialogs/script_editor_dialog.cpp
-        src/ui/themes/terminal_theme_manager.cpp
     )
     target_link_libraries(test_connect_dialog_tls_fields PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
@@ -1065,7 +1063,6 @@ if(BUILD_TESTS)
         src/ui/dialogs/connect_dialog.cpp
         src/ui/dialogs/script_editor_window.cpp
         src/ui/dialogs/script_editor_dialog.cpp
-        src/ui/themes/terminal_theme_manager.cpp
     )
     target_link_libraries(test_connect_dialog_match_replace PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
@@ -1076,7 +1073,6 @@ if(BUILD_TESTS)
         src/ui/dialogs/connect_dialog.cpp
         src/ui/dialogs/script_editor_window.cpp
         src/ui/dialogs/script_editor_dialog.cpp
-        src/ui/themes/terminal_theme_manager.cpp
     )
     target_link_libraries(test_connect_dialog_device_size PRIVATE
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
@@ -1316,7 +1312,6 @@ if(BUILD_TESTS)
     # Edited built-in terminal themes (issue #287)
     add_executable(test_edited_builtin_theme
         tests/unit/test_edited_builtin_theme.cpp
-        src/ui/themes/terminal_theme_manager.cpp
         src/ui/themes/themes.qrc
     )
     target_link_libraries(test_edited_builtin_theme PRIVATE tn5250_core Qt6::Test)
@@ -1325,7 +1320,6 @@ if(BUILD_TESTS)
     # Single IBM InfoWindow II built-in theme, legacy classic_green ids (issue #489)
     add_executable(test_infowindow_theme
         tests/unit/test_infowindow_theme.cpp
-        src/ui/themes/terminal_theme_manager.cpp
         src/ui/themes/themes.qrc
     )
     target_link_libraries(test_infowindow_theme PRIVATE tn5250_core Qt6::Test)
@@ -1334,7 +1328,6 @@ if(BUILD_TESTS)
     # IBM InfoWindow II selection fill is translucent border yellow (issue #488)
     add_executable(test_infowindow_selection_color
         tests/unit/test_infowindow_selection_color.cpp
-        src/ui/themes/terminal_theme_manager.cpp
         src/ui/themes/themes.qrc
     )
     target_link_libraries(test_infowindow_selection_color PRIVATE tn5250_core Qt6::Test)
