@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "McpServer.h"
+#include <QCoreApplication>
 #include "McpHttpParser.h"
 #include "mcp_request_guard.h"
 #include "agent/tool_definitions.h"
@@ -159,6 +160,14 @@ void McpServer::updateSessionStatus(const QString &sessionId, McpConnectionState
 
 void McpServer::setPasswordPrompt(McpToolHandler::PasswordPrompt prompt) {
     m_toolHandler->setPasswordPrompt(std::move(prompt));
+}
+
+void McpServer::setHeadless(bool enabled) {
+    m_toolHandler->setHeadless(enabled);
+}
+
+void McpServer::openSession(const session::SessionConfig &config) {
+    m_toolHandler->openSession(QUuid::createUuid().toString(QUuid::WithoutBraces), config, true);
 }
 
 bool McpServer::start(quint16 port) {
@@ -639,7 +648,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
 
     // Answer with a JSON-RPC response: an object, a batch array, or
     // nothing (only notifications), which is 202 Accepted with no body
-    auto respond = [sendResponse](const QJsonDocument &rpc, const QString &newSessionId = {}) {
+    auto respond = [this, sendResponse, socket](const QJsonDocument &rpc, const QString &newSessionId = {}) {
         HttpResponse resp;
         resp.statusCode = 200;
         resp.headers["Content-Type"] = "application/json";
@@ -652,6 +661,30 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
             resp.statusText = "Accepted";
         }
         sendResponse(resp);
+
+        // A quit in a batch can be followed by a deferred response. Close
+        // down after the whole HTTP reply, when its bytes have been written.
+        const auto shutdownRequested = [](const QJsonValue &response) {
+            return response.toObject().value("result").toObject()
+                .value("_meta").toObject().value("5250ng/shutdown").toBool();
+        };
+        bool shutdown = shutdownRequested(rpc.object());
+        if (rpc.isArray()) {
+            const auto responses = rpc.array();
+            shutdown = std::any_of(responses.cbegin(), responses.cend(), shutdownRequested);
+        }
+        if (shutdown) {
+            const auto shutdownServer = [this] {
+                stop();
+                QTimer::singleShot(0, QCoreApplication::instance(), &QCoreApplication::quit);
+            };
+            if (socket && socket->bytesToWrite() > 0) {
+                connect(socket, &QTcpSocket::disconnected, this, shutdownServer, Qt::QueuedConnection);
+                socket->disconnectFromHost();
+            } else {
+                QMetaObject::invokeMethod(this, shutdownServer, Qt::QueuedConnection);
+            }
+        }
     };
 
     // Parse JSON-RPC request

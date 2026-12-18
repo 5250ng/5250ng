@@ -1,0 +1,278 @@
+"""Start the real application without a display and exercise MCP over HTTP."""
+
+import http.client
+import json
+import os
+import shutil
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+
+BINARY = os.path.abspath(sys.argv.pop(1))
+
+
+class HeadlessMcpTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.directory = Path(work.name)
+        self.env = os.environ.copy()
+        for key in ("QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "MCP_5250NG_TOKEN"):
+            self.env.pop(key, None)
+        self.env["XDG_CONFIG_HOME"] = work.name
+        self.request_id = 0
+
+    def start(self, *args, token=None):
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            self.port = reserve.getsockname()[1]
+
+        if token:
+            self.env["MCP_5250NG_TOKEN"] = token
+        self.process = subprocess.Popen(
+            [BINARY, "--headless", "--enable-mcp-server", "--mcp-server-port", str(self.port), *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=self.env,
+        )
+
+        def cleanup():
+            if self.process.poll() is None:
+                self.process.kill()
+            self.process.communicate(timeout=5)
+
+        self.addCleanup(cleanup)
+        output = []
+
+        def read_startup():
+            for _ in range(2):
+                output.append(self.process.stdout.readline())
+
+        reader = threading.Thread(target=read_startup, daemon=True)
+        reader.start()
+        reader.join(timeout=8)
+        self.assertFalse(reader.is_alive(), "The MCP endpoint was not reported")
+        self.assertIn(f"http://localhost:{self.port}/mcp", output[0])
+        if token:
+            self.assertIn("MCP_5250NG_TOKEN", output[1])
+            self.assertNotIn(token, output[1])
+            self.token = token
+        else:
+            prefix = "Authorization: Bearer "
+            self.assertTrue(output[1].startswith(prefix))
+            self.token = output[1][len(prefix):].strip()
+            self.assertEqual(len(self.token), 64)
+
+        _, session = self.rpc("initialize", {"protocolVersion": "2025-03-26"})
+        self.protocol_session = session
+        self.assertTrue(session)
+
+    def request(self, payload):
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {self.token}",
+        }
+        if hasattr(self, "protocol_session"):
+            headers["Mcp-Session-Id"] = self.protocol_session
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request("POST", "/mcp", json.dumps(payload), headers)
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            return json.loads(response.read()), response.getheader("Mcp-Session-Id")
+        finally:
+            conn.close()
+
+    def rpc(self, method, params):
+        self.request_id += 1
+        result, session = self.request(
+            {"jsonrpc": "2.0", "id": self.request_id, "method": method, "params": params}
+        )
+        self.assertIn("result", result, result)
+        return result["result"], session
+
+    def tool(self, name, **args):
+        return self.rpc("tools/call", {"name": name, "arguments": args})[0]
+
+    def test_requires_mcp(self):
+        process = subprocess.run(
+            [BINARY, "--headless"], env=self.env, capture_output=True, text=True, timeout=5
+        )
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn("--headless requires --enable-mcp-server", process.stderr)
+
+    def test_startup_session_screenshots_and_quit(self):
+        listener = socket.socket()
+        self.addCleanup(listener.close)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(8)
+
+        send_second_screen = threading.Event()
+
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                # Telnet binary and EOR, TERMINAL-TYPE SEND, then a Write To Display.
+                conn.sendall(bytes.fromhex("fffb00fffd00fffb19fffd19fffd18fffa1801fff0"))
+                conn.sendall(bytes.fromhex("001512a0000004000003044004110000c8c5d3d3d6ffef"))
+                if send_second_screen.wait(timeout=8):
+                    conn.sendall(bytes.fromhex("001512a0000004000003044004110000e6d6d9d3c4ffef"))
+                conn.settimeout(12)
+                try:
+                    while conn.recv(4096):
+                        pass
+                except (TimeoutError, ConnectionResetError):
+                    pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        host_port = listener.getsockname()[1]
+        self.start("--host", "127.0.0.1", "--port", str(host_port))
+
+        registered = []
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            response = self.tool("list_sessions")
+            registered = response["_meta"]["5250ng/connections"]
+            if registered and registered[0]["state"] == "ready":
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(registered), 1)
+        self.assertEqual(registered[0]["state"], "ready")
+        args = {"session_id": registered[0]["session_id"]}
+
+        deadline = time.monotonic() + 5
+        while True:
+            screen = self.tool("read_screen", **args)["content"][0]["text"]
+            if "HELLO" in screen or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        self.assertIn("HELLO", screen)
+        login = self.tool("login", username="TEST", **args)
+        self.assertTrue(login["isError"])
+        self.assertIn("Headless login", login["content"][0]["text"])
+
+        for dimensions, expected in (({}, (1280, 720)), ({"width": 641, "height": 361}, (641, 361))):
+            path = self.directory / f"capture-{expected[0]}.png"
+            result = self.tool("screenshot", path=str(path), **args, **dimensions)
+            self.assertFalse(result.get("isError"), result)
+            png = path.read_bytes()
+            self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack_from(">II", png, 16), expected)
+        refusal = self.tool("screenshot", path=str(path), width=0, **args)
+        self.assertTrue(refusal["isError"])
+
+        capture = self.directory / "session.pcap"
+        started = self.tool("start_pcap_recording", path=str(capture), **args)
+        self.assertFalse(started.get("isError"), started)
+        ffmpeg = shutil.which("ffmpeg")
+        video = self.directory / "session.mp4"
+        if ffmpeg:
+            video_start = self.tool("start_video_recording", path=str(video), format="mp4",
+                                    width=641, height=361, **args)
+            self.assertFalse(video_start.get("isError"), video_start)
+        send_second_screen.set()
+        result = self.tool("wait_for_text", text="WORLD", timeout=2500, **args)
+        self.assertFalse(result.get("isError"), result)
+        self.assertIn("WORLD", self.tool("read_screen", **args)["content"][0]["text"])
+        result = self.tool("stop_pcap_recording", **args)
+        self.assertFalse(result.get("isError"), result)
+        self.assertIn(bytes.fromhex("e6d6d9d3c4"), capture.read_bytes())
+
+        if ffmpeg:
+            result = self.tool("stop_video_recording", **args)
+            self.assertFalse(result.get("isError"), result)
+            decoded = subprocess.run(
+                [ffmpeg, "-v", "error", "-i", str(video), "-frames:v", "1",
+                 "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
+                capture_output=True, timeout=10,
+            )
+            self.assertEqual(decoded.returncode, 0, decoded.stderr)
+            self.assertEqual(len(decoded.stdout), 641 * 361 * 4)
+
+        # A separate in-flight request is cancelled during shutdown.
+        threading.Thread(target=serve, daemon=True).start()
+        other = self.tool("create_session", hostname="127.0.0.1", port=host_port,
+                          await_ready_seconds=2)
+        other_id = other["_meta"]["5250ng/connection"]["session_id"]
+        wait_args = {"session_id": other_id}
+        def wait_until_shutdown():
+            try:
+                self.tool("wait_for_text", text="ABSENT", timeout=4000, **wait_args)
+            except (ConnectionError, http.client.RemoteDisconnected):
+                pass
+
+        wait_thread = threading.Thread(target=wait_until_shutdown, daemon=True)
+        wait_thread.start()
+        time.sleep(0.1)
+
+        # The quit acknowledgement must survive a later, deferred call in the same batch.
+        batch = [
+            {"jsonrpc": "2.0", "id": "quit", "method": "tools/call",
+             "params": {"name": "quit", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": "wait", "method": "tools/call",
+             "params": {"name": "wait_for_text", "arguments": dict(args, text="ABSENT", timeout=100)}},
+        ]
+        responses, _ = self.request(batch)
+        self.assertEqual([response["id"] for response in responses], ["quit", "wait"])
+        self.assertFalse(responses[0]["result"].get("isError"))
+        self.assertEqual(self.process.wait(timeout=5), 0)
+        wait_thread.join(timeout=5)
+        self.assertFalse(wait_thread.is_alive())
+
+
+    def test_file_profile_runs_startup_script_without_dialogs(self):
+        listener = socket.socket()
+        self.addCleanup(listener.close)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(8)
+        pressed = threading.Event()
+
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                conn.sendall(bytes.fromhex("fffb00fffd00fffb19fffd19fffd18fffa1801fff0"))
+                conn.settimeout(8)
+                stream = bytearray()
+                while not pressed.is_set():
+                    data = conn.recv(4096)
+                    if not data:
+                        break
+                    stream.extend(data)
+                    if bytes.fromhex("000a12a0000004400000ffef") in stream:
+                        pressed.set()
+                if pressed.is_set():
+                    while conn.recv(4096):
+                        pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        profile = self.directory / "session.json"
+        profile.write_text(json.dumps({
+            "name": "unattended startup",
+            "hostname": "127.0.0.1",
+            "port": listener.getsockname()[1],
+            "startupScriptSource": "PAUSE\nPRESS ATTN",
+        }), encoding="utf-8")
+        self.start("-f", str(profile))
+        self.assertTrue(pressed.wait(timeout=6), "The headless startup script did not send Attention")
+        self.assertFalse(self.tool("quit").get("isError"))
+        self.assertEqual(self.process.wait(timeout=5), 0)
+
+    def test_supplied_token(self):
+        self.start(token="x" * 36)
+        self.assertFalse(self.tool("quit").get("isError"))
+        self.assertEqual(self.process.wait(timeout=5), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,6 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "../main_window.h"
+#include "logger/logger.h"
+#include "mcp/McpServer.h"
 #include "network/tn5250_qt/devices/devices.h"
 #include <QComboBox>
 #include <QDialog>
@@ -104,6 +106,11 @@ void MainWindow::loadPcapReplay(const QString &path, bool chooseStream) {
         m_replayReader.clear();
         statusBar()->clearMessage();
         if (capture->streams.isEmpty()) {
+            if (m_headless) {
+                logger::Logger::instance()->error(capture->error);
+                qWarning().noquote() << capture->error;
+                return;
+            }
             auto *warning = new QMessageBox(QMessageBox::Warning, "Replay Session from PCAP",
                 capture->error, QMessageBox::Ok, this);
             warning->setAttribute(Qt::WA_DeleteOnClose);
@@ -113,7 +120,11 @@ void MainWindow::loadPcapReplay(const QString &path, bool chooseStream) {
             return;
         }
         if (!chooseStream) {
-            connectToServer(replayConfig(path, std::move(capture->streams.first())));
+            const auto config = replayConfig(path, std::move(capture->streams.first()));
+            if (m_headless)
+                m_mcpServer->openSession(config);
+            else
+                connectToServer(config);
             return;
         }
 

@@ -49,6 +49,10 @@ void MainWindow::onOpenScriptEditor() {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
+    if (m_headless) {
+        MainWindowBase::closeEvent(event);
+        return;
+    }
     // Closing drops every connected session, so ask first. A replay tab has
     // no connection to lose.
     int connected = 0;

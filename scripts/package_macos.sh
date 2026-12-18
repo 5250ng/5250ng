@@ -76,7 +76,13 @@ fi
 mkdir -p "$(dirname "$output_dmg")"
 
 echo "Deploying Qt frameworks and plugins into $app_path"
-deploy_options=(-always-overwrite -verbose=1)
+# macdeployqt selects Cocoa by default. Include the headless platform and
+# pass it to macdeployqt so it can rewrite library paths and sign the plugin.
+qt_plugins="$("$(dirname "$macdeployqt_bin")/qtpaths" --query QT_INSTALL_PLUGINS)"
+offscreen_path="$app_path/Contents/PlugIns/platforms/libqoffscreen.dylib"
+mkdir -p "$(dirname "$offscreen_path")"
+cp "$qt_plugins/platforms/libqoffscreen.dylib" "$offscreen_path"
+deploy_options=(-always-overwrite -verbose=1 "-executable=$offscreen_path")
 if [[ -n "${MACOS_SIGNING_IDENTITY:-}" ]]; then
     echo "Signing the application with $MACOS_SIGNING_IDENTITY"
     deploy_options+=("-sign-for-notarization=$MACOS_SIGNING_IDENTITY")
@@ -117,6 +123,13 @@ version_output="$("$app_path/Contents/MacOS/5250ng" --version 2>&1)"
 if [[ "$version_output" != *"5250ng"* ]]; then
     echo "error: packaged application did not report its version" >&2
     echo "$version_output" >&2
+    exit 1
+fi
+
+headless_version="$("$app_path/Contents/MacOS/5250ng" --headless --version 2>&1)"
+if [[ "$headless_version" != *"5250ng"* ]]; then
+    echo "error: packaged application could not start headless" >&2
+    echo "$headless_version" >&2
     exit 1
 fi
 

@@ -285,13 +285,14 @@ class McpTabStyle : public QProxyStyle {
  *
  * @param parent Optional parent QWidget.
  */
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(QWidget *parent, bool headless)
     : MainWindowBase(parent), m_displayWidget(nullptr),
-      m_parser(nullptr), m_cursorCoordinates(nullptr), m_connected(false) {
+      m_parser(nullptr), m_cursorCoordinates(nullptr), m_connected(false), m_headless(headless) {
     setWindowTitle("5250ng");
     resize(900, 645);
     setMinimumSize(640, 480);
-    ui::restoreWindowGeometry(this, ui::kMainWindowGeometryKey);
+    if (!m_headless)
+        ui::restoreWindowGeometry(this, ui::kMainWindowGeometryKey);
     setAcceptDrops(true);
 
     setupUI();
@@ -318,24 +319,27 @@ MainWindow::MainWindow(QWidget *parent)
     connect(logger::Logger::instance(), &logger::Logger::debugLoggingChanged, this,
             [this](bool enabled) {
                 m_debugLoggingAction->setChecked(enabled);
-                QSettings().setValue(logger::kDebugLoggingSettingKey, enabled);
+                if (!m_headless)
+                    QSettings().setValue(logger::kDebugLoggingSettingKey, enabled);
             });
 
     // MCP server
     m_mcpServer = new mcp::McpServer(this);
+    m_mcpServer->setHeadless(m_headless);
     connect(m_mcpServer, &mcp::McpServer::createSessionRequested, this,
             [this](const QString &sessionId, const session::SessionConfig &config) {
         // A saved session keeps its name in the tab; an ad-hoc one is named
         // after its host.
         session::SessionConfig cfg(config);
-        cfg.setName(QString("MCP: %1").arg(config.mcpAllowed() ? config.name()
-                                                               : config.hostname()));
+        if (!m_headless || cfg.name().isEmpty() || cfg.name() == "Current Session")
+            cfg.setName(QString("MCP: %1").arg(config.mcpAllowed() ? config.name()
+                                                                   : config.hostname()));
         connectToServer(cfg, sessionId);
     });
     // login without a password: ask the user here so the password never
     // goes through the MCP client. Show the session's tab first so the user
     // can see which sign-on screen the request is for.
-    m_mcpServer->setPasswordPrompt(
+    if (!m_headless) m_mcpServer->setPasswordPrompt(
         [this](const QString &sessionId, const QString &hostname,
                const QString &username, QString *password, mcp::McpRequestCancellation *cancellation) {
             for (int i = 0; i < m_sessions.size(); ++i) {
@@ -359,6 +363,8 @@ MainWindow::MainWindow(QWidget *parent)
             }
         }
     });
+    if (m_headless)
+        return;
     connect(m_mcpServer, &mcp::McpServer::error, this, [this](const QString &error) {
         // Defer the dialog so the window and menu state are ready on startup.
         QTimer::singleShot(0, this, [this, error] {
@@ -368,6 +374,19 @@ MainWindow::MainWindow(QWidget *parent)
     auto &agentCfg = agent::AgentConfig::instance();
     agentCfg.load();
     setMcpServerEnabled(agentCfg.mcpServerEnabled() || agentCfg.mcpAutoStart());
+}
+
+QString MainWindow::startHeadlessMcp(quint16 port) {
+    QString error;
+    const auto connection = connect(m_mcpServer, &mcp::McpServer::error, this,
+                                    [&error](const QString &message) { error = message; });
+    const bool started = m_mcpServer->start(port);
+    disconnect(connection);
+    return started ? QString() : error;
+}
+
+QByteArray MainWindow::mcpBearerToken() const {
+    return m_mcpServer->bearerToken();
 }
 
 void MainWindow::onMcpToggleEnabled() {
@@ -413,6 +432,11 @@ void MainWindow::onViewApplicationLog() {
  */
 MainWindow::~MainWindow() {
     cancelPcapReplayLoad();
+    if (m_headless) {
+        m_mcpServer->stop();
+        while (!m_sessions.isEmpty())
+            onCloseTabRequested(m_sessions.size() - 1);
+    }
     for (Session *s : m_sessions) {
         if (s && s->videoRecorder)
             s->videoRecorder->stop();
@@ -657,7 +681,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     if (!mcpSessionId.isEmpty()) {
         session->mcpControlled = true;
         session->mcpSessionId = mcpSessionId;
-        session->displayWidget->setReadOnly(true);
+        if (!m_headless)
+            session->displayWidget->setReadOnly(true);
     }
 
     // Replay sessions have no peer to answer input: lock the screen.
@@ -1058,7 +1083,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
         const auto state = current->connectionStatus->state();
         if (!current->config.isReplay() && state != State::Disconnected && state != State::Error)
             return false;
-        if (activate) {
+        if (activate && !m_headless) {
             // Let the key event finish before the printer dialog starts its event loop.
             QTimer::singleShot(0, display, [this, display] {
                 if (m_displayWidget == display && !QApplication::activeModalWidget())
@@ -1407,7 +1432,12 @@ void MainWindow::onGddmCanvasOpacityChanged(int percent) {
  */
 void MainWindow::autoConnect(const session::SessionConfig &config) {
     // Connect after a short delay to ensure UI is ready
-    QTimer::singleShot(100, this, [this, config]() { connectToServer(config); });
+    QTimer::singleShot(100, this, [this, config]() {
+        if (m_headless)
+            m_mcpServer->openSession(config);
+        else
+            connectToServer(config);
+    });
 }
 
 // handleTN5250Command, handleStructuredField, handleRawScreenData
