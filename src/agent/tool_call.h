@@ -24,6 +24,18 @@
 
 namespace agent {
 
+// Apply a default only to an omitted argument. Present values must be
+// integers representable by int, including when the supplied value is zero.
+inline std::optional<int> integerToolArgument(const QJsonValue &value,
+                                              std::optional<int> omitted = std::nullopt) {
+    if (value.isUndefined())
+        return omitted;
+    const auto number = value.toInteger(std::numeric_limits<qint64>::min());
+    if (number < std::numeric_limits<int>::min() || number > std::numeric_limits<int>::max())
+        return std::nullopt;
+    return static_cast<int>(number);
+}
+
 struct ToolCall {
     QString id;         // "toolu_xxx" (Anthropic) or "call_xxx" (OpenAI)
     QString name;       // "run_5250script"
@@ -79,10 +91,7 @@ struct ToolCall {
   private:
     std::optional<int> coordinate(const QString &key) const {
         const auto args = QJsonDocument::fromJson(arguments.toUtf8()).object();
-        const auto value = args.value(key).toInteger(std::numeric_limits<qint64>::min());
-        if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
-            return std::nullopt;
-        return static_cast<int>(value);
+        return integerToolArgument(args.value(key));
     }
 };
 

@@ -1390,7 +1390,10 @@ void QAgentPanelWidget::onToolCallReceived(const agent::ToolCall &call) {
         const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
         if (call.name == agent::kToolMoveCursor) {
             box.header = {QStringLiteral("mouse"), tr("Moving cursor")};
-            box.argumentText = tr("rows=%1, cols=%2").arg(args.value("rows").toInt()).arg(args.value("cols").toInt());
+            const auto rows = agent::integerToolArgument(args.value("rows"), 0);
+            const auto cols = agent::integerToolArgument(args.value("cols"), 0);
+            if (rows && cols)
+                box.argumentText = tr("rows=%1, cols=%2").arg(*rows).arg(*cols);
         } else {
             box.header = {QStringLiteral("wait"), tr("Waiting for text")};
             const auto text = args.value("text").toString();
@@ -2342,15 +2345,21 @@ void QAgentPanelWidget::onSetCursorPositionToolCall(const agent::ToolCall &call)
 }
 
 void QAgentPanelWidget::onMoveCursorToolCall(const agent::ToolCall &call) {
-    QJsonObject obj = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
-    int rows = obj.value("rows").toInt(0);
-    int cols = obj.value("cols").toInt(0);
-
     if (!m_displayWidget) {
         sendToolResult({call.id, false, "No terminal session available."});
         return;
     }
 
+    const auto obj = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    const auto rowsArg = agent::integerToolArgument(obj.value("rows"), 0);
+    const auto colsArg = agent::integerToolArgument(obj.value("cols"), 0);
+    if (!rowsArg || !colsArg) {
+        sendToolResult({call.id, false, tr("%1 must be an integer.").arg(rowsArg ? "cols" : "rows")});
+        return;
+    }
+
+    const int rows = *rowsArg;
+    const int cols = *colsArg;
     // One script line is built per row and column moved: bound the counts by
     // the screen (compared without negating, so INT_MIN cannot overflow)
     const auto *buf = m_displayWidget->screenBuffer();
