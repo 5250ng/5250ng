@@ -64,6 +64,8 @@
 #include <QWidgetAction>
 #include "ui/themes/terminal_theme_manager.h"
 #include "ui/themes/terminal_presentation.h"
+#include "ui/rendering/pcap_video_job.h"
+#include <limits>
 #include "ui/themes/manager.h"
 #include "ui/window_geometry.h"
 #include <QDragEnterEvent>
@@ -327,6 +329,51 @@ MainWindow::MainWindow(QWidget *parent, bool headless)
     // MCP server
     m_mcpServer = new mcp::McpServer(this);
     m_mcpServer->setHeadless(m_headless);
+    m_mcpServer->setPcapVideoHandler([](const QJsonObject &args, const mcp::McpToolHandler::Request &request) {
+        if (request.cancellation->isCancelled())
+            return QJsonObject{{"error", "PCAP rendering was cancelled."}};
+        ui::rendering::PcapVideoOptions options;
+        options.pcapPath = args.value("pcap_path").toString();
+        options.path = args.value("path").toString();
+        if (options.pcapPath.trimmed().isEmpty())
+            return QJsonObject{{"error", "Parameter pcap_path must be a non-empty capture file path."}};
+        if (options.path.trimmed().isEmpty())
+            return QJsonObject{{"error", "Parameter path must be a non-empty output file path."}};
+        const QString format = args.value("format").toString();
+        if (format != "mp4" && format != "webm")
+            return QJsonObject{{"error", "Parameter format must be mp4 or webm."}};
+        options.format = format == "mp4" ? core::VideoFormat::Mp4 : core::VideoFormat::WebM;
+        options.size = agent::terminalCaptureSize(args);
+        if (!options.size.isValid())
+            return QJsonObject{{"error", "Width must be an integer from 320 to 7680 and height from 200 to 4320."}};
+        if (args.contains("stream")) {
+            options.stream = args.value("stream").toInt(-1);
+            if (options.stream < 1)
+                return QJsonObject{{"error", "Parameter stream must be a positive integer."}};
+        }
+        if (args.contains("max_idle_seconds")) {
+            const long double usec = args.value("max_idle_seconds").toDouble(-1) * 1000000.0L;
+            if (!(usec >= 1 && usec < std::numeric_limits<qint64>::max()))
+                return QJsonObject{{"error", "Parameter max_idle_seconds must be a positive duration of at least one microsecond."}};
+            options.maxIdleUsec = static_cast<qint64>(usec);
+        }
+        if (args.contains("theme")) {
+            options.themeId = args.value("theme").toString();
+            if (options.themeId.trimmed().isEmpty())
+                return QJsonObject{{"error", "Parameter theme must be a non-empty ID. Call list_themes for available IDs."}};
+        }
+
+        auto *job = new ui::rendering::PcapVideoJob(request.lifetime);
+        QObject::connect(request.cancellation, &mcp::McpRequestCancellation::cancelled,
+                         job, &ui::rendering::PcapVideoJob::cancel);
+        QObject::connect(job, &ui::rendering::PcapVideoJob::finished, job,
+                         [job, complete = request.finish](const QJsonObject &result) {
+            job->deleteLater();
+            complete(result);
+        });
+        job->start(std::move(options));
+        return QJsonObject{};
+    });
     m_mcpServer->setSessionThemeHandler([this](auto *display, const QString &name, const QJsonObject &args) {
         auto *session = sessionForDisplay(display);
         return session ? runSessionThemeTool(session, name, args)

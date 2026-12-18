@@ -756,6 +756,20 @@ inline QJsonObject toolThemeExportSchema() {
     return schema;
 }
 
+inline const QString kToolRenderPcapVideo = QStringLiteral("render_pcap_to_video");
+inline const QString kToolRenderPcapVideoDescription = QStringLiteral(
+    "Render a TN5250 PCAP to an MP4 or WebM file using its recorded timestamps. "
+    "The optional stream number starts at 1. Cancel with an MCP cancellation notification.");
+
+inline QJsonObject toolRenderPcapVideoSchema() {
+    return themeToolSchema(terminalCaptureDimensions({
+        {"pcap_path", QJsonObject{{"type", "string"}}}, {"path", QJsonObject{{"type", "string"}}},
+        {"format", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mp4", "webm"}}}},
+        {"stream", QJsonObject{{"type", "integer"}, {"minimum", 1}}},
+        {"max_idle_seconds", QJsonObject{{"type", "number"}, {"exclusiveMinimum", 0}}},
+        {"theme", captureThemeProperty()}}), {"pcap_path", "path", "format"});
+}
+
 inline const QString kToolGetTheme = QStringLiteral("get_theme");
 inline const QString kToolGetThemeDescription = QStringLiteral(
     "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "

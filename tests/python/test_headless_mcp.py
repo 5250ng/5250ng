@@ -206,6 +206,19 @@ class HeadlessMcpTest(unittest.TestCase):
             )
             self.assertEqual(decoded.returncode, 0, decoded.stderr)
             self.assertEqual(len(decoded.stdout), 641 * 361 * 4)
+            offline = self.directory / "offline.mp4"
+            invalid = self.tool("render_pcap_to_video", pcap_path=str(capture), path=str(offline),
+                                format="mp4", stream=0)
+            self.assertTrue(invalid["isError"])
+            self.assertFalse(offline.exists())
+            rendered = self.tool("render_pcap_to_video", pcap_path=str(capture), path=str(offline),
+                                 format="mp4", theme="classic_white", width=320, height=200)
+            self.assertFalse(rendered["isError"], rendered)
+            info = json.loads(rendered["content"][0]["text"])
+            self.assertEqual(info["theme"], "classic_white")
+            self.assertGreater(info["records_rendered"], 0)
+            self.assertGreater(info["frames"], 0)
+            self.assertTrue(offline.is_file())
 
         # A separate in-flight request is cancelled during shutdown.
         threading.Thread(target=serve, daemon=True).start()

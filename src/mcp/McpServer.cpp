@@ -162,6 +162,10 @@ void McpServer::setPasswordPrompt(McpToolHandler::PasswordPrompt prompt) {
     m_toolHandler->setPasswordPrompt(std::move(prompt));
 }
 
+void McpServer::setPcapVideoHandler(McpToolHandler::PcapVideoHandler handler) {
+    m_toolHandler->setPcapVideoHandler(std::move(handler));
+}
+
 void McpServer::setSessionThemeHandler(McpToolHandler::SessionThemeHandler handler) {
     m_toolHandler->setSessionThemeHandler(std::move(handler));
 }
