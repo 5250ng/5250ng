@@ -169,6 +169,14 @@ QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &nam
         return result;
     }
 
+    if (name == agent::kToolThemeExport) {
+        const auto exported = ui::themes::TerminalThemeManager::instance().exportThemeFile(
+            effectiveTerminalTheme(session), args.value("path").toString());
+        if (!exported)
+            return {{"error", exported.error}};
+        return {{"id", exported.id}, {"path", exported.path}, {"image_embedded", exported.imageEmbedded}};
+    }
+
     const auto theme = effectiveTerminalTheme(session);
     using Theme = ui::themes::TerminalTheme;
     const auto &overrides = session->themeOverrides;

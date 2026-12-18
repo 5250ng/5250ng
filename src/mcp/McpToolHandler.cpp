@@ -183,6 +183,7 @@ QJsonArray McpToolHandler::listTools() const {
         {agent::kToolThemeReset, agent::kToolThemeResetDescription, agent::toolThemeResetSchema},
         {agent::kToolThemeSetFromFile, agent::kToolThemeSetFromFileDescription, agent::toolThemeSetFromFileSchema},
         {agent::kToolThemeImport, agent::kToolThemeImportDescription, agent::toolThemeImportSchema},
+        {agent::kToolThemeExport, agent::kToolThemeExportDescription, agent::toolThemeExportSchema},
         {agent::kToolGetTheme, agent::kToolGetThemeDescription, agent::toolGetThemeSchema},
         {agent::kToolSetDebugLogging, agent::kToolSetDebugLoggingDescription, agent::toolSetDebugLoggingSchema},
         {agent::kToolGetLogs, agent::kToolGetLogsDescription, agent::toolGetLogsSchema},
@@ -330,6 +331,7 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     if (name == agent::kToolThemeSetFromFile)
         return handleThemeMutation(name, arguments);
     if (name == agent::kToolThemeImport)      return handleThemeImport(arguments);
+    if (name == agent::kToolThemeExport)      return handleThemeExport(arguments);
     if (name == agent::kToolGetTheme)         return handleGetTheme(arguments);
 
     // McpServer answers names outside listTools() with a -32602 error
@@ -671,6 +673,24 @@ QJsonObject McpToolHandler::handleThemeImport(const QJsonObject &args) {
         return makeResult(imported.error, true);
     return makeJsonResult({{"id", imported.id}, {"original_id", imported.originalId},
                            {"renamed", imported.id != imported.originalId}});
+}
+
+QJsonObject McpToolHandler::handleThemeExport(const QJsonObject &args) {
+    const QString path = args.value("path").toString();
+    if (path.trimmed().isEmpty())
+        return makeResult("Parameter path must be a non-empty theme file path.", true);
+    if (args.contains("session_id") == args.contains("id"))
+        return makeResult("Provide exactly one of id or session_id.", true);
+    if (args.contains("session_id"))
+        return handleThemeMutation(agent::kToolThemeExport, args);
+    const QString id = args.value("id").toString();
+    if (id.trimmed().isEmpty())
+        return makeResult("Parameter id must be a non-empty theme ID.", true);
+    const auto exported = ui::themes::TerminalThemeManager::instance().exportThemeFile(id, path);
+    if (!exported)
+        return makeResult(exported.error, true);
+    return makeJsonResult({{"id", exported.id}, {"path", exported.path},
+                           {"image_embedded", exported.imageEmbedded}});
 }
 
 QJsonObject McpToolHandler::handleGetTheme(const QJsonObject &args) {

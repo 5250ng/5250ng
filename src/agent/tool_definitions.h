@@ -743,6 +743,19 @@ inline QJsonObject toolThemeImportSchema() {
     return themeToolSchema({{"path", QJsonObject{{"type", "string"}}}}, {"path"});
 }
 
+inline const QString kToolThemeExport = QStringLiteral("theme_export");
+inline const QString kToolThemeExportDescription = QStringLiteral(
+    "Export an installed or session theme to a standalone .5250theme file, including its background image.");
+
+inline QJsonObject toolThemeExportSchema() {
+    auto schema = themeToolSchema({
+        {"path", QJsonObject{{"type", "string"}}}, {"id", QJsonObject{{"type", "string"}}},
+        {"session_id", QJsonObject{{"type", "string"}}}}, {"path"});
+    schema["oneOf"] = QJsonArray{QJsonObject{{"required", QJsonArray{"id"}}},
+                                 QJsonObject{{"required", QJsonArray{"session_id"}}}};
+    return schema;
+}
+
 inline const QString kToolGetTheme = QStringLiteral("get_theme");
 inline const QString kToolGetThemeDescription = QStringLiteral(
     "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "
