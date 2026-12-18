@@ -389,6 +389,53 @@ class HeadlessMcpTest(unittest.TestCase):
         reset_again = self.tool("theme_reset_session", **args)
         self.assertEqual(json.loads(reset_again["content"][0]["text"])["cleared"], [])
 
+    def test_background_image_detection_preserves_suffix_hints(self):
+        self.start()
+        opened = self.tool("create_session", hostname="127.0.0.1", port=1)
+        args = {"session_id": opened["_meta"]["5250ng/connection"]["session_id"]}
+
+        dib = self.directory / "red.dib"
+        # A 1x1 24-bit DIB uses a BITMAPINFOHEADER and a padded BGR pixel.
+        dib.write_bytes(struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 24, 0, 4, 0, 0, 0, 0)
+                        + bytes([0, 0, 255, 0]))
+        mislabeled_ppm = self.directory / "red.png"
+        mislabeled_ppm.write_bytes(b"P6\n1 1\n255\n" + bytes([255, 0, 0]))
+        for source in (dib, mislabeled_ppm):
+            with self.subTest(source=source):
+                result = self.tool("theme_background_set_image", path=str(source), **args)
+                self.assertFalse(result["isError"], result)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires Unix named pipes")
+    def test_background_image_rejects_named_pipes(self):
+        self.start()
+        opened = self.tool("create_session", hostname="127.0.0.1", port=1)
+        args = {"session_id": opened["_meta"]["5250ng/connection"]["session_id"]}
+
+        picture = self.directory / "regular.ppm"
+        picture.write_bytes(b"P6\n1 1\n255\n" + bytes([255, 0, 0]))
+        picture_link = self.directory / "regular-link.ppm"
+        picture_link.symlink_to(picture)
+        valid = self.tool("theme_background_set_image", path=str(picture_link), **args)
+        self.assertFalse(valid["isError"], valid)
+
+        fifo = self.directory / "blocked.ppm"
+        os.mkfifo(fifo)
+        fifo_link = self.directory / "blocked-link.ppm"
+        fifo_link.symlink_to(fifo)
+        for source in (fifo, fifo_link, self.directory):
+            with self.subTest(source=source):
+                result = self.tool("theme_background_set_image", path=str(source), **args)
+                self.assertTrue(result["isError"], result)
+                message = result["content"][0]["text"]
+                self.assertIn("regular file", message)
+                self.assertIn(str(source), message)
+
+        self.rpc("ping", {})
+        state = self.tool("list_themes", **args)
+        current = json.loads(state["content"][0]["text"])["session"]["background"]
+        self.assertTrue(current["hasImage"])
+        self.assertEqual(current["path"], str(picture_link))
+
     def test_theme_file_applies_without_registering_or_persisting(self):
         self.start()
         opened = self.tool("create_session", hostname="127.0.0.1", port=1)
