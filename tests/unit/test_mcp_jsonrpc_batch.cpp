@@ -241,6 +241,62 @@ class TestMcpJsonRpcBatch : public QObject {
         QCOMPARE(responses[1].toObject().value("id").toInt(), 2);
     }
 
+    void invalidRequestEnvelopes_data() {
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QJsonValue>("responseId");
+        const auto nullId = QJsonValue(QJsonValue::Null);
+        QTest::newRow("missing-version")
+            << QByteArray(R"({"id":41,"method":"tools/list"})") << QJsonValue(41);
+        QTest::newRow("wrong-version")
+            << QByteArray(R"({"jsonrpc":"1.0","id":"42","method":"tools/call","params":{"name":"list_sessions"}})")
+            << QJsonValue("42");
+        QTest::newRow("boolean-id") << QByteArray(R"({"jsonrpc":"2.0","id":true,"method":"ping"})") << nullId;
+        QTest::newRow("object-id") << QByteArray(R"({"jsonrpc":"2.0","id":{},"method":"tools/list"})") << nullId;
+        QTest::newRow("null-id") << QByteArray(R"({"jsonrpc":"2.0","id":null,"method":"ping"})") << nullId;
+        QTest::newRow("fractional-id") << QByteArray(R"({"jsonrpc":"2.0","id":1.5,"method":"ping"})") << nullId;
+        QTest::newRow("params-array")
+            << QByteArray(R"({"jsonrpc":"2.0","id":5,"method":"tools/list","params":[]})") << QJsonValue(5);
+        QTest::newRow("params-scalar")
+            << QByteArray(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":"bad"})") << nullId;
+        QTest::newRow("method-not-string") << QByteArray(R"({"jsonrpc":"2.0","method":1})") << nullId;
+    }
+
+    void invalidRequestEnvelopes() {
+        QFETCH(QByteArray, body);
+        QFETCH(QJsonValue, responseId);
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        const auto sessionId = mcp_test::initialize(server);
+        QVERIFY(!sessionId.isEmpty());
+        QSignalSpy dispatch(&server, &mcp::McpServer::requestLog);
+
+        const Reply reply = post(server, sessionId, body);
+        QCOMPARE(reply.status, 200);
+        const auto error = QJsonDocument::fromJson(reply.body).object();
+        QCOMPARE(error.value("id"), responseId);
+        QCOMPARE(error.value("error").toObject().value("code").toInt(), -32600);
+        QCOMPARE(dispatch.size(), 0);
+
+        const Reply batch = post(server, sessionId, "[" + body
+            + R"(,{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":43,"method":"ping"}])");
+        QCOMPARE(batch.status, 200);
+        const auto responses = QJsonDocument::fromJson(batch.body).array();
+        QCOMPARE(responses.size(), 2);
+        QCOMPARE(responses.at(0).toObject(), error);
+        QCOMPARE(responses.at(1).toObject().value("id").toInt(), 43);
+        QVERIFY(responses.at(1).toObject().contains("result"));
+    }
+
+    void malformedInitializeNeverCreatesProtocolSession() {
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        const auto invalid = mcp_test::post(server,
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":null})");
+        QVERIFY(invalid.contains("\"code\":-32600"));
+        QVERIFY(!invalid.contains("Mcp-Session-Id:"));
+        QVERIFY(!mcp_test::initialize(server).isEmpty());
+    }
+
     // A batch of notifications only gets 202 with no body
     void notificationOnlyBatchIsAccepted() {
         mcp::McpServer server;
