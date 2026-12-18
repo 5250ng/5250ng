@@ -327,6 +327,11 @@ MainWindow::MainWindow(QWidget *parent, bool headless)
     // MCP server
     m_mcpServer = new mcp::McpServer(this);
     m_mcpServer->setHeadless(m_headless);
+    m_mcpServer->setSessionThemeHandler([this](auto *display, const QString &name, const QJsonObject &args) {
+        auto *session = sessionForDisplay(display);
+        return session ? runSessionThemeTool(session, name, args)
+                       : QJsonObject{{"error", "The session has closed."}};
+    });
     connect(m_mcpServer, &mcp::McpServer::createSessionRequested, this,
             [this](const QString &sessionId, const session::SessionConfig &config) {
         // A saved session keeps its name in the tab; an ad-hoc one is named
@@ -1659,6 +1664,35 @@ ui::themes::TerminalTheme MainWindow::effectiveTerminalTheme(const Session *sess
 
 void MainWindow::refreshSessionTheme(Session *session) {
     applyTerminalTheme(session, effectiveTerminalTheme(session));
+}
+
+QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &name, const QJsonObject &args) {
+    const auto theme = effectiveTerminalTheme(session);
+    using Theme = ui::themes::TerminalTheme;
+    const auto &overrides = session->themeOverrides;
+    const bool hasImage = !session->bgImage.isNull();
+    const QJsonObject background{{"color", theme.backgroundColor.name()},
+                                 {"hasImage", hasImage},
+                                 {"layout", Theme::imageLayoutToString(theme.backgroundImageLayout)},
+                                 {"opacity", theme.backgroundImageOpacity},
+                                 {"screen_opacity", theme.screenBackgroundOpacity}};
+    const QJsonObject crt{{"enabled", theme.crtEffectEnabled},
+                          {"scanline_intensity", theme.crtScanlineIntensity},
+                          {"glow_radius", theme.crtGlowRadius},
+                          {"curvature", theme.crtCurvature},
+                          {"phosphor_bloom", theme.crtPhosphorBloom}};
+    QJsonObject result{{"id", theme.id}, {"displayName", theme.displayName},
+                       {"background", background}, {"crt", crt}};
+    if (!overrides.userThemeId.isEmpty()) {
+        result["source"] = "user_theme";
+        result["user_theme_id"] = overrides.userThemeId;
+    } else if (overrides.fileTheme) {
+        result["source"] = "file";
+        result["path"] = overrides.filePath;
+    } else {
+        result["source"] = "profile";
+    }
+    return result;
 }
 
 void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {

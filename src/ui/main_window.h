@@ -310,6 +310,7 @@ class MainWindow : public MainWindowBase {
     void applyTerminalTheme(Session *session, const ui::themes::TerminalTheme &theme);
     ui::themes::TerminalTheme effectiveTerminalTheme(const Session *session) const;
     Session *sessionForDisplay(const ui::widgets::Q5250ScreenWidget *display) const;
+    QJsonObject runSessionThemeTool(Session *session, const QString &name, const QJsonObject &args);
     // Match & Replace: set up the tab's engine from its config, and write
     // the tab's rules and toggle back to its saved profile
     void applySavedMatchReplace(Session *session);
