@@ -66,9 +66,9 @@ void Q5250ScreenWidget::calculateCellSize(QSize pixelSize) {
 
     const QSize widgetSize = pixelSize.isValid() ? pixelSize : size();
     if (widgetSize.width() <= 0 || widgetSize.height() <= 0) {
-        QFontMetrics fm(m_baseFont);
+        QFontMetrics fm(m_appearance.baseFont);
         m_cellSize = QSize(fm.horizontalAdvance('M'), fm.height());
-        m_font = m_baseFont;
+        m_font = m_appearance.baseFont;
         return;
     }
 
@@ -77,13 +77,13 @@ void Q5250ScreenWidget::calculateCellSize(QSize pixelSize) {
     const int rows = grid.height();
 
     if (cols <= 0 || rows <= 0) {
-        QFontMetrics fm(m_baseFont);
+        QFontMetrics fm(m_appearance.baseFont);
         m_cellSize = QSize(fm.horizontalAdvance('M'), fm.height());
-        m_font = m_baseFont;
+        m_font = m_appearance.baseFont;
         return;
     }
 
-    if (m_gridMode == ui::themes::TerminalTheme::Wide) {
+    if (m_appearance.gridMode == ui::themes::TerminalTheme::Wide) {
         // Wide mode: cells fill the entire widget
         m_cellWidthF = static_cast<qreal>(widgetSize.width()) / cols;
         m_cellHeightF = static_cast<qreal>(widgetSize.height()) / rows;
@@ -114,9 +114,9 @@ void Q5250ScreenWidget::calculateCellSize(QSize pixelSize) {
     // resulting rectangle so a glyph fits regardless of its row or column.
     const int width = qMax(1, qFloor(m_cellWidthF));
     const int height = qMax(1, qFloor(m_cellHeightF));
-    const QFontMetricsF baseMetrics(m_baseFont, this);
-    const int basePixels = QFontInfo(m_baseFont).pixelSize();
-    m_font = m_baseFont;
+    const QFontMetricsF baseMetrics(m_appearance.baseFont, this);
+    const int basePixels = QFontInfo(m_appearance.baseFont).pixelSize();
+    m_font = m_appearance.baseFont;
     int smallest = 1;
     int largest = qMax(1, qRound(basePixels * (height / baseMetrics.height())));
     const auto &codePage = displayedCodePage();
