@@ -1003,11 +1003,15 @@ void SessionSettingsDialog::onThemePropertyChanged() {
 ui::themes::TerminalTheme SessionSettingsDialog::resolveThemeFromUI() const {
     auto &manager = ui::themes::TerminalThemeManager::instance();
     auto theme = collectThemeFromUI();
-    // Applying an edited built-in creates a child of the stored built-in.
-    if (manager.theme(theme.id).builtin) {
-        theme.parentThemeId = theme.id;
+    // Until saved, the draft shares the built-in ID but is a distinct child.
+    const QString draftId = theme.id;
+    if (manager.theme(draftId).builtin) {
+        theme.parentThemeId = draftId;
+        theme.id.clear();
     }
-    return theme.resolved([&manager](const QString &id) { return manager.theme(id); });
+    auto resolved = theme.resolved([&manager](const QString &id) { return manager.theme(id); });
+    resolved.id = draftId;
+    return resolved;
 }
 
 void SessionSettingsDialog::updatePreview() {
