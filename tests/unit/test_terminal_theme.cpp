@@ -54,6 +54,7 @@ class TestTerminalTheme : public QObject {
     void testResolvedSparseJsonPreservesExplicitDefaultsAndEdits();
     void testResolvedMissingParent();
     void testResolvedMaxDepth();
+    void testResolvedLongSparseChain();
     void testResolvedPreservesDescription();
 };
 
@@ -431,6 +432,29 @@ void TestTerminalTheme::testResolvedMaxDepth() {
     // Should terminate without hanging
     TerminalTheme resolved = a.resolved(lookup, 5);
     QCOMPARE(resolved.id, QString("a"));
+}
+
+void TestTerminalTheme::testResolvedLongSparseChain() {
+    QMap<QString, TerminalTheme> themes;
+    TerminalTheme root;
+    root.id = "root";
+    root.colorGreen = QColor("#abcdef");
+    root.fontSize = 18;
+    themes.insert(root.id, root);
+
+    QString parent = root.id;
+    for (int i = 0; i < 8; ++i) {
+        const QString child = QString("child%1").arg(i);
+        themes.insert(child, TerminalTheme::fromJson({{"id", child}, {"parentThemeId", parent}}));
+        parent = child;
+    }
+
+    const auto lookup = [&themes](const QString &id) { return themes.value(id); };
+    const auto resolved = themes.value(parent).resolved(lookup);
+    QCOMPARE(resolved.colorGreen, root.colorGreen);
+    QCOMPARE(resolved.fontSize, root.fontSize);
+    QCOMPARE(resolved.id, parent);
+    QCOMPARE(themes.value(parent).resolved(lookup, 3).colorGreen, TerminalTheme{}.colorGreen);
 }
 
 void TestTerminalTheme::testResolvedPreservesDescription() {

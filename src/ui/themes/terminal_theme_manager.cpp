@@ -573,6 +573,10 @@ LoadedThemeFile TerminalThemeManager::loadThemeFile(const QString &path) const {
         if (!theme.parentThemeId.isEmpty() && !m_themes.contains(theme.parentThemeId)) {
             return fail(QStringLiteral("unknown parentThemeId '%1'").arg(theme.parentThemeId));
         }
+        // A portable theme can intentionally derive from an installed
+        // theme whose ID it shares. The imported theme gets a unique ID.
+        const auto loadedId = theme.id;
+        theme.id.clear();
         theme = theme.resolved([this, &supplied](const QString &id) {
             const auto parent = m_themes.value(id);
             if (!parent.id.isEmpty()) {
@@ -583,6 +587,7 @@ LoadedThemeFile TerminalThemeManager::loadThemeFile(const QString &path) const {
             }
             return parent;
         });
+        theme.id = loadedId;
     }
     // A trusted installed parent can contribute a local image, but an
     // external theme file never supplies a local path.

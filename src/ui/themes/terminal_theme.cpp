@@ -18,6 +18,7 @@
 #include "theme_ids.h"
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <cmath>
 
 namespace ui::themes {
@@ -466,11 +467,27 @@ TerminalTheme TerminalTheme::resolved(
     if (parentThemeId.isEmpty() || maxDepth <= 0)
         return *this;
 
-    const TerminalTheme parent = lookup(parentThemeId);
-    if (parent.id.isEmpty())
-        return *this;
+    QVector<TerminalTheme> chain{*this};
+    QSet<QString> visited{id};
+    while (chain.size() <= maxDepth) {
+        const auto parentId = chain.constLast().parentThemeId;
+        if (parentId.isEmpty() || visited.contains(parentId))
+            break;
+        auto parent = lookup(parentId);
+        if (parent.id.isEmpty() || visited.contains(parent.id))
+            break;
+        visited.insert(parent.id);
+        chain.append(std::move(parent));
+    }
 
-    auto inherited = parent.resolved(lookup, maxDepth - 1).toJson();
+    auto result = chain.takeLast();
+    while (!chain.isEmpty())
+        result = chain.takeLast().withInheritedValues(result);
+    return result;
+}
+
+TerminalTheme TerminalTheme::withInheritedValues(const TerminalTheme &parent) const {
+    auto inherited = parent.toJson();
     const auto values = toJson();
     const auto &explicitValues = m_loadedJson.isEmpty() ? values : m_loadedJson;
     // The presence of an embedded image controls inheritance. There is no

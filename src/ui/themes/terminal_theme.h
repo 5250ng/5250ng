@@ -20,6 +20,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <functional>
+#include <limits>
 
 namespace ui::themes {
 
@@ -129,7 +130,7 @@ struct TerminalTheme {
     // Resolve inheritance: merge with parent theme chain.
     // The lookup function retrieves a theme by id.
     TerminalTheme resolved(const std::function<TerminalTheme(const QString &)> &lookup,
-                           int maxDepth = 5) const;
+                           int maxDepth = std::numeric_limits<int>::max()) const;
 
     // String conversion helpers
     static QString backgroundModeToString(BackgroundMode mode);
@@ -145,6 +146,8 @@ struct TerminalTheme {
 
   private:
     friend class TerminalThemeManager;
+    TerminalTheme withInheritedValues(const TerminalTheme &parent) const;
+
     // Omitted JSON fields inherit. Keep the source so a later programmatic
     // edit to an omitted value can still become an explicit override.
     QJsonObject m_loadedJson;
