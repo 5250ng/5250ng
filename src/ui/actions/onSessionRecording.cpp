@@ -20,7 +20,6 @@
 
 #include <QFileDialog>
 #include <QMessageBox>
-#include <QPainter>
 
 QJsonObject MainWindow::runPcapTool(Session *session, const QString &name, const QJsonObject &args) {
     if (!session->worker || !session->thread || !session->thread->isRunning())
@@ -121,45 +120,21 @@ QJsonObject MainWindow::runVideoTool(Session *session, const QString &name, cons
     const QSize frameSize = agent::terminalCaptureSize(args, defaults);
     if (!frameSize.isValid())
         return {{"error", "Width must be an integer from 320 to 7680 and height from 200 to 4320."}};
+    const ui::widgets::TerminalCaptureStyle style(effectiveTerminalTheme(session));
     const auto result = recorder->start(args.value("path").toString(), format, frameSize,
-                                       [this, session, frameSize] { return renderVideoFrame(session, frameSize); });
+                                       [this, session, frameSize, style] {
+        return renderVideoFrame(session, frameSize, style);
+    });
     updateRecordingIndicator(session);
     return result;
 }
 
-QImage MainWindow::renderVideoFrame(const Session *session, QSize size) {
-    auto *status = session->kbdStateLabel;
-    QFont font = status->font();
-    font.setPixelSize(qBound(10, size.height() / 36, 64));
-    const QFontMetrics metrics(font);
-    const int footerHeight = metrics.height() + 6;
-    const auto screen = session->displayWidget->compositeScreenImage(
-        {size.width(), size.height() - footerHeight});
-    if (screen.isNull())
-        return {};
-    QImage frame(size, QImage::Format_ARGB32);
-    if (frame.isNull())
-        return frame;
-    frame.fill(status->palette().color(QPalette::Window));
-    QPainter painter(&frame);
-    painter.drawImage(0, 0, screen);
-    painter.setFont(font);
-    painter.setPen(status->palette().color(QPalette::WindowText));
-
-    const QString position = session->coordinatesLabel->text();
-    const QStringList indicators{session->systemNameLabel->text(), session->deviceNameLabel->text(),
-                                session->codePageLabel->text(), status->text()};
-    QStringList visible;
-    for (const auto &indicator : indicators)
-        if (!indicator.isEmpty())
-            visible.append(indicator);
-    const int positionWidth = metrics.horizontalAdvance(position);
-    const QRect left(5, screen.height(), size.width() - positionWidth - 16, footerHeight);
-    painter.drawText(left, Qt::AlignVCenter,
-                     metrics.elidedText(visible.join(QStringLiteral("   ")), Qt::ElideRight, left.width()));
-    const QRect right(size.width() - positionWidth - 5, screen.height(), positionWidth, footerHeight);
-    painter.drawText(right, Qt::AlignVCenter | Qt::AlignRight, position);
-    return frame;
+QImage MainWindow::renderVideoFrame(const Session *session, QSize size,
+                                    const ui::widgets::TerminalCaptureStyle &style) {
+    const ui::widgets::TerminalCaptureFooter footer{
+        session->systemNameLabel->text(), session->deviceNameLabel->text(),
+        session->codePageLabel->text(), session->kbdStateLabel->text(), session->coordinatesLabel->text()};
+    return session->displayWidget->compositeScreenImage(size, style, &footer);
 }
 
 void MainWindow::onToggleVideoRecording() {

@@ -1617,12 +1617,61 @@ void MainWindow::adjustTerminalZoom(Session *s, int steps) {
     }
 }
 
+ui::themes::TerminalTheme MainWindow::SessionThemeOverrides::apply(ui::themes::TerminalTheme theme) const {
+    using Theme = ui::themes::TerminalTheme;
+    if (backgroundColor.isValid())
+        theme.backgroundColor = backgroundColor;
+    if (backgroundImage) {
+        theme.backgroundMode = backgroundImage->isEmpty() ? Theme::Color : Theme::Image;
+        theme.backgroundImageData = *backgroundImage;
+        theme.backgroundImagePath.clear();
+        theme.backgroundImageLayout = imageLayout;
+    }
+    theme.backgroundImageOpacity = imageOpacity.value_or(theme.backgroundImageOpacity);
+    theme.screenBackgroundOpacity = screenOpacity.value_or(theme.screenBackgroundOpacity);
+    theme.crtEffectEnabled = crtEnabled.value_or(theme.crtEffectEnabled);
+    theme.crtScanlineIntensity = scanlines.value_or(theme.crtScanlineIntensity);
+    theme.crtGlowRadius = glow.value_or(theme.crtGlowRadius);
+    theme.crtCurvature = curvature.value_or(theme.crtCurvature);
+    theme.crtPhosphorBloom = bloom.value_or(theme.crtPhosphorBloom);
+    return theme;
+}
+
+MainWindow::Session *MainWindow::sessionForDisplay(const ui::widgets::Q5250ScreenWidget *display) const {
+    for (auto *session : m_sessions) {
+        if (session->displayWidget == display)
+            return session;
+    }
+    return nullptr;
+}
+
+ui::themes::TerminalTheme MainWindow::effectiveTerminalTheme(const Session *session) const {
+    const auto &overrides = session->themeOverrides;
+    if (overrides.fileTheme)
+        return overrides.apply(*overrides.fileTheme);
+    auto &manager = ui::themes::TerminalThemeManager::instance();
+    auto theme = manager.resolvedTheme(session->config.terminalThemeId());
+    if (theme.id.isEmpty())
+        theme = manager.resolvedTheme(manager.defaultThemeId());
+    return overrides.apply(std::move(theme));
+}
+
+void MainWindow::refreshSessionTheme(Session *session) {
+    applyTerminalTheme(session, effectiveTerminalTheme(session));
+}
+
 void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {
-    auto &mgr = ui::themes::TerminalThemeManager::instance();
-    if (!mgr.hasTheme(themeId)) return;
+    auto &manager = ui::themes::TerminalThemeManager::instance();
+    if (!manager.hasTheme(themeId))
+        return;
+    session->config.setTerminalThemeId(themeId);
+    session->themeOverrides.fileTheme.reset();
+    session->themeOverrides.filePath.clear();
+    session->themeOverrides.userThemeId.clear();
+    refreshSessionTheme(session);
+}
 
-    auto theme = mgr.resolvedTheme(themeId);
-
+void MainWindow::applyTerminalTheme(Session *session, const ui::themes::TerminalTheme &theme) {
     // Background image stored on session, painted in container's event filter
     if (theme.backgroundMode == ui::themes::TerminalTheme::Image) {
         if (!theme.backgroundImagePath.isEmpty()) {
@@ -1717,7 +1766,6 @@ void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {
         if (session->replayControls)
             session->replayControls->raise();
     }
-    session->config.setTerminalThemeId(themeId);
 
     // Update tab tooltip to show theme name
     int idx = m_sessions.indexOf(session);
