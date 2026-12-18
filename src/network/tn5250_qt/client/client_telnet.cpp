@@ -79,12 +79,25 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
             }
             break;
         case Kind::Negotiation:
+            if (token->byte != static_cast<uint8_t>(TelnetCommand::SB)) {
+                const char command[] = {char(0xFF), char(token->byte), char(token->option)};
+                rememberNegotiation(true, QByteArrayView(command, sizeof(command)));
+            }
             handleTelnetCommand(token->byte, token->option);
             break;
         case Kind::Subnegotiation:
             if (printer && token->payload.size() > maxPrinterReceiveBytes) {
                 rejectPrinterInput();
                 return;
+            }
+            if (!printer && token->payload.size() <= 65536) {
+                QByteArray command = QByteArray::fromHex("fffa");
+                command += char(token->option);
+                QByteArray payload = token->payload;
+                payload.replace(QByteArray(1, char(0xFF)), QByteArray(2, char(0xFF)));
+                command += payload;
+                command += QByteArray::fromHex("fff0");
+                rememberNegotiation(true, command);
             }
             handleSubnegotiation(static_cast<TelnetOption>(token->option), token->payload);
             break;
@@ -117,7 +130,6 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
 
     // Process application data
     if (!processed.isEmpty()) {
-        m_firstApplicationData = true;
         if (m_handshakeComplete) {
             logger::Logger::instance()->debug(
                 QString("[TN5250->Client]: Received %1 bytes of application data")
@@ -139,7 +151,6 @@ void TN5250Client::flushRecord() {
     if (m_recordBuffer.isEmpty()) {
         return;
     }
-    m_firstApplicationData = true;
     const QByteArray record = isPrinterTerminal() ? m_recordBuffer : telnet::repairGdsRecordLength(m_recordBuffer);
     if (record != m_recordBuffer) {
         logger::Logger::instance()->warning(

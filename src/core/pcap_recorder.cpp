@@ -16,6 +16,7 @@
 
 #include "pcap_recorder.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QtEndian>
 
@@ -61,10 +62,15 @@ bool Recorder::start(const QString &path, const Endpoint &client, const Endpoint
                      qint64 timestampUsec) {
     if (active())
         return false;
-    m_path = QFileInfo(path).absoluteFilePath();
+    const QFileInfo target(path);
+    const QString existingPath = target.canonicalFilePath();
+    const QString directory = QFileInfo(target.absolutePath()).canonicalFilePath();
+    m_path = !existingPath.isEmpty() ? existingPath : QDir(directory).absoluteFilePath(target.fileName());
     m_error.clear();
     m_bytes = m_records = 0;
     m_sequence[0] = m_sequence[1] = 0;
+    if (directory.isEmpty() || (target.exists() && !target.isFile()))
+        return fail(QStringLiteral("The capture destination must be a file in an existing folder."));
     if (client.address.isNull() || server.address.isNull())
         return fail(QStringLiteral("The socket has no capture endpoints."));
 
@@ -77,6 +83,10 @@ bool Recorder::start(const QString &path, const Endpoint &client, const Endpoint
     m_ports[0] = client.port;
     m_ports[1] = server.port;
 
+    m_lock = std::make_unique<QLockFile>(m_path + QStringLiteral(".5250ng-recording.lock"));
+    m_lock->setStaleLockTime(0);
+    if (!m_lock->tryLock())
+        return fail(QStringLiteral("Could not reserve the capture destination. Check folder permissions or choose another path."));
     m_file = std::make_unique<QSaveFile>(m_path);
     if (!m_file->open(QIODevice::WriteOnly)
         || !m_file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner))
@@ -181,12 +191,14 @@ bool Recorder::stop() {
     if (!m_file->commit())
         return fail(m_file->errorString());
     m_file.reset();
+    m_lock.reset();
     return true;
 }
 
 bool Recorder::fail(const QString &error) {
     m_error = error;
     m_file.reset();
+    m_lock.reset();
     return false;
 }
 

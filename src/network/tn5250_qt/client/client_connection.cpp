@@ -58,10 +58,9 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
     m_telnetReader.reset();
     m_recordBuffer.clear();
     m_handshakeBuffer.clear();
-    m_firstApplicationData = false;
     m_negotiationCapture.clear();
-    m_partialCapture.clear();
-    m_negotiationCaptureSize = m_partialCaptureSize = 0;
+    m_negotiationCaptureSize = 0;
+    m_lastReadTimestamp = 0;
 
     setState(ConnectionState::Connecting);
 
@@ -216,7 +215,6 @@ void TN5250Client::setState(ConnectionState newState) {
         if (newState == ConnectionState::Disconnected || newState == ConnectionState::Error) {
             stopPcapRecording();
             m_negotiationCapture.clear();
-            m_partialCapture.clear();
         }
         emit stateChanged(newState);
     }

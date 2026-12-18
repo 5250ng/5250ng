@@ -99,10 +99,6 @@ void TN5250Client::onSocketReadyRead() {
     );
     captureTraffic(true, data);
     processTelnetData(data);
-    if (m_recordBuffer.isEmpty() && m_telnetReader.atBoundary()) {
-        m_partialCapture.clear();
-        m_partialCaptureSize = 0;
-    }
 }
 
 namespace {
@@ -119,33 +115,33 @@ qint64 captureTimestamp() {
 
 qint64 TN5250Client::writeSocket(const QByteArray &data, bool negotiation) {
     const qint64 queued = m_socket->write(data);
-    if (queued > 0)
-        captureTraffic(false, QByteArrayView(data).first(queued), negotiation);
+    if (queued > 0) {
+        const auto accepted = QByteArrayView(data).first(queued);
+        if (negotiation)
+            rememberNegotiation(false, accepted);
+        captureTraffic(false, accepted);
+    }
     return queued;
 }
 
-void TN5250Client::rememberTraffic(QVector<CapturedChunk> &chunks, bool inbound,
-                                  QByteArrayView data, qint64 timestamp, qsizetype &size) {
-    if (data.size() > maxPreludeBytes - size || chunks.size() == maxPreludeChunks) {
-        size = maxPreludeBytes + 1;
-        chunks.clear();
+void TN5250Client::rememberNegotiation(bool inbound, QByteArrayView data) {
+    if (isPrinterTerminal() || m_negotiationCaptureSize > maxPreludeBytes)
+        return;
+    if (data.size() > maxPreludeBytes - m_negotiationCaptureSize
+        || m_negotiationCapture.size() == maxPreludeChunks) {
+        m_negotiationCaptureSize = maxPreludeBytes + 1;
+        m_negotiationCapture.clear();
         return;
     }
-    chunks.append({inbound, data.toByteArray(), timestamp});
-    size += data.size();
+    m_negotiationCapture.append({inbound, data.toByteArray(),
+                                 inbound ? m_lastReadTimestamp : captureTimestamp()});
+    m_negotiationCaptureSize += data.size();
 }
 
-void TN5250Client::captureTraffic(bool inbound, QByteArrayView data, bool negotiation) {
-    if (data.isEmpty() || isPrinterTerminal())
-        return;
+void TN5250Client::captureTraffic(bool inbound, QByteArrayView data) {
     const qint64 timestamp = captureTimestamp();
-    if (negotiation || (inbound && !m_firstApplicationData)) {
-        rememberTraffic(m_negotiationCapture, inbound, data, timestamp, m_negotiationCaptureSize);
-    } else if (m_state == ConnectionState::Connected && inbound) {
-        // Preserve the bytes of a record split over reads if recording starts
-        // between those reads. Drop them once the parser reaches a boundary.
-        rememberTraffic(m_partialCapture, true, data, timestamp, m_partialCaptureSize);
-    }
+    if (inbound)
+        m_lastReadTimestamp = timestamp;
     if (m_pcap.active() && !m_pcap.write(inbound, data, timestamp))
         reportPcapError();
 }
@@ -158,24 +154,27 @@ QJsonObject TN5250Client::startPcapRecording(const QString &path) {
         return error(QStringLiteral("This session is already recording to PCAP."));
     if (path.trimmed().isEmpty())
         return error(QStringLiteral("Missing required parameter: path"));
-    if (m_negotiationCaptureSize > maxPreludeBytes || m_partialCaptureSize > maxPreludeBytes)
+    if (m_negotiationCaptureSize > maxPreludeBytes || m_recordBuffer.size() > maxPreludeBytes
+        || m_telnetReader.pendingSubnegotiationBytes() > maxPreludeBytes)
         return error(QStringLiteral("The capture prelude exceeded its memory limit."));
 
     const qint64 firstTimestamp = !m_negotiationCapture.isEmpty()
         ? m_negotiationCapture.first().timestamp
-        : (!m_partialCapture.isEmpty() ? m_partialCapture.first().timestamp : captureTimestamp());
+        : (m_lastReadTimestamp ? m_lastReadTimestamp : captureTimestamp());
     if (!m_pcap.start(path, {m_socket->localAddress(), m_socket->localPort()},
                       {m_socket->peerAddress(), m_socket->peerPort()}, firstTimestamp))
         return error(m_pcap.error());
 
-    const auto writePrelude = [this](const QVector<CapturedChunk> &chunks) {
-        for (const auto &chunk : chunks) {
-            if (!m_pcap.write(chunk.inbound, chunk.data, chunk.timestamp))
-                return false;
-        }
-        return true;
-    };
-    if (!writePrelude(m_negotiationCapture) || !writePrelude(m_partialCapture))
+    for (const auto &chunk : std::as_const(m_negotiationCapture)) {
+        if (!m_pcap.write(chunk.inbound, chunk.data, chunk.timestamp))
+            return error(m_pcap.error());
+    }
+    // A read can end in the middle of a Telnet command or display record.
+    // Seed only that unfinished prefix, leaving earlier screens out of the file.
+    QByteArray pending = m_recordBuffer;
+    pending.replace(QByteArray(1, char(0xFF)), QByteArray(2, char(0xFF)));
+    pending += m_telnetReader.pendingWireBytes();
+    if (!m_pcap.write(true, pending, m_lastReadTimestamp))
         return error(m_pcap.error());
     emit pcapStatusChanged(m_pcap.status());
     return m_pcap.status();

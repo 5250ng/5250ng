@@ -33,12 +33,8 @@ void MainWindow::onCloseTabRequested(int index) {
     if (s->mcpControlled && !s->mcpSessionId.isEmpty() && m_mcpServer && s != m_closingForReconnect) {
         m_mcpServer->onSessionClosed(s->mcpSessionId);
     }
-    if (s->pcapRecording) {
-        const auto result = runPcapTool(s, agent::kToolStopPcap, {});
-        if (result.contains("error"))
-            showRecordingError(tr("PCAP Recording"), result.value("path").toString(),
-                               result.value("error").toString());
-    }
+    if (s->pcapRecording)
+        runPcapTool(s, agent::kToolStopPcap, {});
     // Disconnect all signals from worker to prevent queued signals from
     // firing after the session is deleted (use-after-free guard)
     if (s->worker) {

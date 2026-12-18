@@ -172,7 +172,8 @@ class TN5250Client : public QObject {
     void processTelnetData(const QByteArray &data);
     void flushRecord();
     qint64 writeSocket(const QByteArray &data, bool negotiation = false);
-    void captureTraffic(bool inbound, QByteArrayView data, bool negotiation = false);
+    void captureTraffic(bool inbound, QByteArrayView data);
+    void rememberNegotiation(bool inbound, QByteArrayView data);
     void reportPcapError();
 
     struct CapturedChunk {
@@ -180,15 +181,10 @@ class TN5250Client : public QObject {
         QByteArray data;
         qint64 timestamp;
     };
-    void rememberTraffic(QVector<CapturedChunk> &chunks, bool inbound, QByteArrayView data,
-                         qint64 timestamp, qsizetype &size);
-
-    bool m_firstApplicationData = false;
     core::pcap::Recorder m_pcap;
     QVector<CapturedChunk> m_negotiationCapture;
-    QVector<CapturedChunk> m_partialCapture;
     qsizetype m_negotiationCaptureSize = 0;
-    qsizetype m_partialCaptureSize = 0;
+    qint64 m_lastReadTimestamp = 0;
     void sendTelnetCommand(telnet::TelnetCommand cmd, telnet::TelnetOption opt);
     // Agree to the server's WILL (reply DO) or DO (reply WILL) and record
     // the option as enabled, so a repeat is not acknowledged again

@@ -18,6 +18,7 @@
 
 #include <QHostAddress>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QSaveFile>
 #include <memory>
 
@@ -45,6 +46,7 @@ class Recorder {
     bool append(const QByteArray &data);
     bool fail(const QString &error);
 
+    std::unique_ptr<QLockFile> m_lock;
     std::unique_ptr<QSaveFile> m_file;
     QByteArray m_addresses[2];
     quint16 m_ports[2] = {};
