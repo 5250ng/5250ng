@@ -128,6 +128,7 @@ class McpToolHandler : public QObject {
 
     QJsonObject makeJsonResult(const QJsonObject &object) const;
     QJsonObject handleGetTheme(const QJsonObject &args);
+    QJsonObject handleThemeMutation(const QString &tool, const QJsonObject &args);
     QJsonObject handleListThemes(const QJsonObject &args);
     QJsonObject sessionThemeResult(const QString &tool, const QJsonObject &args);
 

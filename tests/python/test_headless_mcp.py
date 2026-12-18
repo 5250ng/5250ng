@@ -287,6 +287,30 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertIn("hasImage", current["background"])
         self.assertIn("enabled", current["crt"])
 
+    def test_session_background_and_crt_settings(self):
+        self.start()
+        opened = self.tool("create_session", hostname="127.0.0.1", port=1)
+        args = {"session_id": opened["_meta"]["5250ng/connection"]["session_id"]}
+
+        def appearance():
+            result = self.tool("list_themes", **args)
+            self.assertFalse(result["isError"], result)
+            return json.loads(result["content"][0]["text"])["session"]
+
+        picture = self.directory / "background.ppm"
+        picture.write_bytes(b"P6\n2 1\n255\n" + bytes([255, 0, 0, 0, 0, 255]))
+        invalid = self.tool("theme_background_set_image", path=str(picture), layout="bogus", **args)
+        self.assertTrue(invalid["isError"])
+        self.assertFalse(appearance()["background"]["hasImage"])
+        result = self.tool("theme_background_set_image", path=str(picture), layout="fit",
+                           opacity=0.5, screen_opacity=0.25, **args)
+        self.assertFalse(result["isError"], result)
+        background = appearance()["background"]
+        self.assertTrue(background["hasImage"])
+        self.assertEqual(background["layout"], "fit")
+        self.assertEqual(background["opacity"], 0.5)
+        self.assertEqual(background["screen_opacity"], 0.25)
+
     def test_get_theme_returns_resolved_theme_json(self):
         self.start()
         result = self.tool("get_theme", id="ibm_infowindow_ii")

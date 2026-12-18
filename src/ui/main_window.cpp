@@ -1666,35 +1666,6 @@ void MainWindow::refreshSessionTheme(Session *session) {
     applyTerminalTheme(session, effectiveTerminalTheme(session));
 }
 
-QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &name, const QJsonObject &args) {
-    const auto theme = effectiveTerminalTheme(session);
-    using Theme = ui::themes::TerminalTheme;
-    const auto &overrides = session->themeOverrides;
-    const bool hasImage = !session->bgImage.isNull();
-    const QJsonObject background{{"color", theme.backgroundColor.name()},
-                                 {"hasImage", hasImage},
-                                 {"layout", Theme::imageLayoutToString(theme.backgroundImageLayout)},
-                                 {"opacity", theme.backgroundImageOpacity},
-                                 {"screen_opacity", theme.screenBackgroundOpacity}};
-    const QJsonObject crt{{"enabled", theme.crtEffectEnabled},
-                          {"scanline_intensity", theme.crtScanlineIntensity},
-                          {"glow_radius", theme.crtGlowRadius},
-                          {"curvature", theme.crtCurvature},
-                          {"phosphor_bloom", theme.crtPhosphorBloom}};
-    QJsonObject result{{"id", theme.id}, {"displayName", theme.displayName},
-                       {"background", background}, {"crt", crt}};
-    if (!overrides.userThemeId.isEmpty()) {
-        result["source"] = "user_theme";
-        result["user_theme_id"] = overrides.userThemeId;
-    } else if (overrides.fileTheme) {
-        result["source"] = "file";
-        result["path"] = overrides.filePath;
-    } else {
-        result["source"] = "profile";
-    }
-    return result;
-}
-
 void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {
     auto &manager = ui::themes::TerminalThemeManager::instance();
     if (!manager.hasTheme(themeId))
@@ -1714,6 +1685,7 @@ void MainWindow::applyTerminalTheme(Session *session, const ui::themes::Terminal
     session->bgImageOpacity = theme.backgroundImageOpacity;
     session->terminalBackground = theme.adjustColor(theme.backgroundColor);
 
+    // Container transparency when background image is active
     const bool hasBgImage = !session->bgImage.isNull() && theme.screenBackgroundOpacity < 1.0;
     session->terminalContainer->setAttribute(Qt::WA_TranslucentBackground, hasBgImage);
     session->terminalContainer->setAutoFillBackground(false);

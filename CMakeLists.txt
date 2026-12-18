@@ -429,6 +429,7 @@ set(UI_SOURCES
     src/ui/actions/onScripts.cpp
     src/ui/actions/onSessionLogging.cpp
     src/ui/actions/onSessionRecording.cpp
+    src/ui/actions/onSessionTheme.cpp
     src/ui/actions/onDiagnostics.cpp
     src/ui/actions/onScreenHistory.cpp
     src/ui/actions/onToggleAgentPanel.cpp
