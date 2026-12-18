@@ -301,6 +301,68 @@ class TestMcpServerReentry : public QObject {
         QVERIFY(read.contains("\"isError\":false"));
     }
 
+    void evictingProtocolSessionCancelsItsScript_data() {
+        QTest::addColumn<bool>("shrinkCache");
+        QTest::newRow("insert") << false;
+        QTest::newRow("shrink") << true;
+    }
+
+    void evictingProtocolSessionCancelsItsScript() {
+        QFETCH(bool, shrinkCache);
+        mcp::McpServer server;
+        server.setProtocolSessionLimits(shrinkCache ? 2 : 1, 60000);
+        QVERIFY(server.start(0));
+        ui::widgets::Q5250ScreenWidget terminal;
+        connect(&server, &mcp::McpServer::createSessionRequested, this,
+                [&server, &terminal](const QString &id) { server.onSessionCreated(id, &terminal); });
+        const auto firstPeer = mcp_test::initialize(server);
+        QVERIFY(!firstPeer.isEmpty());
+        const auto terminalId = createTerminal(server, firstPeer);
+        QVERIFY(!terminalId.isEmpty());
+        QTcpSocket socket;
+        socket.connectToHost(QHostAddress::LocalHost, server.port());
+        QVERIFY(socket.waitForConnected(5000));
+
+        socket.write(postRequest(scriptCall(terminalId, 17), mcp_test::requestHeaders(server, firstPeer)));
+        QTRY_VERIFY(terminal.hasActiveScript());
+        QCOMPARE(socket.bytesAvailable(), qint64(0));
+        const auto secondPeer = mcp_test::initialize(server);
+        QVERIFY(!secondPeer.isEmpty() && firstPeer != secondPeer);
+        if (shrinkCache) {
+            QVERIFY(terminal.hasActiveScript());
+            server.setProtocolSessionLimits(1, 60000);
+        }
+
+        QTRY_VERIFY(!terminal.hasActiveScript());
+        const auto reply = readResponses(socket, 1);
+        QVERIFY2(reply.startsWith("HTTP/1.1 202"), reply.constData());
+        QVERIFY(!reply.contains("jsonrpc"));
+        const QByteArray ping = R"({"jsonrpc":"2.0","id":18,"method":"ping"})";
+        QVERIFY(mcp_test::post(server, ping, firstPeer).startsWith("HTTP/1.1 404"));
+        QVERIFY(mcp_test::post(server, ping, secondPeer).startsWith("HTTP/1.1 200"));
+        const auto read = mcp_test::post(server, toolCall(19, "read_screen", {{"session_id", terminalId}}),
+                                        secondPeer);
+        QVERIFY(read.contains("\"isError\":false"));
+    }
+
+    void reentrantEvictionPreventsToolDispatch() {
+        mcp::McpServer server;
+        server.setProtocolSessionLimits(1, 60000);
+        QVERIFY(server.start(0));
+        const auto peer = mcp_test::initialize(server);
+        QVERIFY(!peer.isEmpty());
+        QByteArray replacement;
+        connect(&server, &mcp::McpServer::requestLog, this, [&](const QString &entry) {
+            if (entry.endsWith(QStringLiteral("-> tools/call: list_sessions")))
+                replacement = mcp_test::initialize(server);
+        });
+
+        const auto reply = mcp_test::post(server, toolCall(7, "list_sessions", {}), peer);
+        QVERIFY(!replacement.isEmpty());
+        QVERIFY(reply.contains("\"code\":-32000"));
+        QVERIFY(!reply.contains("isError"));
+    }
+
     void closingTerminalStopsItsScriptPromptly() {
         mcp::McpServer server;
         QVERIFY(server.start(0));
