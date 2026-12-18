@@ -178,6 +178,8 @@ set(CORE_SOURCES
     src/core/command_runner.h
     src/core/pcap_recorder.cpp
     src/core/pcap_recorder.h
+    src/core/video_output.cpp
+    src/core/video_output.h
     src/core/video_recorder.cpp
     src/core/video_recorder.h
     src/core/pcap_replay.cpp
@@ -340,6 +342,8 @@ set(UI_SOURCES
     src/ui/main_window.cpp
     src/ui/main_window.h
     # rendering (extracted from main_window)
+    src/ui/rendering/pcap_video_job.cpp
+    src/ui/rendering/pcap_video_job.h
     src/ui/rendering/tn5250_stream_renderer.cpp
     src/ui/rendering/tn5250_stream_renderer.h
     src/ui/rendering/tn5250_command_handler.cpp
@@ -1450,6 +1454,10 @@ if(BUILD_TESTS)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_headless_mcp.py"
                     "$<TARGET_FILE:5250ng>")
         set_tests_properties(test_headless_mcp PROPERTIES TIMEOUT 55)
+        add_test(NAME test_pcap_video_cli
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_pcap_video_cli.py"
+                    "$<TARGET_FILE:5250ng>")
+        set_tests_properties(test_pcap_video_cli PROPERTIES TIMEOUT 55)
     endif()
 
     message(STATUS "Testing enabled - unit and integration tests configured")

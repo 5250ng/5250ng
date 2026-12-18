@@ -16,11 +16,13 @@
 
 #include "version.h"
 #include "agent/config.h"
+#include "agent/tool_definitions.h"
 #include "core/keyboard_mapping.h"
 #include "logger/logger.h"
 #include "session/config.h"
 #include "session/manager.h"
 #include "ui/main_window.h"
+#include "ui/rendering/pcap_video_job.h"
 #include "ui/themes/manager.h"
 #include "ui/themes/app_theme_setting.h"
 #include "ui/themes/font_loader.h"
@@ -30,7 +32,9 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QIcon>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
@@ -38,8 +42,10 @@
 #include <QStyleFactory>
 #include <QTimer>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -79,30 +85,36 @@ static int commandLineError(const QString &message) {
 
 int main(int argc, char *argv[]) {
     bool headless = false;
+    bool offlineVideo = false;
     bool platformOverride = false;
     // Qt selects its platform before QCommandLineParser processes the app's
     // options. Detect the documented switch before constructing QApplication.
     for (int i = 1; i < argc && std::strcmp(argv[i], "--") != 0; ++i) {
         const QByteArrayView arg(argv[i]);
         headless |= arg == "--headless";
+        offlineVideo |= arg == "--render-pcap" || arg.startsWith("--render-pcap=");
         platformOverride |= arg == "-platform" || arg == "--platform"
             || arg.startsWith("-platform=") || arg.startsWith("--platform=");
         if (arg == "--host" || arg == "-H" || arg == "--port" || arg == "-p"
             || arg == "--load-session-from-name" || arg == "-s"
             || arg == "--load-session-from-file" || arg == "-f"
-            || arg == "--replay-pcap" || arg == "--mcp-server-port")
+            || arg == "--replay-pcap" || arg == "--mcp-server-port"
+            || arg == "--render-pcap" || arg == "--output" || arg == "--width" || arg == "--height"
+            || arg == "--stream" || arg == "--max-idle" || arg == "--theme")
             ++i;
     }
-    if (headless) {
+    const bool offscreen = headless || offlineVideo;
+    if (offscreen) {
         attachWindowsConsole(false);
         if (platformOverride)
-            return commandLineError("--headless selects the Qt platform automatically");
+            return commandLineError(offlineVideo ? "--render-pcap selects the Qt platform automatically"
+                                                 : "--headless selects the Qt platform automatically");
         qputenv("QT_QPA_PLATFORM", "offscreen");
         qputenv("QT_QPA_OFFSCREEN_NO_GLX", "1");
     }
 
     QApplication app(argc, argv);
-    if (headless)
+    if (offscreen)
         app.setQuitOnLastWindowClosed(false);
 
     // Force Fusion style for cross-platform visual consistency
@@ -151,6 +163,18 @@ int main(int argc, char *argv[]) {
     QCommandLineOption replayPcapOption(QStringList() << "replay-pcap", "Replay a TN5250 session from a pcap/pcapng capture file", "path");
     parser.addOption(replayPcapOption);
 
+    const QCommandLineOption renderPcapOption("render-pcap", "Render a TN5250 capture to video offline", "capture");
+    const QCommandLineOption outputOption("output", "Video destination ending in .mp4 or .webm", "path");
+    const QCommandLineOption widthOption("width", "Video width in pixels (default: 1280)", "pixels");
+    const QCommandLineOption heightOption("height", "Video height in pixels (default: 720)", "pixels");
+    const QCommandLineOption streamOption("stream", "One-based TN5250 stream index (default: 1)", "index");
+    const QCommandLineOption idleOption("max-idle", "Limit pauses between captured screens", "seconds");
+    const QCommandLineOption themeOption("theme", "Terminal theme ID for the video", "id");
+    const auto videoOptions = {outputOption, widthOption, heightOption, streamOption, idleOption, themeOption};
+    parser.addOption(renderPcapOption);
+    for (const auto &option : videoOptions)
+        parser.addOption(option);
+
     // MCP server options
     QCommandLineOption mcpEnableOption(QStringList() << "enable-mcp-server", "Enable the MCP server on startup");
     parser.addOption(mcpEnableOption);
@@ -164,7 +188,7 @@ int main(int argc, char *argv[]) {
     // Set debug level if requested on the command line or turned on from
     // Help > Enable Debug Logging in a previous run
     if (parser.isSet(debugOption)) {
-        attachWindowsConsole(!headless);
+        attachWindowsConsole(!offscreen);
     }
     if (parser.isSet(debugOption)
         || QSettings().value(logger::kDebugLoggingSettingKey, false).toBool()) {
@@ -183,7 +207,12 @@ int main(int argc, char *argv[]) {
         if (parser.isSet(tlsOption))
             return commandLineError("--tls requires --host");
     }
-    if (parser.isSet(headlessOption) && !parser.isSet(mcpEnableOption))
+    const bool renderPcap = parser.isSet(renderPcapOption);
+    for (const auto &option : videoOptions) {
+        if (parser.isSet(option) && !renderPcap)
+            return commandLineError(QString("--%1 requires --render-pcap").arg(option.names().first()));
+    }
+    if (parser.isSet(headlessOption) && !renderPcap && !parser.isSet(mcpEnableOption))
         return commandLineError("--headless requires --enable-mcp-server");
     if (parser.isSet(mcpPortOption) && !parser.isSet(mcpEnableOption))
         return commandLineError("--mcp-server-port requires --enable-mcp-server");
@@ -200,6 +229,57 @@ int main(int argc, char *argv[]) {
         return commandLineError(
             "Options --host, --load-session-from-name, --load-session-from-file, "
             "and --replay-pcap are mutually exclusive");
+    }
+
+    ui::rendering::PcapVideoOptions video;
+    if (renderPcap) {
+        if (connectOptionCount || parser.isSet(mcpEnableOption))
+            return commandLineError("--render-pcap cannot be combined with a startup session or --enable-mcp-server");
+        if (!parser.isSet(outputOption) || parser.value(outputOption).trimmed().isEmpty())
+            return commandLineError("--render-pcap requires --output");
+        video.path = parser.value(outputOption);
+        video.pcapPath = parser.value(renderPcapOption);
+        const auto suffix = QFileInfo(video.path).suffix().toLower();
+        if (suffix == "mp4")
+            video.format = core::VideoFormat::Mp4;
+        else if (suffix == "webm")
+            video.format = core::VideoFormat::WebM;
+        else
+            return commandLineError("--output must end in .mp4 or .webm");
+
+        QJsonObject dimensions;
+        for (const auto &option : {widthOption, heightOption}) {
+            if (parser.isSet(option)) {
+                bool ok = false;
+                const int value = parser.value(option).toInt(&ok);
+                if (!ok)
+                    return commandLineError(QString("--%1 must be an integer").arg(option.names().first()));
+                dimensions.insert(option.names().first(), value);
+            }
+        }
+        video.size = agent::terminalCaptureSize(dimensions);
+        if (!video.size.isValid())
+            return commandLineError("--width must be 320–7680 and --height must be 200–4320");
+
+        if (parser.isSet(streamOption)) {
+            bool ok = false;
+            video.stream = parser.value(streamOption).toInt(&ok);
+            if (!ok || video.stream < 1)
+                return commandLineError("--stream must be a positive, one-based index");
+        }
+        if (parser.isSet(idleOption)) {
+            bool ok = false;
+            const double seconds = parser.value(idleOption).toDouble(&ok);
+            constexpr auto maxSeconds = std::numeric_limits<qint64>::max() / 1000000 - 1;
+            if (!ok || !std::isfinite(seconds) || seconds < 0.000001 || seconds > maxSeconds)
+                return commandLineError("--max-idle must be a positive duration in seconds (at least one microsecond)");
+            video.maxIdleUsec = std::llround(seconds * 1000000);
+        }
+        if (parser.isSet(themeOption)) {
+            video.themeId = parser.value(themeOption);
+            if (video.themeId.trimmed().isEmpty())
+                return commandLineError("--theme requires a terminal theme ID");
+        }
     }
 
     QString replayPcapPath;
@@ -306,6 +386,35 @@ int main(int argc, char *argv[]) {
     // Load terminal themes (builtin + user-created)
     ui::themes::TerminalThemeManager::instance().loadBuiltinThemes();
     ui::themes::TerminalThemeManager::instance().loadUserThemes();
+
+    if (renderPcap) {
+        ui::rendering::PcapVideoJob job;
+        int previous = 0;
+        std::fprintf(stdout, "Reading capture…\n");
+        std::fflush(stdout);
+        QObject::connect(&job, &ui::rendering::PcapVideoJob::progress, &app, [&previous](int progress) {
+            if (progress - previous >= 5 || progress == 100) {
+                std::fprintf(stdout, "Rendering %d%%\n", progress);
+                std::fflush(stdout);
+                previous = progress;
+            }
+        });
+        QObject::connect(&job, &ui::rendering::PcapVideoJob::finished, &app, [&app](const QJsonObject &result) {
+            const QString error = result.value("error").toString();
+            if (!error.isEmpty()) {
+                app.exit(commandLineError(error));
+                return;
+            }
+            const auto warnings = result.value("warnings").toArray();
+            for (const auto &warning : warnings)
+                std::fprintf(stderr, "5250ng: %s\n", qPrintable(warning.toString()));
+            std::fprintf(stdout, "Video saved to: %s\n", qPrintable(result.value("path").toString()));
+            std::fflush(stdout);
+            app.exit(0);
+        });
+        job.start(std::move(video));
+        return app.exec();
+    }
 
     // Load user keyboard mapping (falls back to defaults when none saved).
     core::KeyboardMapping::instance().load();

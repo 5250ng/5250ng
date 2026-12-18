@@ -155,6 +155,8 @@ Options:
   -s, --load-session-from-name     Load a saved session by name
   -f, --load-session-from-file     Load a session from a JSON file
   --replay-pcap <path>             Replay a TN5250 session from a pcap/pcapng capture file
+  --render-pcap <capture>          Render a capture to a video file offline
+  --output <path>                  Destination for an MP4 or WebM
   --enable-mcp-server              Enable the MCP server on startup
   --mcp-server-port <port>         MCP server port (default: 9250)
   -d, --debug                      Enable debug output
@@ -185,6 +187,22 @@ Options:
     ```
     ./build/bin/5250ng --replay-pcap session-capture.pcapng
     ```
+
+### Render a PCAP capture to video
+
+Choose **Session → Render PCAP to Video…**, select the capture and stream,
+and choose the output file, format, dimensions, and terminal theme.
+
+The same renderer runs without a display or an MCP server:
+
+```sh
+5250ng --render-pcap session.pcap --output session.mp4 \
+  --width 1280 --height 720 --stream 1 --max-idle 5 --theme amber_phosphor
+```
+
+The optional stream index starts at 1. The default resolution is 1280 × 720.
+The video follows the capture's timing. Use `--max-idle` to shorten pauses
+to the given number of seconds. The renderer uses FFmpeg on `PATH`.
 
 ### Host-requested PC commands (STRPCCMD)
 

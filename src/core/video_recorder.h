@@ -16,12 +16,12 @@
 
 #pragma once
 
+#include "video_output.h"
+
 #include <QElapsedTimer>
 #include <QImage>
 #include <QJsonObject>
-#include <QLockFile>
 #include <QProcess>
-#include <QTemporaryFile>
 #include <QTimer>
 #include <functional>
 #include <memory>
@@ -32,7 +32,7 @@ class VideoRecorder : public QObject {
     Q_OBJECT
 
   public:
-    enum class Format { Mp4, WebM };
+    using Format = VideoFormat;
     using RenderFrame = std::function<QImage()>;
 
     explicit VideoRecorder(QObject *parent = nullptr);
@@ -57,8 +57,7 @@ class VideoRecorder : public QObject {
     QTimer m_timer;
     QTimer m_screenChange;
     QElapsedTimer m_elapsed;
-    std::unique_ptr<QLockFile> m_lock;
-    std::unique_ptr<QTemporaryFile> m_output;
+    std::unique_ptr<VideoOutput> m_output;
     QString m_path;
     QString m_error;
     QByteArray m_encoderError;

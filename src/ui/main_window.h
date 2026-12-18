@@ -113,6 +113,7 @@ class MainWindow : public MainWindowBase {
     void onConnect();
     void onDisconnect();
     void onReplayPcap();
+    void onRenderPcapVideo();
     void onConnectRequested(const session::SessionConfig &config);
     void onLogMessage(logger::LogLevel level, const QString &message);
     void onCurrentTabChanged(int index);
@@ -193,7 +194,9 @@ class MainWindow : public MainWindowBase {
     void setupStatusBar();
     void connectToServer(const session::SessionConfig &config,
                          const QString &mcpSessionId = QString());
-    void loadPcapReplay(const QString &path, bool chooseStream);
+    void choosePcap(const QString &title, bool renderVideo);
+    void loadPcapReplay(const QString &path, bool chooseStream, bool renderVideo = false);
+    void configurePcapVideo(const QString &path, QVector<core::pcap::ReplaySession> streams);
     void cancelPcapReplayLoad();
     void refreshAgentProviders();
     void setActiveSession(int index);
