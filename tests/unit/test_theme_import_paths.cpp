@@ -355,6 +355,26 @@ class TestThemeImportPaths : public QObject {
         QVERIFY(QFile::remove(secondTheme.backgroundImagePath));
     }
 
+    void exportRejectsInvalidEmbeddedImageWithoutReplacingFile() {
+        auto &manager = TerminalThemeManager::instance();
+        const QString path = m_tmp.filePath("existing-output.5250theme");
+        QFile original(path);
+        QVERIFY(original.open(QIODevice::WriteOnly));
+        QCOMPARE(original.write("existing"), qint64(8));
+        original.close();
+
+        TerminalTheme theme;
+        theme.id = "invalid-embedded-image";
+        theme.backgroundMode = TerminalTheme::Image;
+        theme.backgroundImageData = "not an image";
+        const auto result = manager.exportThemeFile(theme, path);
+        QVERIFY(!result);
+        QVERIFY(result.error.contains(path));
+        QVERIFY(result.error.contains("background.imageData"));
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QCOMPARE(original.readAll(), QByteArray("existing"));
+    }
+
     void exportIsStandaloneAndEmbedsImages() {
         auto &manager = TerminalThemeManager::instance();
         TerminalTheme parent;

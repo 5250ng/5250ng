@@ -73,7 +73,7 @@ QString writeAtomic(const QString &path, const QByteArray &data) {
 
 QString invalidValue(const QString &field, const QJsonValue &value, const QString &expected) {
     const auto json = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
-    return QStringLiteral("Invalid %1 value %2; expected %3")
+    return QStringLiteral("Invalid %1 value %2. Expected %3.")
         .arg(field, QString::fromUtf8(json.mid(1, json.size() - 2)).left(100), expected);
 }
 
@@ -556,7 +556,7 @@ LoadedThemeFile TerminalThemeManager::loadThemeFile(const QString &path) const {
     if (background.contains("imageData")) {
         const auto encoded = background.value("imageData").toString();
         const auto decoded = QByteArray::fromBase64Encoding(encoded.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
-        if (!decoded || QImage::fromData(decoded.decoded).isNull()) {
+        if (!decoded || decoded.decoded.isEmpty()) {
             return fail(invalidValue(QStringLiteral("background.imageData"), background.value("imageData"),
                                      QStringLiteral("a base64-encoded image")));
         }
@@ -591,6 +591,9 @@ LoadedThemeFile TerminalThemeManager::loadThemeFile(const QString &path) const {
         theme.backgroundImageData = readImage(theme.backgroundImagePath);
     }
     theme.backgroundImagePath.clear();
+    if (!theme.backgroundImageData.isEmpty() && QImage::fromData(theme.backgroundImageData).isNull()) {
+        return fail(QStringLiteral("Invalid background.imageData. Expected a base64-encoded image."));
+    }
     TerminalTheme defaults;
     auto defaultsJson = defaults.toJson();
     defaultsJson["monochrome"] = QJsonObject{{"enabled", defaults.monochrome},
@@ -631,6 +634,7 @@ ThemeImportResult TerminalThemeManager::saveImportedTheme(const LoadedThemeFile 
             QFile::remove(extractedPath);
         if (createdImagesDir)
             QDir().rmdir(images.absolutePath());
+        libraryLock.unlock();
         if (createdThemesDir)
             QDir().rmdir(themesDir.absolutePath());
     });
@@ -709,11 +713,18 @@ ThemeExportResult TerminalThemeManager::exportThemeFile(const TerminalTheme &the
         copy.backgroundImageData = readImage(copy.backgroundImagePath);
     }
 
+    if (!copy.backgroundImageData.isEmpty() && QImage::fromData(copy.backgroundImageData).isNull())
+        return fail(QStringLiteral("Invalid background.imageData. Expected image bytes."));
+
     // All values are explicit in the portable file. It works even when the
     // receiving machine has no copy of the original parent or image.
     copy.parentThemeId.clear();
     copy.backgroundImagePath.clear();
-    const auto error = writeAtomic(result.path, QJsonDocument(copy.toJson()).toJson(QJsonDocument::Indented));
+    const auto json = copy.toJson();
+    const auto invalid = validateThemeFile(json);
+    if (!invalid.isEmpty())
+        return fail(invalid);
+    const auto error = writeAtomic(result.path, QJsonDocument(json).toJson(QJsonDocument::Indented));
     if (!error.isEmpty())
         return fail(error);
     result.imageEmbedded = !copy.backgroundImageData.isEmpty();
