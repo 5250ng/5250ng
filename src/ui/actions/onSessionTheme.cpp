@@ -20,6 +20,7 @@
 #include <QBuffer>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QRegularExpression>
 
 namespace {
 
@@ -70,6 +71,16 @@ QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &nam
         settings.screenOpacity = screenOpacity;
         refreshSessionTheme(session);
         return {{"path", settings.imagePath}, {"layout", layout}};
+    }
+
+    if (name == agent::kToolThemeSetColor) {
+        const QString color = args.value("color").toString();
+        static const QRegularExpression rgb(QStringLiteral("\\A#[0-9A-Fa-f]{6}\\z"));
+        if (!rgb.match(color).hasMatch())
+            return {{"error", "Parameter color must be a #RRGGBB color."}};
+        session->themeOverrides.backgroundColor = QColor(color);
+        refreshSessionTheme(session);
+        return {{"color", color}};
     }
 
     const auto theme = effectiveTerminalTheme(session);

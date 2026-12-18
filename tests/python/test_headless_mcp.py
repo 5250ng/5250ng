@@ -310,6 +310,10 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertEqual(background["layout"], "fit")
         self.assertEqual(background["opacity"], 0.5)
         self.assertEqual(background["screen_opacity"], 0.25)
+        self.assertTrue(self.tool("theme_background_set_color", color="red", **args)["isError"])
+        self.assertFalse(self.tool("theme_background_set_color", color="#3fa040", **args)["isError"])
+        self.assertEqual(appearance()["background"]["color"], "#3fa040")
+        self.assertTrue(appearance()["background"]["hasImage"])
 
     def test_get_theme_returns_resolved_theme_json(self):
         self.start()
