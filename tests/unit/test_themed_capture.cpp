@@ -15,6 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include <QBuffer>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
 
 using ui::themes::TerminalTheme;
@@ -88,6 +90,114 @@ class TestThemedCapture : public QObject {
         }
         QVERIFY(hasRed && hasGreen && hasBlue);
     }
+
+    void backgroundImageUsesCaptureSizeAndLayerOpacity() {
+        Q5250ScreenWidget screen;
+        screen.resize(320, 240);
+        screen.setCursorEnabled(false);
+        TerminalTheme theme;
+        theme.backgroundMode = TerminalTheme::Image;
+        theme.backgroundColor = QColor("#0000ff");
+        theme.backgroundImageLayout = TerminalTheme::Fit;
+        theme.backgroundImageOpacity = 0.5;
+        theme.screenBackgroundOpacity = 0.25;
+        theme.gridMode = TerminalTheme::Wide;
+        const QSize captureSize(600, 300);
+
+        // A square file fits into the requested image, with both sides
+        // letterboxed. Its color must remain visible through the terminal cells.
+        QImage square(12, 12, QImage::Format_RGB32);
+        square.fill(Qt::red);
+        QBuffer buffer(&theme.backgroundImageData);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(square.save(&buffer, "PNG"));
+        buffer.close();
+        screen.applyTerminalTheme(theme);
+
+        const auto image = screen.compositeScreenImage(captureSize);
+        QCOMPARE(image.size(), captureSize);
+        QCOMPARE(image.pixelColor(20, 150), theme.backgroundColor);
+        const auto center = image.pixelColor(300, 150);
+        QVERIFY(qAbs(center.red() - 96) <= 2);
+        QCOMPARE(center.green(), 0);
+        QVERIFY(qAbs(center.blue() - 159) <= 2);
+
+        theme.backgroundImageLayout = TerminalTheme::Tile;
+        theme.backgroundImageOpacity = 1.0;
+        theme.screenBackgroundOpacity = 0.0;
+        QCOMPARE(screen.compositeScreenImage(captureSize, TerminalCaptureStyle(theme)).pixelColor(20, 150),
+                 QColor(Qt::red));
+        theme.backgroundImageLayout = TerminalTheme::Stretch;
+        QCOMPARE(screen.compositeScreenImage(captureSize, TerminalCaptureStyle(theme)).pixelColor(20, 150),
+                 QColor(Qt::red));
+        theme.backgroundImageLayout = TerminalTheme::Center;
+        const auto centered = screen.compositeScreenImage(captureSize, TerminalCaptureStyle(theme));
+        QCOMPARE(centered.pixelColor(20, 150), theme.backgroundColor);
+        QCOMPARE(centered.pixelColor(300, 150), QColor(Qt::red));
+    }
+
+    void captureStyleSnapshotsTheImageFile() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        TerminalTheme theme;
+        theme.backgroundMode = TerminalTheme::Image;
+        theme.backgroundImagePath = directory.filePath(QStringLiteral("backdrop.png"));
+        theme.screenBackgroundOpacity = 0.0;
+        QImage source(12, 12, QImage::Format_RGB32);
+        source.fill(Qt::red);
+        QVERIFY(source.save(theme.backgroundImagePath));
+        const TerminalCaptureStyle style(theme);
+        source.fill(Qt::blue);
+        QVERIFY(source.save(theme.backgroundImagePath));
+
+        Q5250ScreenWidget screen;
+        screen.setCursorEnabled(false);
+        const QSize captureSize(320, 240);
+        QCOMPARE(screen.compositeScreenImage(captureSize, style).pixelColor(100, 100), QColor(Qt::red));
+        QCOMPARE(screen.compositeScreenImage(captureSize, TerminalCaptureStyle(theme)).pixelColor(100, 100),
+                 QColor(Qt::blue));
+    }
+
+    void appliesEachCrtEffectAtOutputResolution() {
+        Q5250ScreenWidget screen;
+        screen.setCursorEnabled(false);
+        // Bloom diffuses a lit area. A uniform raster has no edges to blur.
+        ui::widgets::CellAttributes lit;
+        lit.reverse = true;
+        lit.color = 12;
+        for (int row = 1; row < 5; ++row)
+            for (int column = 20; column < 32; ++column)
+                screen.screenBuffer()->writeChar(row, column, 0x40, lit);
+
+        TerminalTheme theme;
+        theme.backgroundColor = QColor("#808080");
+        theme.crtEffectEnabled = true;
+        theme.crtScanlineIntensity = 0.0;
+        theme.crtGlowRadius = 0.0;
+        theme.crtCurvature = 0.0;
+        const QSize size(640, 360);
+        const auto clear = screen.compositeScreenImage(size, TerminalCaptureStyle(theme));
+        QCOMPARE(clear.pixelColor(100, 100), theme.backgroundColor);
+
+        theme.crtScanlineIntensity = 1.0;
+        const auto lines = screen.compositeScreenImage(size, TerminalCaptureStyle(theme));
+        QVERIFY(lines.pixelColor(100, 100).red() < 60);
+        QCOMPARE(lines.pixelColor(100, 101), theme.backgroundColor);
+        theme.crtScanlineIntensity = 0.0;
+
+        theme.crtGlowRadius = 1.0;
+        QVERIFY(screen.compositeScreenImage(size, TerminalCaptureStyle(theme)) != clear);
+        theme.crtGlowRadius = 0.0;
+        theme.crtCurvature = 1.0;
+        QVERIFY(screen.compositeScreenImage(size, TerminalCaptureStyle(theme)) != clear);
+        theme.crtCurvature = 0.0;
+        theme.crtPhosphorBloom = 1.0;
+        QVERIFY(screen.compositeScreenImage(size, TerminalCaptureStyle(theme)) != clear);
+
+        theme.crtEffectEnabled = false;
+        QCOMPARE(screen.compositeScreenImage(size, TerminalCaptureStyle(theme)), clear);
+    }
+
 };
 
 QTEST_MAIN(TestThemedCapture)

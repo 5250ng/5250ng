@@ -298,6 +298,8 @@ set(UTILS_SOURCES
 )
 
 set(DISPLAY_SOURCES
+    src/ui/themes/terminal_presentation.cpp
+    src/ui/themes/terminal_presentation.h
     src/ui/rendering/write_display_structured_field.cpp
     src/ui/rendering/gddm_5292_decoder.cpp
     src/ui/rendering/gddm_5292_decoder.h

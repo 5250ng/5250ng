@@ -200,6 +200,25 @@ class MainWindow : public MainWindowBase {
     void addTabCloseButton(int index, QWidget *page);
     void openContextMenuForTab(const QPoint &pos);
 
+    struct SessionThemeOverrides {
+        std::optional<ui::themes::TerminalTheme> fileTheme;
+        QString filePath;
+        QString userThemeId;
+        QColor backgroundColor;
+        // An empty value removes the base theme image. No value inherits it.
+        std::optional<QByteArray> backgroundImage;
+        ui::themes::TerminalTheme::BackgroundImageLayout imageLayout = ui::themes::TerminalTheme::Stretch;
+        std::optional<double> imageOpacity;
+        std::optional<double> screenOpacity;
+        std::optional<bool> crtEnabled;
+        std::optional<double> scanlines;
+        std::optional<double> glow;
+        std::optional<double> curvature;
+        std::optional<double> bloom;
+
+        ui::themes::TerminalTheme apply(ui::themes::TerminalTheme base) const;
+    };
+
     struct Session {
         QString guid;              // Unique identifier for this session
         QWidget *container;
@@ -240,9 +259,9 @@ class MainWindow : public MainWindowBase {
         core::CommandRunner *commandRunner = nullptr;
         ui::widgets::QCRTOverlayWidget *crtOverlay;
         // Background image (painted in container's Paint event via event filter)
-        QPixmap bgImage;
-        QPixmap bgImageScaled;       // Cached scaled version
-        QSize bgImageScaledSize;     // Size the cache was generated for
+        SessionThemeOverrides themeOverrides;
+        QImage bgImage;
+        QColor terminalBackground;
         ui::themes::TerminalTheme::BackgroundImageLayout bgImageLayout =
             ui::themes::TerminalTheme::Stretch;
         double bgImageOpacity = 1.0;
@@ -269,7 +288,8 @@ class MainWindow : public MainWindowBase {
     static void updateOperatorStatus(Session *session);
     QJsonObject runPcapTool(Session *session, const QString &name, const QJsonObject &args);
     QJsonObject runVideoTool(Session *session, const QString &name, const QJsonObject &args);
-    QImage renderVideoFrame(const Session *session, QSize size);
+    QImage renderVideoFrame(const Session *session, QSize size,
+                            const ui::widgets::TerminalCaptureStyle &style);
     void updateRecordingIndicator(Session *session);
     void showRecordingError(const QString &title, const QString &path, const QString &error);
     void syncHistoryActions(const ui::widgets::Q5250ScreenWidget *display);
@@ -283,6 +303,10 @@ class MainWindow : public MainWindowBase {
     void runStartupScript(Session *session);
     void scheduleStartupScript(Session *session);
     void applyThemeToSession(Session *session, const QString &themeId);
+    void refreshSessionTheme(Session *session);
+    void applyTerminalTheme(Session *session, const ui::themes::TerminalTheme &theme);
+    ui::themes::TerminalTheme effectiveTerminalTheme(const Session *session) const;
+    Session *sessionForDisplay(const ui::widgets::Q5250ScreenWidget *display) const;
     // Match & Replace: set up the tab's engine from its config, and write
     // the tab's rules and toggle back to its saved profile
     void applySavedMatchReplace(Session *session);

@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "ui/themes/terminal_presentation.h"
 #include <QColor>
 #include <QImage>
 #include <QWidget>
@@ -44,17 +45,14 @@ class QCRTOverlayWidget : public QWidget {
     void paintEvent(QPaintEvent *event) override;
 
   private:
-    QImage grabAndBlur(int passes, int downscale);
+    QImage grabForBloom();
 
     bool m_enabled = false;
-    double m_scanlineIntensity = 0.0;
-    double m_glowRadius = 0.0;
-    double m_curvature = 0.0;
-    double m_phosphorBloom = 0.0;
-    QColor m_glowColor = QColor(0, 255, 0);
+    ui::themes::TerminalCrtSettings m_settings;
 
     // Bloom cache
     QImage m_bloomCache;
+    QSize m_bloomBounds;
     bool m_bloomDirty = true;
     bool m_painting = false; // recursion guard for grab
 };
