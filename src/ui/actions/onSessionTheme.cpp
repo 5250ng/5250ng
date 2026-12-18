@@ -16,6 +16,7 @@
 
 #include "../main_window.h"
 #include "agent/tool_definitions.h"
+#include "ui/themes/terminal_theme_manager.h"
 
 #include <QBuffer>
 #include <QFileInfo>
@@ -129,6 +130,43 @@ QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &nam
         session->themeOverrides = {};
         refreshSessionTheme(session);
         return {{"id", effectiveTerminalTheme(session).id}, {"cleared", cleared}};
+    }
+
+    if (name == agent::kToolThemeSetFromFile) {
+        const QString path = args.value("path").toString();
+        if (path.trimmed().isEmpty())
+            return {{"error", "Parameter path must be a non-empty theme file path."}};
+        const auto save = args.value("save_as_user_theme");
+        if (!save.isUndefined() && !save.isBool())
+            return {{"error", "Parameter save_as_user_theme must be a boolean."}};
+        auto &manager = ui::themes::TerminalThemeManager::instance();
+        const auto loaded = manager.loadThemeFile(path);
+        if (!loaded)
+            return {{"error", loaded.error}};
+
+        auto theme = loaded.theme;
+        QString userId;
+        if (save.toBool()) {
+            const auto imported = manager.saveImportedTheme(loaded);
+            if (!imported)
+                return {{"error", QString("Could not save theme from '%1': %2").arg(path, imported.error)}};
+            userId = imported.id;
+            theme = manager.resolvedTheme(userId);
+        }
+
+        auto &settings = session->themeOverrides;
+        settings.fileTheme = std::move(theme);
+        settings.filePath = QFileInfo(path).absoluteFilePath();
+        settings.userThemeId = userId;
+        refreshSessionTheme(session);
+        const auto current = effectiveTerminalTheme(session);
+        QJsonObject result{{"id", current.id}, {"displayName", current.displayName},
+            {"original_id", loaded.theme.id}, {"has_background_image", !session->bgImage.isNull()},
+            {"crt_enabled", current.crtEffectEnabled},
+            {"defaulted_fields", QJsonArray::fromStringList(loaded.defaultedFields)}};
+        if (!userId.isEmpty())
+            result["user_theme_id"] = userId;
+        return result;
     }
 
     const auto theme = effectiveTerminalTheme(session);
