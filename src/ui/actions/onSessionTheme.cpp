@@ -93,6 +93,25 @@ QJsonObject MainWindow::runSessionThemeTool(Session *session, const QString &nam
         return {{"hasImage", false}};
     }
 
+    if (name == agent::kToolThemeSetCrt) {
+        QString error;
+        const auto scanlines = themeFraction(args, "scanline_intensity", error);
+        const auto glow = themeFraction(args, "glow_radius", error);
+        const auto curvature = themeFraction(args, "curvature", error);
+        const auto bloom = themeFraction(args, "phosphor_bloom", error);
+        if (!error.isEmpty())
+            return {{"error", error}};
+
+        auto &settings = session->themeOverrides;
+        settings.crtEnabled = true;
+        settings.scanlines = scanlines;
+        settings.glow = glow;
+        settings.curvature = curvature;
+        settings.bloom = bloom;
+        refreshSessionTheme(session);
+        return {{"enabled", true}};
+    }
+
     const auto theme = effectiveTerminalTheme(session);
     using Theme = ui::themes::TerminalTheme;
     const auto &overrides = session->themeOverrides;
