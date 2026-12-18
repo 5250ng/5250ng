@@ -106,6 +106,7 @@ class McpServer : public QObject {
     void forgetRequest(const QString &sessionId, const QByteArray &id,
                        const McpRequestCancellation *request);
     void cancelSessionRequests(const QString &sessionId);
+    void cancelEvictedSessionRequests();
 
     std::optional<QJsonObject> handleJsonRpc(const QJsonObject &request, QTcpSocket *socket,
                                              const QString &sessionId,

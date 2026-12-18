@@ -227,6 +227,7 @@ quint16 McpServer::port() const {
 void McpServer::setProtocolSessionLimits(int capacity, int idleTimeoutMs) {
     m_protocolSessions.setMaxCost(qMax(1, capacity));
     m_protocolSessionIdleTimeoutMs = qMax(0, idleTimeoutMs);
+    cancelEvictedSessionRequests();
 }
 
 QString McpServer::touchProtocolSession(const QString &sessionId) {
@@ -284,6 +285,17 @@ void McpServer::cancelSessionRequests(const QString &sessionId) {
     for (const auto &request : requests) {
         if (request)
             request->cancel();
+    }
+}
+
+void McpServer::cancelEvictedSessionRequests() {
+    // QCache evicts entries when inserting or shrinking. Check only
+    // sessions with running requests. Cancellation can finish those requests
+    // synchronously and mutate the table, so iterate a snapshot of the keys.
+    const auto activeSessions = m_activeRequests.keys();
+    for (const auto &sessionId : activeSessions) {
+        if (!m_protocolSessions.contains(sessionId))
+            cancelSessionRequests(sessionId);
     }
 }
 
@@ -836,6 +848,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
             QDeadlineTimer(m_protocolSessionIdleTimeoutMs),
             rpcResponse->value("result").toObject().value("protocolVersion").toString(),
         });
+        cancelEvictedSessionRequests();
         MCP_LOG("Initialized MCP protocol session");
     }
     respond(rpcResponse->isEmpty() ? QJsonDocument() : QJsonDocument(*rpcResponse), newSessionId);
@@ -907,6 +920,14 @@ std::optional<QJsonObject> McpServer::handleJsonRpc(const QJsonObject &request, 
             }
             if (!socket || socket->state() != QAbstractSocket::ConnectedState)
                 return QJsonObject();
+
+            // The request-log signal above can reenter the server. An
+            // evicted session must not start work after its cancellation sweep.
+            if (!m_protocolSessions.contains(sessionId)) {
+                response = jsonRpcError(id, -32000, "MCP protocol session no longer exists.");
+                logResponse(response);
+                return response;
+            }
 
             const auto cancellation = std::make_shared<McpRequestCancellation>();
             m_activeRequests[sessionId].insert(idKey, cancellation.get());
