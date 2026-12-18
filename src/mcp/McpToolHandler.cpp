@@ -184,6 +184,7 @@ QJsonArray McpToolHandler::listTools() const {
         {agent::kToolThemeSetFromFile, agent::kToolThemeSetFromFileDescription, agent::toolThemeSetFromFileSchema},
         {agent::kToolThemeImport, agent::kToolThemeImportDescription, agent::toolThemeImportSchema},
         {agent::kToolThemeExport, agent::kToolThemeExportDescription, agent::toolThemeExportSchema},
+        {agent::kToolRenderPcapVideo, agent::kToolRenderPcapVideoDescription, agent::toolRenderPcapVideoSchema},
         {agent::kToolGetTheme, agent::kToolGetThemeDescription, agent::toolGetThemeSchema},
         {agent::kToolSetDebugLogging, agent::kToolSetDebugLoggingDescription, agent::toolSetDebugLoggingSchema},
         {agent::kToolGetLogs, agent::kToolGetLogsDescription, agent::toolGetLogsSchema},
@@ -332,6 +333,7 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
         return handleThemeMutation(name, arguments);
     if (name == agent::kToolThemeImport)      return handleThemeImport(arguments);
     if (name == agent::kToolThemeExport)      return handleThemeExport(arguments);
+    if (name == agent::kToolRenderPcapVideo) return handleRenderPcapVideo(arguments, request);
     if (name == agent::kToolGetTheme)         return handleGetTheme(arguments);
 
     // McpServer answers names outside listTools() with a -32602 error
@@ -691,6 +693,21 @@ QJsonObject McpToolHandler::handleThemeExport(const QJsonObject &args) {
         return makeResult(exported.error, true);
     return makeJsonResult({{"id", exported.id}, {"path", exported.path},
                            {"image_embedded", exported.imageEmbedded}});
+}
+
+QJsonObject McpToolHandler::handleRenderPcapVideo(const QJsonObject &args, const Request &request) {
+    if (!m_pcapVideoHandler)
+        return makeResult("Offline PCAP rendering is unavailable.", true);
+    const auto asToolResult = [this](const QJsonObject &data) {
+        return data.contains("error") ? makeResult(data.value("error").toString(), true)
+                                      : makeJsonResult(data);
+    };
+    const Request forwarded{request.lifetime, request.cancellation,
+                            [asToolResult, complete = request.finish](const QJsonObject &data) {
+        complete(asToolResult(data));
+    }};
+    const auto result = m_pcapVideoHandler(args, forwarded);
+    return result.isEmpty() ? result : asToolResult(result);
 }
 
 QJsonObject McpToolHandler::handleGetTheme(const QJsonObject &args) {

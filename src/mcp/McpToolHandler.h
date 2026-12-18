@@ -95,6 +95,9 @@ class McpToolHandler : public QObject {
                                               McpRequestCancellation *cancellation)>;
     void setPasswordPrompt(PasswordPrompt prompt) { m_passwordPrompt = std::move(prompt); }
 
+    using PcapVideoHandler = std::function<QJsonObject(const QJsonObject &, const Request &)>;
+    void setPcapVideoHandler(PcapVideoHandler handler) { m_pcapVideoHandler = std::move(handler); }
+
     using SessionThemeHandler = std::function<QJsonObject(
         ui::widgets::Q5250ScreenWidget *, const QString &, const QJsonObject &)>;
     void setSessionThemeHandler(SessionThemeHandler handler) { m_sessionThemeHandler = std::move(handler); }
@@ -129,6 +132,7 @@ class McpToolHandler : public QObject {
     QJsonObject makeJsonResult(const QJsonObject &object) const;
     QJsonObject handleThemeImport(const QJsonObject &args);
     QJsonObject handleThemeExport(const QJsonObject &args);
+    QJsonObject handleRenderPcapVideo(const QJsonObject &args, const Request &request);
     QJsonObject handleGetTheme(const QJsonObject &args);
     QJsonObject handleThemeMutation(const QString &tool, const QJsonObject &args);
     QJsonObject handleListThemes(const QJsonObject &args);
@@ -173,6 +177,7 @@ class McpToolHandler : public QObject {
     PasswordPrompt m_passwordPrompt;
     SavedSessionsProvider m_savedSessionsProvider;
     SessionThemeHandler m_sessionThemeHandler;
+    PcapVideoHandler m_pcapVideoHandler;
 
     // Saved credentials of sessions opened with create_session profile,
     // keyed by session ID. Used by login; never returned to the client.
