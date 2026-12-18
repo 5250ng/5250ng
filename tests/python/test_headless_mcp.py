@@ -447,6 +447,36 @@ class HeadlessMcpTest(unittest.TestCase):
         reload = self.tool("theme_set_from_file", path=str(path), **args)
         self.assertFalse(reload["isError"], reload)
 
+    @unittest.skipUnless(os.name == "posix", "uses Unix directory permissions")
+    def test_list_files_reports_unreadable_directory(self):
+        self.start()
+        folder = self.directory / "listing"
+        folder.mkdir()
+
+        empty = self.tool("list_files", path=str(folder))
+        self.assertFalse(empty["isError"], empty)
+        self.assertEqual(empty["content"][0]["text"], "(empty directory)")
+
+        (folder / "present.txt").write_text("contents", encoding="utf-8")
+        readable = self.tool("list_files", path=str(folder))
+        self.assertFalse(readable["isError"], readable)
+        self.assertIn("present.txt", readable["content"][0]["text"])
+
+        self.addCleanup(folder.chmod, 0o700)
+        folder.chmod(0)
+        try:
+            os.listdir(folder)
+        except PermissionError:
+            pass
+        else:
+            self.skipTest("directory permissions do not prevent enumeration for this user")
+
+        unreadable = self.tool("list_files", path=str(folder))
+        self.assertTrue(unreadable["isError"], unreadable)
+        message = unreadable["content"][0]["text"]
+        self.assertIn("Could not read directory", message)
+        self.assertIn(str(folder), message)
+
     def test_get_theme_returns_resolved_theme_json(self):
         self.start()
         result = self.tool("get_theme", id="ibm_infowindow_ii")

@@ -33,6 +33,7 @@
 #include <QDir>
 #include <climits>
 #include <cmath>
+#include <filesystem>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -999,9 +1000,22 @@ QJsonObject McpToolHandler::handleListFiles(const QJsonObject &args) {
     if (!dir.exists())
         return makeResult("Directory does not exist: " + path, true);
 
-    QFileInfoList entries = dir.entryInfoList(
+    const QFileInfoList entries = dir.entryInfoList(
         QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
         QDir::Name | QDir::DirsFirst);
+
+    // QDir returns the same empty list for access errors and for no matches.
+    if (entries.isEmpty()) {
+        if (QFileInfo(dir.absolutePath()).isNativePath()) {
+            std::error_code error;
+            (void)std::filesystem::directory_iterator(dir.filesystemAbsolutePath(), error);
+            if (error)
+                return makeResult(QString("Could not read directory '%1': %2")
+                                      .arg(path, QString::fromLocal8Bit(error.message().c_str())), true);
+        } else if (!dir.isReadable()) {
+            return makeResult(QString("Could not read directory '%1'.").arg(path), true);
+        }
+    }
 
     QStringList lines;
     for (const QFileInfo &fi : entries) {
