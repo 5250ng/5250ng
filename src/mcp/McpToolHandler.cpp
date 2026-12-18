@@ -21,6 +21,7 @@
 #include "script_timeout.h"
 #include "session/manager.h"
 #include "agent/agent_script_runner.h"
+#include "agent/tool_call.h"
 #include "agent/tool_definitions.h"
 #include "agent/send_key_items.h"
 #include "core/ebcdic.h"
@@ -1322,9 +1323,13 @@ QJsonObject McpToolHandler::handleMoveCursor(const QJsonObject &args, const Requ
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
 
-    int rows = args.value("rows").toInt(0);
-    int cols = args.value("cols").toInt(0);
+    const auto rowsArg = agent::integerToolArgument(args.value("rows"), 0);
+    const auto colsArg = agent::integerToolArgument(args.value("cols"), 0);
+    if (!rowsArg || !colsArg)
+        return makeResult(QStringLiteral("%1 must be an integer.").arg(rowsArg ? "cols" : "rows"), true);
 
+    const int rows = *rowsArg;
+    const int cols = *colsArg;
     if (rows == 0 && cols == 0)
         return makeResult("No movement specified.", true);
     // One script line is built per row and column moved: bound the counts by

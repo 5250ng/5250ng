@@ -1445,6 +1445,39 @@ class TestAgentClear : public QObject {
         QCOMPARE(provider.results.size(), 2);
     }
 
+    void relativeCursorValidatesBothAxes_data() {
+        QTest::addColumn<QString>("arguments");
+        QTest::addColumn<bool>("moves");
+        QTest::newRow("string rows") << QStringLiteral(R"({"rows":"1","cols":1})") << false;
+        QTest::newRow("fractional cols") << QStringLiteral(R"({"rows":1,"cols":1.5})") << false;
+        QTest::newRow("omitted rows") << QStringLiteral(R"({"cols":1})") << true;
+        QTest::newRow("zero rows") << QStringLiteral(R"({"rows":0,"cols":1})") << true;
+    }
+
+    void relativeCursorValidatesBothAxes() {
+        QFETCH(QString, arguments);
+        QFETCH(bool, moves);
+        auto &config = agent::AgentConfig::instance();
+        const bool previous = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] { config.setAutoAcceptToolCalls(previous); });
+        config.setAutoAcceptToolCalls(true);
+
+        ui::widgets::Q5250ScreenWidget screen;
+        screen.setScreenSize(24, 80);
+        screen.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        screen.moveCursor(4, 4);
+        FakeProvider provider;
+        ui::widgets::QAgentPanelWidget panel;
+        panel.setProvider(&provider);
+        panel.setDisplayWidget(&screen);
+        panel.setTerminalConnected(true);
+
+        emit provider.toolCallReceived({"move", agent::kToolMoveCursor, arguments, {}});
+        QTRY_COMPARE(provider.results.size(), 1);
+        QCOMPARE(provider.results.first().success, moves);
+        QCOMPARE(screen.screenBuffer()->cursorPosition(), QPoint(moves ? 5 : 4, 4));
+    }
+
     void adjacentToolBoxesKeepTheirGapWhenRedrawn() {
         auto &config = agent::AgentConfig::instance();
         const bool previous = config.autoAcceptToolCalls();

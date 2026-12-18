@@ -38,6 +38,9 @@ class TestMoveCursorBounds : public QObject {
     void outOfRangeIsRefused();
     void inRangeStillMoves();
     void columnsWrapAcrossRows();
+    void malformedAxisIsRefused_data();
+    void malformedAxisIsRefused();
+    void omittedAxisStillMoves();
 
   private:
     QJsonObject call(int rows, int cols);
@@ -105,6 +108,35 @@ void TestMoveCursorBounds::columnsWrapAcrossRows() {
     const QJsonObject r = call(0, 100);
     QVERIFY(!r.value("isError").toBool());
     QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(30, 11));
+}
+
+void TestMoveCursorBounds::malformedAxisIsRefused_data() {
+    QTest::addColumn<QString>("axis");
+    QTest::addColumn<QJsonValue>("value");
+    QTest::newRow("string rows") << QStringLiteral("rows") << QJsonValue("1");
+    QTest::newRow("null cols") << QStringLiteral("cols") << QJsonValue(QJsonValue::Null);
+    QTest::newRow("boolean rows") << QStringLiteral("rows") << QJsonValue(true);
+    QTest::newRow("fractional cols") << QStringLiteral("cols") << QJsonValue(1.5);
+    QTest::newRow("array rows") << QStringLiteral("rows") << QJsonValue(QJsonArray{1});
+    QTest::newRow("oversized cols") << QStringLiteral("cols") << QJsonValue(qint64(INT_MAX) + 1);
+}
+
+void TestMoveCursorBounds::malformedAxisIsRefused() {
+    QFETCH(QString, axis);
+    QFETCH(QJsonValue, value);
+    QJsonObject args{{"session_id", "s"}, {"rows", 1}, {"cols", 1}};
+    args[axis] = value;
+    const auto result = m_handler->callTool(QStringLiteral("move_cursor"), args);
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY(result.value("content").toArray().at(0).toObject().value("text").toString().contains(axis));
+    QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(10, 10));
+}
+
+void TestMoveCursorBounds::omittedAxisStillMoves() {
+    const auto result = m_handler->callTool(QStringLiteral("move_cursor"),
+                                            {{"session_id", "s"}, {"cols", 1}});
+    QVERIFY(!result.value("isError").toBool());
+    QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(11, 10));
 }
 
 QTEST_MAIN(TestMoveCursorBounds)
