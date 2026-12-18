@@ -432,6 +432,11 @@ void MainWindow::onViewApplicationLog() {
  */
 MainWindow::~MainWindow() {
     cancelPcapReplayLoad();
+    if (m_headless) {
+        m_mcpServer->stop();
+        while (!m_sessions.isEmpty())
+            onCloseTabRequested(m_sessions.size() - 1);
+    }
     for (Session *s : m_sessions) {
         if (s && s->videoRecorder)
             s->videoRecorder->stop();

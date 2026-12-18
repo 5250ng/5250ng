@@ -157,7 +157,9 @@ class HeadlessMcpTest(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertIn("HELLO", screen)
-        self.assertTrue(self.tool("login", username="TEST", **args)["isError"])
+        login = self.tool("login", username="TEST", **args)
+        self.assertTrue(login["isError"])
+        self.assertIn("Headless login", login["content"][0]["text"])
 
         for dimensions, expected in (({}, (1280, 720)), ({"width": 641, "height": 361}, (641, 361))):
             path = self.directory / f"capture-{expected[0]}.png"
@@ -197,6 +199,20 @@ class HeadlessMcpTest(unittest.TestCase):
             self.assertEqual(decoded.returncode, 0, decoded.stderr)
             self.assertEqual(len(decoded.stdout), 641 * 361 * 4)
 
+        # A separate in-flight request is cancelled during shutdown.
+        other = self.tool("create_session", hostname="127.0.0.1", port=host_port)
+        other_id = other["_meta"]["5250ng/connection"]["session_id"]
+        wait_args = {"session_id": other_id}
+        def wait_until_shutdown():
+            try:
+                self.tool("wait_for_text", text="ABSENT", timeout=4000, **wait_args)
+            except (ConnectionError, http.client.RemoteDisconnected):
+                pass
+
+        wait_thread = threading.Thread(target=wait_until_shutdown, daemon=True)
+        wait_thread.start()
+        time.sleep(0.1)
+
         # The quit acknowledgement must survive a later, deferred call in the same batch.
         batch = [
             {"jsonrpc": "2.0", "id": "quit", "method": "tools/call",
@@ -208,6 +224,8 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertEqual([response["id"] for response in responses], ["quit", "wait"])
         self.assertFalse(responses[0]["result"].get("isError"))
         self.assertEqual(self.process.wait(timeout=5), 0)
+        wait_thread.join(timeout=5)
+        self.assertFalse(wait_thread.is_alive())
 
 
     def test_supplied_token(self):
