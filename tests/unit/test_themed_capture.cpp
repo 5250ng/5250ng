@@ -161,6 +161,14 @@ class TestThemedCapture : public QObject {
     void appliesEachCrtEffectAtOutputResolution() {
         Q5250ScreenWidget screen;
         screen.setCursorEnabled(false);
+        // Bloom diffuses a lit area. A uniform raster has no edges to blur.
+        ui::widgets::CellAttributes lit;
+        lit.reverse = true;
+        lit.color = 12;
+        for (int row = 1; row < 5; ++row)
+            for (int column = 20; column < 32; ++column)
+                screen.screenBuffer()->writeChar(row, column, 0x40, lit);
+
         TerminalTheme theme;
         theme.backgroundColor = QColor("#808080");
         theme.crtEffectEnabled = true;
