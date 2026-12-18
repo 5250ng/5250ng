@@ -186,7 +186,11 @@ class TestThemedCapture : public QObject {
         theme.crtScanlineIntensity = 0.0;
 
         theme.crtGlowRadius = 1.0;
-        QVERIFY(screen.compositeScreenImage(size, TerminalCaptureStyle(theme)) != clear);
+        const auto glow = screen.compositeScreenImage(size, TerminalCaptureStyle(theme));
+        const auto center = glow.pixelColor(glow.rect().center());
+        QCOMPARE(center.red(), 128);
+        QCOMPARE(center.blue(), 128);
+        QVERIFY(center.green() >= 167);
         theme.crtGlowRadius = 0.0;
         theme.crtCurvature = 1.0;
         QVERIFY(screen.compositeScreenImage(size, TerminalCaptureStyle(theme)) != clear);

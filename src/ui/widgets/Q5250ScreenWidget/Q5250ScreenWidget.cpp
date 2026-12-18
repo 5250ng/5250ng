@@ -465,20 +465,16 @@ QImage Q5250ScreenWidget::compositeScreenImage(QSize pixelSize, const TerminalCa
     if (theme.crtEffectEnabled) {
         painter.end();
         const QImage bloom = theme.crtPhosphorBloom > 0.01 ? ui::themes::terminalBloomImage(image) : QImage();
-        QImage overlay(pixelSize, QImage::Format_ARGB32_Premultiplied);
-        if (overlay.isNull())
-            return {};
-        overlay.fill(Qt::transparent);
         const ui::themes::TerminalCrtSettings settings{
             theme.crtScanlineIntensity, theme.crtGlowRadius, theme.crtCurvature,
             theme.crtPhosphorBloom, m_appearance.foreground
         };
-        QPainter effects(&overlay);
-        ui::themes::paintTerminalCrt(effects, overlay.rect(), settings, bloom);
-        effects.end();
+        // The live overlay is painted onto the shared window backing store.
+        // Paint directly over the composed capture so additive glow and
+        // bloom blend against these pixels in the same way.
         if (!painter.begin(&image))
             return {};
-        painter.drawImage(0, 0, overlay);
+        ui::themes::paintTerminalCrt(painter, image.rect(), settings, bloom);
     }
     return image;
 }
