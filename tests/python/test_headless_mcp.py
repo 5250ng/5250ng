@@ -200,7 +200,9 @@ class HeadlessMcpTest(unittest.TestCase):
             self.assertEqual(len(decoded.stdout), 641 * 361 * 4)
 
         # A separate in-flight request is cancelled during shutdown.
-        other = self.tool("create_session", hostname="127.0.0.1", port=host_port)
+        threading.Thread(target=serve, daemon=True).start()
+        other = self.tool("create_session", hostname="127.0.0.1", port=host_port,
+                          await_ready_seconds=2)
         other_id = other["_meta"]["5250ng/connection"]["session_id"]
         wait_args = {"session_id": other_id}
         def wait_until_shutdown():
@@ -227,6 +229,44 @@ class HeadlessMcpTest(unittest.TestCase):
         wait_thread.join(timeout=5)
         self.assertFalse(wait_thread.is_alive())
 
+
+    def test_file_profile_runs_startup_script_without_dialogs(self):
+        listener = socket.socket()
+        self.addCleanup(listener.close)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(8)
+        pressed = threading.Event()
+
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                conn.sendall(bytes.fromhex("fffb00fffd00fffb19fffd19fffd18fffa1801fff0"))
+                conn.settimeout(8)
+                stream = bytearray()
+                while not pressed.is_set():
+                    data = conn.recv(4096)
+                    if not data:
+                        break
+                    stream.extend(data)
+                    if bytes.fromhex("000a12a0000004400000ffef") in stream:
+                        pressed.set()
+                if pressed.is_set():
+                    while conn.recv(4096):
+                        pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        profile = self.directory / "session.json"
+        profile.write_text(json.dumps({
+            "name": "unattended startup",
+            "hostname": "127.0.0.1",
+            "port": listener.getsockname()[1],
+            "startupScriptSource": "PAUSE\nPRESS ATTN",
+        }), encoding="utf-8")
+        self.start("-f", str(profile))
+        self.assertTrue(pressed.wait(timeout=6), "The headless startup script did not send Attention")
+        self.assertFalse(self.tool("quit").get("isError"))
+        self.assertEqual(self.process.wait(timeout=5), 0)
 
     def test_supplied_token(self):
         self.start(token="x" * 36)

@@ -648,7 +648,7 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
 
     // Answer with a JSON-RPC response: an object, a batch array, or
     // nothing (only notifications), which is 202 Accepted with no body
-    auto respond = [sendResponse, socket](const QJsonDocument &rpc, const QString &newSessionId = {}) {
+    auto respond = [this, sendResponse, socket](const QJsonDocument &rpc, const QString &newSessionId = {}) {
         HttpResponse resp;
         resp.statusCode = 200;
         resp.headers["Content-Type"] = "application/json";
@@ -674,13 +674,15 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
             shutdown = std::any_of(responses.cbegin(), responses.cend(), shutdownRequested);
         }
         if (shutdown) {
+            const auto shutdownServer = [this] {
+                stop();
+                QTimer::singleShot(0, QCoreApplication::instance(), &QCoreApplication::quit);
+            };
             if (socket && socket->bytesToWrite() > 0) {
-                QObject::connect(socket, &QTcpSocket::disconnected, QCoreApplication::instance(),
-                                 &QCoreApplication::quit, Qt::QueuedConnection);
+                connect(socket, &QTcpSocket::disconnected, this, shutdownServer, Qt::QueuedConnection);
                 socket->disconnectFromHost();
             } else {
-                QMetaObject::invokeMethod(QCoreApplication::instance(), &QCoreApplication::quit,
-                                          Qt::QueuedConnection);
+                QMetaObject::invokeMethod(this, shutdownServer, Qt::QueuedConnection);
             }
         }
     };
