@@ -680,10 +680,9 @@ void QAgentPanelWidget::prepareForReconnect() {
     m_toolCallBar->hide();
     removeThinkingIndicator();
 
-    if (m_provider)
-        m_provider->cancel();
-
     if (pendingToolId && m_provider) {
+        // Record the result while the provider still holds the assistant
+        // tool call. The continuation starts after both enter history.
         agent::ToolResult result;
         result.toolCallId = *pendingToolId;
         result.success = false;
@@ -694,6 +693,8 @@ void QAgentPanelWidget::prepareForReconnect() {
         showThinkingIndicator();
         m_provider->sendToolResult(result);
     } else {
+        if (m_provider)
+            m_provider->cancel();
         if (waitingForReply)
             appendError("The pending reply was cancelled when the terminal session reconnected.");
         setInputEnabled(true);

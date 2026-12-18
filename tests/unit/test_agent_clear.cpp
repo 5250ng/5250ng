@@ -16,6 +16,7 @@
 
 #include "agent/config.h"
 #include "agent/provider.h"
+#include "agent/providers/anthropic_provider.h"
 #include "agent/providers/openai_provider.h"
 #include "agent/tool_definitions.h"
 #include "ui/themes/color_contrast.h"
@@ -38,6 +39,23 @@
 #include <QTextList>
 #include <QtTest/QtTest>
 #include <algorithm>
+
+// Exercise the real history handling without sending the continuation externally.
+template <typename Backend>
+class ReconnectHistoryProvider : public Backend {
+  public:
+    using Backend::Backend;
+
+    void sendToolResult(const agent::ToolResult &result) override {
+        continuationRequested = result.continueTurn;
+        auto localResult = result;
+        localResult.continueTurn = false;
+        Backend::sendToolResult(localResult);
+    }
+
+    QJsonArray history() const { return this->m_conversationHistory; }
+    bool continuationRequested = false;
+};
 
 // Records what the panel asks of the provider; nothing goes on the network
 class FakeProvider : public agent::Provider {
@@ -952,6 +970,64 @@ class TestAgentClear : public QObject {
         QTest::keyClick(transcript, Qt::Key_Tab);
         QTest::keyClick(transcript, Qt::Key_Return);
         QCOMPARE(clipboard->text(), second);
+    }
+
+    void reconnectKeepsToolCallAndResultPaired_data() {
+        QTest::addColumn<bool>("anthropic");
+        QTest::addColumn<QByteArray>("response");
+        QTest::newRow("OpenAI-compatible") << false << QByteArray(
+            "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\","
+            "\"tool_calls\":[{\"id\":\"call_reconnect\",\"type\":\"function\","
+            "\"function\":{\"name\":\"run_5250script\",\"arguments\":\"{\\\"script\\\":\\\"WAIT 100\\\"}\"}}]}}]}");
+        QTest::newRow("Anthropic") << true << QByteArray(
+            "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_reconnect\","
+            "\"name\":\"run_5250script\",\"input\":{\"script\":\"WAIT 100\"}}]}");
+    }
+
+    void reconnectKeepsToolCallAndResultPaired() {
+        QFETCH(bool, anthropic);
+        QFETCH(QByteArray, response);
+        auto &config = agent::AgentConfig::instance();
+        const auto previous = config.toolConfig(agent::kToolRunScript);
+        const bool previousAutoAccept = config.autoAcceptToolCalls();
+        const auto restore = qScopeGuard([&] {
+            config.setToolConfig(agent::kToolRunScript, previous);
+            config.setAutoAcceptToolCalls(previousAutoAccept);
+        });
+        auto enabled = previous;
+        enabled.enabled = true;
+        config.setToolConfig(agent::kToolRunScript, enabled);
+        config.setAutoAcceptToolCalls(false);
+
+        ui::widgets::QAgentPanelWidget panel;
+        const QString callId = anthropic ? QStringLiteral("toolu_reconnect") : QStringLiteral("call_reconnect");
+        const auto reconnect = [&](auto *provider) {
+            panel.setProvider(provider);
+            provider->processResponseBody(response);
+            QVERIFY(provider->history().isEmpty()); // The tool is awaiting approval.
+            panel.prepareForReconnect();
+            QVERIFY(provider->continuationRequested);
+
+            const auto history = provider->history();
+            QCOMPARE(history.size(), 2);
+            const auto call = history.at(0).toObject();
+            const auto result = history.at(1).toObject();
+            QCOMPARE(call.value("role").toString(), QStringLiteral("assistant"));
+            const auto calls = call.value(anthropic ? "content" : "tool_calls").toArray();
+            QCOMPARE(calls.size(), 1);
+            QCOMPARE(calls.first().toObject().value("id").toString(), callId);
+
+            QCOMPARE(result.value("role").toString(), anthropic ? QStringLiteral("user") : QStringLiteral("tool"));
+            const auto reply = anthropic ? result.value("content").toArray().at(0).toObject() : result;
+            QCOMPARE(reply.value(anthropic ? "tool_use_id" : "tool_call_id").toString(),
+                     callId);
+            QVERIFY(reply.value("content").toString().contains("reconnected"));
+        };
+        if (anthropic)
+            reconnect(new ReconnectHistoryProvider<agent::AnthropicProvider>(&panel));
+        else
+            reconnect(new ReconnectHistoryProvider<agent::OpenAiProvider>(
+                QUrl("http://127.0.0.1:1/v1/chat/completions"), &panel));
     }
 
     void scriptBoxTracksApprovalAndCompletion_data() {
