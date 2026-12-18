@@ -268,6 +268,25 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertFalse(self.tool("quit").get("isError"))
         self.assertEqual(self.process.wait(timeout=5), 0)
 
+    def test_list_themes_reports_default_and_session_appearance(self):
+        self.start()
+        result = self.tool("list_themes")
+        self.assertFalse(result["isError"], result)
+        catalog = json.loads(result["content"][0]["text"])
+        self.assertEqual(catalog["default_theme_id"], "ibm_infowindow_ii")
+        self.assertTrue(any(t["id"] == "ibm_infowindow_ii" and t["builtin"] for t in catalog["themes"]))
+        self.assertTrue(self.tool("list_themes", session_id="unknown")["isError"])
+
+        session = self.tool("create_session", hostname="127.0.0.1", port=1)
+        session_id = session["_meta"]["5250ng/connection"]["session_id"]
+        result = self.tool("list_themes", session_id=session_id)
+        self.assertFalse(result["isError"], result)
+        current = json.loads(result["content"][0]["text"])["session"]
+        self.assertEqual(current["id"], "ibm_infowindow_ii")
+        self.assertEqual(current["source"], "profile")
+        self.assertIn("hasImage", current["background"])
+        self.assertIn("enabled", current["crt"])
+
     def test_get_theme_returns_resolved_theme_json(self):
         self.start()
         result = self.tool("get_theme", id="ibm_infowindow_ii")

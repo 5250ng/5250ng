@@ -95,6 +95,10 @@ class McpToolHandler : public QObject {
                                               McpRequestCancellation *cancellation)>;
     void setPasswordPrompt(PasswordPrompt prompt) { m_passwordPrompt = std::move(prompt); }
 
+    using SessionThemeHandler = std::function<QJsonObject(
+        ui::widgets::Q5250ScreenWidget *, const QString &, const QJsonObject &)>;
+    void setSessionThemeHandler(SessionThemeHandler handler) { m_sessionThemeHandler = std::move(handler); }
+
     /// Returns the user's saved sessions. Defaults to session::SessionManager;
     /// tests replace it. Only sessions with mcpAllowed() are ever exposed.
     using SavedSessionsProvider = std::function<QList<session::SessionConfig>()>;
@@ -124,6 +128,8 @@ class McpToolHandler : public QObject {
 
     QJsonObject makeJsonResult(const QJsonObject &object) const;
     QJsonObject handleGetTheme(const QJsonObject &args);
+    QJsonObject handleListThemes(const QJsonObject &args);
+    QJsonObject sessionThemeResult(const QString &tool, const QJsonObject &args);
 
     // Screen tools (session-aware)
     QJsonObject handleReadScreen(const QJsonObject &args);
@@ -163,6 +169,7 @@ class McpToolHandler : public QObject {
     McpSessionRegistry *m_registry;
     PasswordPrompt m_passwordPrompt;
     SavedSessionsProvider m_savedSessionsProvider;
+    SessionThemeHandler m_sessionThemeHandler;
 
     // Saved credentials of sessions opened with create_session profile,
     // keyed by session ID. Used by login; never returned to the client.

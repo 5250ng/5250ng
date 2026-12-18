@@ -173,6 +173,7 @@ QJsonArray McpToolHandler::listTools() const {
         {agent::kToolListSavedSessions, agent::kToolListSavedSessionsDescription, agent::toolListSavedSessionsSchema},
         {agent::kToolListSessions, agent::kToolListSessionsDescription, agent::toolListSessionsSchema},
         {agent::kToolScreenshot, agent::kToolScreenshotDescription, agent::toolScreenshotSchema},
+        {agent::kToolListThemes, agent::kToolListThemesDescription, agent::toolListThemesSchema},
         {agent::kToolGetTheme, agent::kToolGetThemeDescription, agent::toolGetThemeSchema},
         {agent::kToolSetDebugLogging, agent::kToolSetDebugLoggingDescription, agent::toolSetDebugLoggingSchema},
         {agent::kToolGetLogs, agent::kToolGetLogsDescription, agent::toolGetLogsSchema},
@@ -304,6 +305,7 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     if (name == agent::kToolWriteFile)        return handleWriteFile(arguments);
     if (name == agent::kToolSetDebugLogging)  return handleSetDebugLogging(arguments);
     if (name == agent::kToolGetLogs)          return handleGetLogs(arguments);
+    if (name == agent::kToolListThemes)       return handleListThemes(arguments);
     if (name == agent::kToolGetTheme)         return handleGetTheme(arguments);
 
     // McpServer answers names outside listTools() with a -32602 error
@@ -598,6 +600,35 @@ QJsonObject McpToolHandler::handleListSessions() {
 
 QJsonObject McpToolHandler::makeJsonResult(const QJsonObject &object) const {
     return makeResult(QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)));
+}
+
+QJsonObject McpToolHandler::sessionThemeResult(const QString &tool, const QJsonObject &args) {
+    QJsonObject error;
+    auto *widget = resolveSession(args, error);
+    if (!widget)
+        return {{"error", error.value("content").toArray().at(0).toObject().value("text")}};
+    if (!m_sessionThemeHandler)
+        return {{"error", "Session theme settings are unavailable."}};
+    return m_sessionThemeHandler(widget, tool, args);
+}
+
+QJsonObject McpToolHandler::handleListThemes(const QJsonObject &args) {
+    auto &manager = ui::themes::TerminalThemeManager::instance();
+    QJsonArray installed;
+    for (const auto &id : manager.availableThemes()) {
+        const auto theme = manager.theme(id);
+        installed.append(QJsonObject{{"id", id}, {"displayName", theme.displayName},
+                                     {"description", theme.description}, {"builtin", theme.builtin},
+                                     {"parentThemeId", theme.parentThemeId}});
+    }
+    QJsonObject result{{"default_theme_id", manager.defaultThemeId()}, {"themes", installed}};
+    if (args.contains("session_id")) {
+        const auto current = sessionThemeResult(agent::kToolListThemes, args);
+        if (current.contains("error"))
+            return makeResult(current.value("error").toString(), true);
+        result["session"] = current;
+    }
+    return makeJsonResult(result);
 }
 
 QJsonObject McpToolHandler::handleGetTheme(const QJsonObject &args) {

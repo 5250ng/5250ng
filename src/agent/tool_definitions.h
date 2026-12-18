@@ -631,6 +631,25 @@ inline QJsonObject toolQuitSchema() {
     return {{"type", "object"}, {"properties", QJsonObject{}}};
 }
 
+inline const QString kToolListThemes = QStringLiteral("list_themes");
+inline const QString kToolListThemesDescription = QStringLiteral(
+    "List installed terminal themes and the application default. A session_id also reports "
+    "that session's active theme, background and CRT settings.");
+
+inline QJsonObject themeToolSchema(QJsonObject properties, QJsonArray required = {}) {
+    return {{"type", "object"}, {"properties", properties}, {"required", required}};
+}
+
+inline QJsonObject themeSessionToolSchema(QJsonObject properties = {}, QJsonArray required = {}) {
+    properties["session_id"] = QJsonObject{{"type", "string"}};
+    required.append("session_id");
+    return themeToolSchema(properties, required);
+}
+
+inline QJsonObject toolListThemesSchema() {
+    return themeToolSchema({{"session_id", QJsonObject{{"type", "string"}}}});
+}
+
 inline const QString kToolGetTheme = QStringLiteral("get_theme");
 inline const QString kToolGetThemeDescription = QStringLiteral(
     "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "

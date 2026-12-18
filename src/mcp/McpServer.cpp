@@ -162,6 +162,10 @@ void McpServer::setPasswordPrompt(McpToolHandler::PasswordPrompt prompt) {
     m_toolHandler->setPasswordPrompt(std::move(prompt));
 }
 
+void McpServer::setSessionThemeHandler(McpToolHandler::SessionThemeHandler handler) {
+    m_toolHandler->setSessionThemeHandler(std::move(handler));
+}
+
 void McpServer::setHeadless(bool enabled) {
     m_toolHandler->setHeadless(enabled);
 }
