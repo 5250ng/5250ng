@@ -665,6 +665,15 @@ inline QJsonObject toolThemeSetImageSchema() {
         {"opacity", themeFractionSchema()}, {"screen_opacity", themeFractionSchema()}}, {"path"});
 }
 
+inline const QString kToolThemeSetColor = QStringLiteral("theme_background_set_color");
+inline const QString kToolThemeSetColorDescription = QStringLiteral(
+    "Set one session's background color using #RRGGBB.");
+
+inline QJsonObject toolThemeSetColorSchema() {
+    return themeSessionToolSchema(
+        {{"color", QJsonObject{{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}}}}, {"color"});
+}
+
 inline const QString kToolGetTheme = QStringLiteral("get_theme");
 inline const QString kToolGetThemeDescription = QStringLiteral(
     "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "
