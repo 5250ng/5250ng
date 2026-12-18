@@ -393,6 +393,29 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertFalse(theme["builtin"])
         self.assertEqual(theme["colors"]["green"], "#112233")
 
+    def test_theme_export_preserves_session_overrides_and_embeds_image(self):
+        self.start()
+        opened = self.tool("create_session", hostname="127.0.0.1", port=1)
+        args = {"session_id": opened["_meta"]["5250ng/connection"]["session_id"]}
+        picture = self.directory / "pattern.ppm"
+        picture.write_bytes(b"P6\n1 1\n255\n" + bytes([255, 0, 0]))
+        self.assertFalse(self.tool("theme_background_set_image", path=str(picture), **args)["isError"])
+        self.assertFalse(self.tool("theme_background_set_color", color="#122334", **args)["isError"])
+        path = self.directory / "export.5250theme"
+        path.write_text("previous contents", encoding="utf-8")
+        invalid = self.tool("theme_export", id="classic_white", path=str(path), **args)
+        self.assertTrue(invalid["isError"])
+        self.assertEqual(path.read_text(encoding="utf-8"), "previous contents")
+        export = self.tool("theme_export", path=str(path), **args)
+        self.assertFalse(export["isError"], export)
+        self.assertTrue(json.loads(export["content"][0]["text"])["image_embedded"])
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["background"]["color"], "#122334")
+        self.assertIn("imageData", saved["background"])
+        self.assertNotIn("imagePath", saved["background"])
+        reload = self.tool("theme_set_from_file", path=str(path), **args)
+        self.assertFalse(reload["isError"], reload)
+
     def test_get_theme_returns_resolved_theme_json(self):
         self.start()
         result = self.tool("get_theme", id="ibm_infowindow_ii")
