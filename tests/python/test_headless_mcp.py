@@ -357,6 +357,25 @@ class HeadlessMcpTest(unittest.TestCase):
         reset_again = self.tool("theme_reset_session", **args)
         self.assertEqual(json.loads(reset_again["content"][0]["text"])["cleared"], [])
 
+    def test_theme_file_applies_without_registering_or_persisting(self):
+        self.start()
+        opened = self.tool("create_session", hostname="127.0.0.1", port=1)
+        args = {"session_id": opened["_meta"]["5250ng/connection"]["session_id"]}
+        path = self.directory / "session.5250theme"
+        path.write_text(json.dumps({"id": "test-in-memory-theme", "displayName": "Test",
+                                    "parentThemeId": "classic_white",
+                                    "background": {"color": "#223344"}}), encoding="utf-8")
+        result = self.tool("theme_set_from_file", path=str(path), **args)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(json.loads(result["content"][0]["text"])["id"], "test-in-memory-theme")
+        state = self.tool("list_themes", **args)
+        active = json.loads(state["content"][0]["text"])["session"]
+        self.assertEqual(active["source"], "file")
+        self.assertEqual(active["background"]["color"], "#223344")
+        self.assertTrue(self.tool("get_theme", id="test-in-memory-theme")["isError"])
+        reset = self.tool("theme_reset_session", **args)
+        self.assertEqual(json.loads(reset["content"][0]["text"])["id"], "ibm_infowindow_ii")
+
     def test_get_theme_returns_resolved_theme_json(self):
         self.start()
         result = self.tool("get_theme", id="ibm_infowindow_ii")
