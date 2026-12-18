@@ -57,34 +57,33 @@ void Q5250ScreenWidget::releaseScript(const QObject *owner) {
  */
 Q5250ScreenWidget::Q5250ScreenWidget(QWidget *parent)
     : QWidget(parent), m_screenBuffer(new ScreenBuffer(24, 80, this)),
-      m_baseFont("Courier"), m_font("Courier"), m_cellSize(8, 16),
-      m_bgColor(Qt::black), m_fgColor(Qt::green), m_cursorBlinkRate(250),
+      m_font("Courier"), m_cellSize(8, 16), m_cursorBlinkRate(250),
       m_cursorBlinkState(true), m_extendedMode(false), m_selecting(false),
       m_selectionStart(-1, -1), m_selectionEnd(-1, -1) {
-    m_baseFont.setPixelSize(12);
+    m_appearance.baseFont.setPixelSize(12);
     m_font.setPixelSize(12);
 
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
 
     // Initialize color scheme (standard 5250 colors)
-    m_colorScheme.resize(16);
-    m_colorScheme[0] = QColor(0, 0, 0);        // Black
-    m_colorScheme[1] = QColor(0, 0, 128);      // Blue
-    m_colorScheme[2] = QColor(0, 255, 0);      // Green (bright green #00ff00)
-    m_colorScheme[3] = QColor(0, 128, 128);    // Cyan
-    m_colorScheme[4] = QColor(128, 0, 0);      // Red
-    m_colorScheme[5] = QColor(128, 0, 128);    // Magenta
-    m_colorScheme[6] = QColor(128, 64, 0);     // Brown
-    m_colorScheme[7] = QColor(192, 192, 192);  // Light gray
-    m_colorScheme[8] = QColor(128, 128, 128);  // Dark gray
-    m_colorScheme[9] = QColor(0, 0, 255);      // Light blue
-    m_colorScheme[10] = QColor(0, 255, 0);     // Light green
-    m_colorScheme[11] = QColor(0, 255, 255);   // Light cyan
-    m_colorScheme[12] = QColor(255, 0, 0);     // Light red
-    m_colorScheme[13] = QColor(255, 0, 255);   // Light magenta
-    m_colorScheme[14] = QColor(255, 255, 0);   // Yellow
-    m_colorScheme[15] = QColor(255, 255, 255); // White
+    m_appearance.colors.resize(16);
+    m_appearance.colors[0] = QColor(0, 0, 0);        // Black
+    m_appearance.colors[1] = QColor(0, 0, 128);      // Blue
+    m_appearance.colors[2] = QColor(0, 255, 0);      // Green (bright green #00ff00)
+    m_appearance.colors[3] = QColor(0, 128, 128);    // Cyan
+    m_appearance.colors[4] = QColor(128, 0, 0);      // Red
+    m_appearance.colors[5] = QColor(128, 0, 128);    // Magenta
+    m_appearance.colors[6] = QColor(128, 64, 0);     // Brown
+    m_appearance.colors[7] = QColor(192, 192, 192);  // Light gray
+    m_appearance.colors[8] = QColor(128, 128, 128);  // Dark gray
+    m_appearance.colors[9] = QColor(0, 0, 255);      // Light blue
+    m_appearance.colors[10] = QColor(0, 255, 0);     // Light green
+    m_appearance.colors[11] = QColor(0, 255, 255);   // Light cyan
+    m_appearance.colors[12] = QColor(255, 0, 0);     // Light red
+    m_appearance.colors[13] = QColor(255, 0, 255);   // Light magenta
+    m_appearance.colors[14] = QColor(255, 255, 0);   // Yellow
+    m_appearance.colors[15] = QColor(255, 255, 255); // White
 
     // Setup blink timer
     m_blinkTimer = new QTimer(this);
@@ -126,7 +125,7 @@ Q5250ScreenWidget::Q5250ScreenWidget(QWidget *parent)
     m_cursorWidget = new Q5250Cursor(this);
     m_cursorWidget->setVisible(false);
     m_cursorWidget->raise();
-    m_cursorWidget->setColor(m_fgColor);
+    m_cursorWidget->setColor(m_appearance.foreground);
 }
 
 Q5250ScreenWidget::~Q5250ScreenWidget() {}
@@ -225,8 +224,8 @@ void Q5250ScreenWidget::resetReplayScreen(int rows, int cols) {
  * Recalculates cell size and updates geometry and cursor when the mode changes.
  */
 void Q5250ScreenWidget::setGridMode(ui::themes::TerminalTheme::GridMode mode) {
-    if (m_gridMode != mode) {
-        m_gridMode = mode;
+    if (m_appearance.gridMode != mode) {
+        m_appearance.gridMode = mode;
         calculateCellSize();
         updateGeometry();
         updateCursorWidget();
@@ -241,7 +240,7 @@ void Q5250ScreenWidget::setGridMode(ui::themes::TerminalTheme::GridMode mode) {
  * Recalculates cell size, updates geometry and cursor, and repaints.
  */
 void Q5250ScreenWidget::setFont(const QFont &font) {
-    m_baseFont = font;
+    m_appearance.baseFont = font;
     m_font = font;
     calculateCellSize();
     updateGeometry();
@@ -259,6 +258,25 @@ void Q5250ScreenWidget::setCodePage(core::CodePage::ID id) {
     update();
 }
 
+TerminalCaptureStyle::TerminalCaptureStyle(const Theme &theme)
+    : m_theme(theme), m_cursorColor(theme.adjustColor(theme.cursorColor)), m_cursorShape(theme.cursorShape) {
+    m_appearance.colors = theme.buildColorScheme();
+    m_appearance.background = theme.adjustColor(theme.backgroundColor);
+    m_appearance.foreground = theme.adjustColor(theme.colorGreen);
+    m_appearance.baseFont.setFamilies({theme.fontFamily, QStringLiteral("IBM Plex Mono")});
+    m_appearance.baseFont.setStyleHint(QFont::Monospace);
+    m_appearance.baseFont.setPixelSize(theme.fontSize);
+    m_appearance.selectionBackground = theme.adjustColor(theme.selectionBackground);
+    m_appearance.selectionForeground = theme.adjustColor(theme.selectionForeground);
+    m_appearance.selectionBorder = theme.adjustColor(theme.selectionBorder);
+    m_appearance.fieldIndicator = theme.adjustColor(theme.fieldIndicatorColor);
+    m_appearance.columnSeparatorEnabled = theme.columnSeparatorEnabled;
+    m_appearance.columnSeparatorColor = theme.adjustColor(theme.columnSeparatorColor);
+    m_appearance.columnSeparatorStyle = theme.columnSeparatorStyle;
+    m_appearance.cellGridColor = theme.adjustColor(theme.cellGridColor);
+    m_appearance.gridMode = theme.gridMode;
+}
+
 /**
  * @brief Applies a terminal theme (colors, font, cursor, grid, overlays).
  * @param theme Theme to apply.
@@ -267,67 +285,32 @@ void Q5250ScreenWidget::setCodePage(core::CodePage::ID id) {
  * selection/indicator colors, column separator and cell grid, then recalculates layout.
  */
 void Q5250ScreenWidget::applyTerminalTheme(const ui::themes::TerminalTheme &theme) {
-    // Apply color scheme
-    m_colorScheme = theme.buildColorScheme();
+    m_captureStyle = TerminalCaptureStyle(theme);
+    m_appearance = m_captureStyle.m_appearance;
 
-    // Apply background color (with brightness/saturation adjustment)
-    m_bgColor = theme.adjustColor(theme.backgroundColor);
-
-    // Background image is now rendered at the tab container level (QBackgroundImageWidget).
-    // When a background image is active, screen background is painted with reduced opacity
-    // so the image shows through.
-    m_bgOpacity = (theme.backgroundMode == ui::themes::TerminalTheme::Image)
-                      ? theme.screenBackgroundOpacity : 1.0;
-    bool transparent = (m_bgOpacity < 1.0);
+    // The tab container paints the image behind the screen's translucent background.
+    m_bgOpacity = theme.backgroundMode == ui::themes::TerminalTheme::Image
+        ? theme.screenBackgroundOpacity : 1.0;
+    const bool transparent = m_bgOpacity < 1.0;
     setAttribute(Qt::WA_TranslucentBackground, transparent);
     setAttribute(Qt::WA_OpaquePaintEvent, !transparent);
     setAutoFillBackground(false);
 
-    // Apply foreground (use green as default foreground, with brightness/saturation adjustment)
-    m_fgColor = theme.adjustColor(theme.colorGreen);
-
-    // Apply font
-    QFont newFont;
-    newFont.setFamilies({theme.fontFamily, QStringLiteral("IBM Plex Mono")});
-    newFont.setStyleHint(QFont::Monospace);
-    newFont.setPixelSize(theme.fontSize);
-    m_baseFont = newFont;
-    m_font = newFont;
-
-    // Apply cursor
     if (m_cursorWidget) {
-        m_cursorWidget->setColor(theme.adjustColor(theme.cursorColor));
-        m_cursorWidget->setCursorShape(theme.cursorShape);
+        m_cursorWidget->setColor(m_captureStyle.m_cursorColor);
+        m_cursorWidget->setCursorShape(m_captureStyle.m_cursorShape);
     }
     m_cursorBlinkRate = theme.cursorBlinkRateMs;
     if (m_blinkTimer) {
         if (m_cursorBlinkRate > 0) {
             m_blinkTimer->setInterval(m_cursorBlinkRate);
-            if (!m_blinkTimer->isActive()) {
+            if (!m_blinkTimer->isActive())
                 m_blinkTimer->start(m_cursorBlinkRate);
-            }
         } else {
             m_blinkTimer->stop();
             m_cursorBlinkState = true;
         }
     }
-
-    // Apply selection & indicator colors (with brightness/saturation adjustment)
-    m_selectionBgColor = theme.adjustColor(theme.selectionBackground);
-    m_selectionFgColor = theme.adjustColor(theme.selectionForeground);
-    m_selectionBorderColor = theme.adjustColor(theme.selectionBorder);
-    m_fieldIndicatorColor = theme.adjustColor(theme.fieldIndicatorColor);
-
-    // Apply column separator settings
-    m_colSepEnabled = theme.columnSeparatorEnabled;
-    m_colSepColor = theme.adjustColor(theme.columnSeparatorColor);
-    m_colSepStyle = theme.columnSeparatorStyle;
-
-    // Apply cell grid color
-    m_cellGridColor = theme.adjustColor(theme.cellGridColor);
-
-    // Apply grid mode
-    m_gridMode = theme.gridMode;
 
     calculateCellSize();
     updateGeometry();
@@ -341,7 +324,7 @@ void Q5250ScreenWidget::applyTerminalTheme(const ui::themes::TerminalTheme &them
  */
 void Q5250ScreenWidget::setColorScheme(const QVector<QColor> &colors) {
     if (colors.size() >= 16) {
-        m_colorScheme = colors;
+        m_appearance.colors = colors;
         update();
     }
 }
@@ -351,7 +334,7 @@ void Q5250ScreenWidget::setColorScheme(const QVector<QColor> &colors) {
  * @param color New background color.
  */
 void Q5250ScreenWidget::setBackgroundColor(const QColor &color) {
-    m_bgColor = color;
+    m_appearance.background = color;
     update();
 }
 
@@ -360,9 +343,9 @@ void Q5250ScreenWidget::setBackgroundColor(const QColor &color) {
  * @param color New foreground color.
  */
 void Q5250ScreenWidget::setForegroundColor(const QColor &color) {
-    m_fgColor = color;
+    m_appearance.foreground = color;
     if (m_cursorWidget) {
-        m_cursorWidget->setColor(m_fgColor);
+        m_cursorWidget->setColor(m_appearance.foreground);
     }
     update();
 }
@@ -376,34 +359,96 @@ QImage Q5250ScreenWidget::compositeScreenImage() {
     QImage image(size(), QImage::Format_ARGB32);
     if (image.isNull())
         return image;
-    image.fill(m_bgColor);
+    image.fill(m_appearance.background);
     render(&image);
     return image;
 }
 
+TerminalCaptureStyle Q5250ScreenWidget::currentCaptureStyle() const {
+    auto style = m_captureStyle;
+    // Direct widget configuration, such as a font or foreground override,
+    // remains visible in captures with no explicitly chosen theme.
+    style.m_appearance = m_appearance;
+    style.m_theme.cursorBlinkRateMs = m_cursorBlinkRate;
+    if (m_cursorWidget) {
+        style.m_cursorColor = m_cursorWidget->color();
+        style.m_cursorShape = m_cursorWidget->cursorShape();
+    }
+    return style;
+}
+
 QImage Q5250ScreenWidget::compositeScreenImage(QSize pixelSize) {
+    return compositeScreenImage(pixelSize, currentCaptureStyle());
+}
+
+QImage Q5250ScreenWidget::compositeScreenImage(QSize pixelSize, const TerminalCaptureStyle &style,
+                                              const TerminalCaptureFooter *footer) {
     QImage image(pixelSize, QImage::Format_ARGB32);
     if (image.isNull())
         return image;
 
-    // Use the ordinary renderer with export-size metrics. Keep the widget
-    // geometry and the interactive cursor and layout untouched.
+    if (m_matchReplaceDirty && m_matchReplace && m_matchReplace->isEnabled())
+        refreshMatchReplaceOverlay();
+
+    // Share screen drawing with the live widget. Only the synchronous paint
+    // inputs are replaced. Layout, cursor widget and blink timer are untouched.
+    const QScopedValueRollback appearance(m_appearance, style.m_appearance);
     const QScopedValueRollback font(m_font);
     const QScopedValueRollback cellSize(m_cellSize);
     const QScopedValueRollback cellWidth(m_cellWidthF);
     const QScopedValueRollback cellHeight(m_cellHeightF);
-    if (pixelSize != size())
-        calculateCellSize(pixelSize);
-    image.fill(m_bgColor);
+
+    QFont footerFont = style.m_appearance.baseFont;
+    footerFont.setPixelSize(qBound(10, pixelSize.height() / 36, 64));
+    const QFontMetrics footerMetrics(footerFont, &image);
+    const int footerHeight = footer ? footerMetrics.height() + 6 : 0;
+    const QSize screenSize(pixelSize.width(), pixelSize.height() - footerHeight);
+    if (screenSize.isEmpty())
+        return {};
+    calculateCellSize(screenSize);
+    image.fill(m_appearance.background);
     QPainter painter(&image);
-    renderScreen(painter, pixelSize);
+    renderScreen(painter, screenSize);
+
     const QPoint cursor = m_screenBuffer->cursorPosition();
-    if (m_cursorWidget && m_cursorEnabled && m_cursorBlinkState && !isViewingHistory()
+    if (m_cursorEnabled && (style.m_theme.cursorBlinkRateMs == 0 || m_cursorBlinkState) && !isViewingHistory()
         && m_screenBuffer->isCursorVisible()
         && cursor.x() >= 0 && cursor.x() < m_screenBuffer->cols()
         && cursor.y() >= 0 && cursor.y() < m_screenBuffer->rows()) {
-        m_cursorWidget->paintCursor(painter,
-            cellRect(cursor.y(), cursor.x()).translated(screenOffset(pixelSize)), 2);
+        Q5250Cursor::paintCursor(painter,
+            cellRect(cursor.y(), cursor.x()).translated(screenOffset(screenSize)),
+            2, style.m_cursorColor, style.m_cursorShape);
+    }
+    if (footer) {
+        using Theme = ui::themes::TerminalTheme;
+        const auto color = [&style](const QColor &configured, const QColor &fallback) {
+            return style.m_theme.adjustColor(Theme::resolveFooterColor(configured, fallback));
+        };
+        painter.setFont(footerFont);
+        const int right = qMax(5, pixelSize.width() - 5);
+        const int positionWidth = qMin(right - 5, footerMetrics.horizontalAdvance(footer->coordinates));
+        const int lineRight = qMax(5, right - positionWidth - 8);
+        int x = 5;
+        const int footerTop = screenSize.height();
+        const auto indicator = [&](const QString &text, const QColor &fg) {
+            if (text.isEmpty() || x >= lineRight)
+                return;
+            const QString visible = footerMetrics.elidedText(text, Qt::ElideRight, lineRight - x);
+            const int width = footerMetrics.horizontalAdvance(visible);
+            painter.setPen(fg);
+            painter.drawText(QRect(x, footerTop, width, footerHeight), Qt::AlignVCenter, visible);
+            x += width + 10;
+        };
+        const auto &theme = style.m_theme;
+        const QColor systemColor = color(theme.footerSystemNameColor, theme.colorCyan);
+        indicator(footer->systemName, systemColor);
+        indicator(footer->deviceName, systemColor);
+        indicator(footer->codePage, systemColor);
+        indicator(footer->keyboardState, color(theme.footerKbdStateColor, theme.colorYellow));
+        painter.setPen(color(theme.footerCoordinatesColor, theme.colorWhite));
+        painter.drawText(QRect(right - positionWidth, footerTop, positionWidth, footerHeight),
+                         Qt::AlignVCenter | Qt::AlignRight,
+                         footerMetrics.elidedText(footer->coordinates, Qt::ElideRight, positionWidth));
     }
     return image;
 }
@@ -560,15 +605,15 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
     QRect cellRect = this->cellRect(row, col);
 
     // Get colors based on attributes
-    QColor bgColor = m_bgColor;
-    QColor fgColor = m_fgColor;
+    QColor bgColor = m_appearance.background;
+    QColor fgColor = m_appearance.foreground;
 
     // Apply color from cell attributes
     uint8_t colorCode = cell.attributes.color;
-    if (colorCode < m_colorScheme.size() && m_colorScheme.size() > 0) {
-        fgColor = m_colorScheme[colorCode];
+    if (colorCode < m_appearance.colors.size() && m_appearance.colors.size() > 0) {
+        fgColor = m_appearance.colors[colorCode];
     } else {
-        fgColor = m_fgColor;
+        fgColor = m_appearance.foreground;
     }
 
     // Reverse video (not applied to nonDisplay marker cells - they always use default bg)
@@ -580,7 +625,7 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
     // is left unpainted so the picture shows through; a cell carrying its own
     // background, reverse video for instance, still fills, or its text would be
     // unreadable against the graphics.
-    if (!graphicsVisible || bgColor != m_bgColor)
+    if (!graphicsVisible || bgColor != m_appearance.background)
         painter.fillRect(cellRect, bgColor);
 
     // Field protection overlay
@@ -594,17 +639,17 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
 
     // Input fields overlay
     if (!isViewingHistory() && m_showInputFields && m_screenBuffer->isInField(row, col)) {
-        painter.fillRect(cellRect, m_fieldIndicatorColor);
+        painter.fillRect(cellRect, m_appearance.fieldIndicator);
     }
 
     // Selection overlay: fill with selection background and override text color
     const bool cellSelected = hasSelection() && isCellSelected(row, col);
     if (cellSelected) {
-        painter.fillRect(cellRect, m_selectionBgColor);
+        painter.fillRect(cellRect, m_appearance.selectionBackground);
         // Only override the text color when the selection FG is fully opaque;
         // a transparent selection FG (alpha 0) means "keep the original color".
-        if (m_selectionFgColor.alpha() > 0) {
-            fgColor = m_selectionFgColor;
+        if (m_appearance.selectionForeground.alpha() > 0) {
+            fgColor = m_appearance.selectionForeground;
         }
     }
 
@@ -639,23 +684,23 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
     painter.drawText(cellRect, Qt::AlignCenter, ch);
 
     // Column separator: vertical line on left edge of cell
-    if (m_colSepEnabled && cell.attributes.colSep) {
+    if (m_appearance.columnSeparatorEnabled && cell.attributes.colSep) {
         // DPI-aware pen width so separators remain visible on high-DPI
         qreal penW = qMax(1.0, devicePixelRatioF());
         QPen colSepPen;
-        switch (m_colSepStyle) {
+        switch (m_appearance.columnSeparatorStyle) {
         case ui::themes::TerminalTheme::Dotted:
-            colSepPen = QPen(m_colSepColor, penW, Qt::DotLine);
+            colSepPen = QPen(m_appearance.columnSeparatorColor, penW, Qt::DotLine);
             break;
         case ui::themes::TerminalTheme::Dimmed: {
-            QColor dimmed = m_colSepColor;
+            QColor dimmed = m_appearance.columnSeparatorColor;
             dimmed.setAlpha(dimmed.alpha() / 2);
             colSepPen = QPen(dimmed, penW, Qt::SolidLine);
             break;
         }
         case ui::themes::TerminalTheme::Solid:
         default:
-            colSepPen = QPen(m_colSepColor, penW, Qt::SolidLine);
+            colSepPen = QPen(m_appearance.columnSeparatorColor, penW, Qt::SolidLine);
             break;
         }
         painter.setPen(colSepPen);
@@ -668,10 +713,10 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
  * Falls back to the default foreground color when out of range.
  */
 QColor Q5250ScreenWidget::getColorForCode(uint8_t colorCode) const {
-    if (colorCode < m_colorScheme.size()) {
-        return m_colorScheme[colorCode];
+    if (colorCode < m_appearance.colors.size()) {
+        return m_appearance.colors[colorCode];
     }
-    return m_fgColor;
+    return m_appearance.foreground;
 }
 
 /**
@@ -684,7 +729,7 @@ QPoint Q5250ScreenWidget::screenOffset(QSize pixelSize) const {
     }
 
     // In Wide mode the grid fills the widget - no offset needed
-    if (m_gridMode == ui::themes::TerminalTheme::Wide) {
+    if (m_appearance.gridMode == ui::themes::TerminalTheme::Wide) {
         return QPoint(0, 0);
     }
 
@@ -763,7 +808,7 @@ void Q5250ScreenWidget::renderCursorRules(QPainter &painter) {
     // Horizontal line on the bottom edge of the cursor cell, spanning full screen width
     const int hy = cell.bottom();
 
-    QPen pen(m_colorScheme[10]);
+    QPen pen(m_appearance.colors[10]);
     pen.setStyle(Qt::DashLine);
     pen.setWidth(1);
     painter.save();
@@ -793,7 +838,7 @@ void Q5250ScreenWidget::renderCellGrid(QPainter &painter) {
     int screenWidth = qRound(m_cellWidthF * cols);
     int screenHeight = qRound(m_cellHeightF * rows);
 
-    QPen pen(m_cellGridColor);
+    QPen pen(m_appearance.cellGridColor);
     pen.setWidth(1);
     painter.save();
     painter.setPen(pen);

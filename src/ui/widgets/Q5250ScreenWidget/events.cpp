@@ -96,11 +96,11 @@ void Q5250ScreenWidget::paintEvent(QPaintEvent *event) {
 
     // Fill background color (with opacity for background image transparency)
     if (m_bgOpacity < 1.0) {
-        QColor bg = m_bgColor;
+        QColor bg = m_appearance.background;
         bg.setAlphaF(m_bgOpacity);
         painter.fillRect(rect(), bg);
     } else {
-        painter.fillRect(rect(), m_bgColor);
+        painter.fillRect(rect(), m_appearance.background);
     }
 
     // Render screen content

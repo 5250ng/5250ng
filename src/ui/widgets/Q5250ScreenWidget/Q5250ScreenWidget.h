@@ -46,6 +46,45 @@ enum class KeyboardState : uint8_t {
     SystemRequest   // System request state; keyboard unlocked for SysReq message entry
 };
 
+struct TerminalCaptureFooter {
+    QString systemName;
+    QString deviceName;
+    QString codePage;
+    QString keyboardState;
+    QString coordinates;
+};
+
+// Immutable snapshot of the appearance used for one image or video.
+class TerminalCaptureStyle {
+  public:
+    explicit TerminalCaptureStyle(const ui::themes::TerminalTheme &theme);
+
+  private:
+    friend class Q5250ScreenWidget;
+    using Theme = ui::themes::TerminalTheme;
+
+    struct ScreenAppearance {
+        QFont baseFont{"Courier"};
+        QColor background{Qt::black};
+        QColor foreground{Qt::green};
+        QVector<QColor> colors;
+        QColor selectionBackground{255, 255, 0, 64};
+        QColor selectionForeground{255, 255, 255};
+        QColor selectionBorder{255, 255, 0};
+        QColor fieldIndicator{0, 128, 255, 64};
+        bool columnSeparatorEnabled = true;
+        QColor columnSeparatorColor{128, 128, 128};
+        Theme::ColSepStyle columnSeparatorStyle = Theme::Solid;
+        QColor cellGridColor{255, 255, 255, 40};
+        Theme::GridMode gridMode = Theme::Packed;
+    };
+
+    Theme m_theme;
+    ScreenAppearance m_appearance;
+    QColor m_cursorColor;
+    Theme::CursorShape m_cursorShape = Theme::Block;
+};
+
 // Custom QWidget for TN5250 display rendering
 class Q5250ScreenWidget : public QWidget {
     Q_OBJECT
@@ -120,6 +159,9 @@ class Q5250ScreenWidget : public QWidget {
     // Screen Copy: nothing host-side can serialise the graphics plane.
     QImage compositeScreenImage();
     QImage compositeScreenImage(QSize pixelSize);
+    QImage compositeScreenImage(QSize pixelSize, const TerminalCaptureStyle &style,
+                                const TerminalCaptureFooter *footer = nullptr);
+    TerminalCaptureStyle currentCaptureStyle() const;
     // Saves compositeScreenImage() to `path`, format taken from the suffix.
     bool exportCompositeScreen(const QString &path);
     const QImage &gddmGraphicsPlane() const { return m_gddmGraphicsPlane; }
@@ -141,12 +183,12 @@ class Q5250ScreenWidget : public QWidget {
 
     // Grid layout mode
     void setGridMode(ui::themes::TerminalTheme::GridMode mode);
-    ui::themes::TerminalTheme::GridMode gridMode() const { return m_gridMode; }
+    ui::themes::TerminalTheme::GridMode gridMode() const { return m_appearance.gridMode; }
 
     // Color scheme
     void setColorScheme(const QVector<QColor> &colors);
-    QColor backgroundColor() const { return m_bgColor; }
-    QColor foregroundColor() const { return m_fgColor; }
+    QColor backgroundColor() const { return m_appearance.background; }
+    QColor foregroundColor() const { return m_appearance.foreground; }
     void setBackgroundColor(const QColor &color);
     void setForegroundColor(const QColor &color);
 
@@ -324,7 +366,7 @@ class Q5250ScreenWidget : public QWidget {
     void overrideCellWidth(qreal w);
     void overrideCellHeight(qreal h);
     QFont scaledFont() const { return m_font; }
-    QFont baseFont() const { return m_baseFont; }
+    QFont baseFont() const { return m_appearance.baseFont; }
   private:
     QPoint cellPosition(int row, int col) const;
     QRect cellRect(int row, int col) const;
@@ -395,31 +437,17 @@ class Q5250ScreenWidget : public QWidget {
 
     ScreenBuffer *m_screenBuffer;
     core::KeyboardEncoder *m_encoder;
-    QFont m_baseFont; // Base font set by user
+    TerminalCaptureStyle::ScreenAppearance m_appearance;
+    TerminalCaptureStyle m_captureStyle{ui::themes::TerminalTheme{}};
     QFont m_font;     // Scaled font for rendering
     QSize m_cellSize;
     qreal m_cellWidthF = 8.0;  // Precise cell width for sub-pixel positioning
     qreal m_cellHeightF = 16.0; // Precise cell height for sub-pixel positioning
-    QColor m_bgColor;
-    QColor m_fgColor;
-    QVector<QColor> m_colorScheme;
     QPoint m_cursorPos;
     Q5250Cursor *m_cursorWidget = nullptr;
 
     // Background opacity (< 1 when background image is active at tab level)
     double m_bgOpacity = 1.0;
-
-    // Selection & indicator colors (from theme)
-    QColor m_selectionBgColor = QColor(255, 255, 0, 64);
-    QColor m_selectionFgColor = QColor(255, 255, 255);
-    QColor m_selectionBorderColor = QColor(255, 255, 0);
-    QColor m_fieldIndicatorColor = QColor(0, 128, 255, 64);
-
-    // Column separator (from theme)
-    bool m_colSepEnabled = true;
-    QColor m_colSepColor = QColor(128, 128, 128);
-    ui::themes::TerminalTheme::ColSepStyle m_colSepStyle =
-        ui::themes::TerminalTheme::Solid;
 
     // Cursor blinking
     QTimer *m_blinkTimer;
@@ -427,9 +455,6 @@ class Q5250ScreenWidget : public QWidget {
     bool m_cursorBlinkState;
     bool m_blinkTextState = true;
     bool m_cursorEnabled = true;
-
-    // Grid layout mode
-    ui::themes::TerminalTheme::GridMode m_gridMode = ui::themes::TerminalTheme::Packed;
 
     // 27×132 mode support
     bool m_extendedMode;
@@ -449,7 +474,6 @@ class Q5250ScreenWidget : public QWidget {
     bool m_showFieldProtection;
     bool m_showInputFields;
     bool m_showCellGrid = false;
-    QColor m_cellGridColor = QColor(255, 255, 255, 40);
     QImage m_gddmGraphicsPlane;
     bool m_gddmGraphicsVisible = false;
     qreal m_gddmGraphicsOpacity = 1.0;

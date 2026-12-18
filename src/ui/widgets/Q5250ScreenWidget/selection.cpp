@@ -56,7 +56,7 @@ void Q5250ScreenWidget::renderSelectionBorder(QPainter &painter) {
         QRect(topLeftCell.topLeft(), bottomRightCell.bottomRight());
 
     // Draw themed border around the entire selection
-    QPen borderPen(m_selectionBorderColor, 2);
+    QPen borderPen(m_appearance.selectionBorder, 2);
     painter.setPen(borderPen);
     painter.setBrush(Qt::NoBrush);
     painter.drawRect(selectionRect.adjusted(1, 1, -1, -1)); // Slightly inset

@@ -590,6 +590,7 @@ if(BUILD_TESTS)
     add_tn5250_test(test_screen_buffer tests/unit/test_screen_buffer.cpp)
     add_tn5250_test(test_screen_history_snapshots tests/unit/test_screen_history_snapshots.cpp)
     add_tn5250_test(test_history_view tests/unit/test_history_view.cpp)
+    add_tn5250_test(test_themed_capture tests/unit/test_themed_capture.cpp)
     add_tn5250_test(test_history_json tests/unit/test_history_json.cpp)
 
     add_tn5250_test(test_system_name tests/unit/test_system_name.cpp)
