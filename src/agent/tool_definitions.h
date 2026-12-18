@@ -682,6 +682,16 @@ inline QJsonObject toolThemeRemoveImageSchema() {
     return themeSessionToolSchema();
 }
 
+inline const QString kToolThemeSetCrt = QStringLiteral("theme_crt_set");
+inline const QString kToolThemeSetCrtDescription = QStringLiteral(
+    "Enable the CRT effect for one session and optionally adjust its settings.");
+
+inline QJsonObject toolThemeSetCrtSchema() {
+    return themeSessionToolSchema({
+        {"scanline_intensity", themeFractionSchema()}, {"glow_radius", themeFractionSchema()},
+        {"curvature", themeFractionSchema()}, {"phosphor_bloom", themeFractionSchema()}});
+}
+
 inline const QString kToolGetTheme = QStringLiteral("get_theme");
 inline const QString kToolGetThemeDescription = QStringLiteral(
     "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "
