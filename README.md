@@ -384,6 +384,16 @@ leaves the tab connecting in the background. Use `list_sessions` to follow
 its state and `close_session` to close the tab. Choosing **Disconnect**
 in the app ends the wait with a `disconnected` outcome.
 
+### Capture and theme tools
+
+Use `list_themes` to discover terminal themes and the application default. Include `session_id` to see which theme, background and CRT settings a session currently uses. `get_theme` accepts an installed theme ID and returns its resolved settings without embedding the background image.
+
+- Use the optional `theme` ID with `screenshot` and `start_video_recording` to choose a capture theme. A recording keeps its starting appearance, and `video_recording_status` reports its theme ID.
+- Use `theme_background_set_image`, `theme_background_set_color`, `theme_background_remove`, `theme_crt_set`, and `theme_crt_remove` to customize one session. These settings apply over the selected capture theme.
+- Use `theme_set_from_file` to apply a portable theme to a session, or `theme_import` to install one in the library. `theme_reset_session` returns the session to its profile theme.
+- Use `theme_export` with an installed theme ID or a session ID to save a portable theme with its background image.
+- Use `render_pcap_to_video` with `pcap_path`, `path`, and `format` to create a video from a saved capture. Optional arguments include `theme`, `width`, `height`, `stream` (starting at 1), and `max_idle_seconds`. Cancel an in-flight render with the MCP `notifications/cancelled` notification.
+
 ### Run without a display
 
 ```sh
