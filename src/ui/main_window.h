@@ -89,8 +89,11 @@ class MainWindow : public MainWindowBase {
     Q_OBJECT
 
   public:
-    MainWindow(QWidget *parent = nullptr);
+    MainWindow(QWidget *parent = nullptr, bool headless = false);
     ~MainWindow();
+
+    QString startHeadlessMcp(quint16 port);
+    QByteArray mcpBearerToken() const;
 
     // Auto-connect on startup
     void autoConnect(const session::SessionConfig &config);
@@ -383,6 +386,7 @@ class MainWindow : public MainWindowBase {
     bool m_connected;
     qreal m_gddmCanvasOpacity = 1.0;
     mcp::McpServer *m_mcpServer = nullptr;
+    const bool m_headless;
     QTimer m_resizeLogTimer;            // Debounce resize logging
 
     void updateCursorCoordinates();     // Update cursor position display

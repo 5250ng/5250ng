@@ -1445,6 +1445,14 @@ if(BUILD_TESTS)
         add_cli_error_test(positional "Unexpected argument: extra" extra)
     endif()
 
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME test_headless_mcp
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_headless_mcp.py"
+                    "$<TARGET_FILE:5250ng>")
+        set_tests_properties(test_headless_mcp PROPERTIES TIMEOUT 55)
+    endif()
+
     message(STATUS "Testing enabled - unit and integration tests configured")
 endif()
 

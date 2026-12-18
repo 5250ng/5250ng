@@ -366,6 +366,18 @@ leaves the tab connecting in the background. Use `list_sessions` to follow
 its state and `close_session` to close the tab. Choosing **Disconnect**
 in the app ends the wait with a `disconnected` outcome.
 
+### Run without a display
+
+```sh
+5250ng --headless --enable-mcp-server --mcp-server-port 9250
+```
+
+The application prints its local MCP endpoint and authentication instructions to stdout. Set `MCP_5250NG_TOKEN` to supply a bearer token. Otherwise keep the generated token printed on startup private.
+
+To open a session on startup, add `--host`, `-s`, `-f`, or `--replay-pcap`. Use `list_sessions` to find its session ID. Headless `login` requires a password argument or saved credentials. Use the authenticated `quit` tool for a clean shutdown.
+
+The MCP `screenshot` tool renders at 1280 × 720 by default. Set `width` and `height` in pixels for a different size, from 320 × 200 to 7680 × 4320. `start_video_recording` accepts the same dimensions and uses 1280 × 720 by default in headless mode. The PCAP tools use the same commands in both modes.
+
 To sign an MCP session on without handing the IBM i password to the agent, call `login` with only `username`: 5250ng asks you for the password in a masked dialog and types it into the sign-on screen itself, so the password never appears in the MCP client's tool calls or results.
 
 For unattended use, tick **Allow MCP clients to open this session** on a saved session that stores a username and password. MCP clients can then find it with `list_saved_sessions` and open it with `create_session` and `profile`; its saved credentials are used for encrypted sign-on, or by `login` without a username and password, and are never returned to the client.

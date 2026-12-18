@@ -63,6 +63,8 @@ void MainWindow::updateRecordingIndicator(Session *session) {
 void MainWindow::showRecordingError(const QString &title, const QString &path, const QString &error) {
     const QString message = tr("Could not save the recording:\n%1\n\n%2").arg(path, error);
     logger::Logger::instance()->error(message);
+    if (m_headless)
+        return;
     auto *warning = new QMessageBox(QMessageBox::Warning, title, message, QMessageBox::Ok, this);
     warning->setTextFormat(Qt::PlainText);
     warning->setAttribute(Qt::WA_DeleteOnClose);
@@ -113,7 +115,12 @@ QJsonObject MainWindow::runVideoTool(Session *session, const QString &name, cons
         return {{"error", "Invalid format. Choose mp4 or webm."}};
     const Format format = formatName == "mp4" ? Format::Mp4 : Format::WebM;
     auto *display = session->displayWidget;
-    const QSize frameSize = display->size().expandedTo(QSize(320, 200)).boundedTo(QSize(7680, 4320));
+    const QSize available = display->size().expandedTo(QSize(320, 200)).boundedTo(QSize(7680, 4320));
+    const QSize defaults = m_headless ? agent::kDefaultTerminalCaptureSize
+                                     : QSize(available.width() & ~1, available.height() & ~1);
+    const QSize frameSize = agent::terminalCaptureSize(args, defaults);
+    if (!frameSize.isValid())
+        return {{"error", "Width must be an integer from 320 to 7680 and height from 200 to 4320."}};
     const auto result = recorder->start(args.value("path").toString(), format, frameSize,
                                        [this, session, frameSize] { return renderVideoFrame(session, frameSize); });
     updateRecordingIndicator(session);

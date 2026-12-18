@@ -37,7 +37,6 @@
 #include <QSaveFile>
 #include <QFileInfo>
 #include <QJsonDocument>
-#include <QPixmap>
 #include <QPointer>
 #include <QSet>
 #include <QTimer>
@@ -72,6 +71,19 @@ QList<session::SessionConfig> McpToolHandler::mcpAllowedSavedSessions() const {
             allowed.append(config);
     }
     return allowed;
+}
+
+void McpToolHandler::openSession(const QString &sessionId, const session::SessionConfig &config,
+                                 bool reuseCredentials) {
+    McpSessionInfo info;
+    info.sessionId = sessionId;
+    info.hostname = config.isReplay() ? config.name() : config.hostname();
+    info.port = config.port();
+    info.useTLS = config.useTLS();
+    m_registry->addSession(info);
+    if (reuseCredentials && !config.password().isEmpty())
+        m_savedCredentials.insert(sessionId, {config.username(), config.password()});
+    emit createSessionRequested(sessionId, config);
 }
 
 void McpToolHandler::onSessionCreated(const QString &sessionId,
@@ -180,6 +192,11 @@ QJsonArray McpToolHandler::listTools() const {
         arr.append(tool);
     }
 
+    if (m_headless) {
+        arr.append(QJsonObject{{"name", agent::kToolQuit}, {"description", agent::kToolQuitDescription},
+                               {"inputSchema", agent::toolQuitSchema()}});
+    }
+
     // Add agent tools, injecting session_id for session-aware ones
     for (const auto &t : agentTools) {
         QJsonObject schema = t.schemaFn();
@@ -231,6 +248,11 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
         (name != agent::kToolCloseSession || *busy != BusyOperation::Script)) {
         MCP_LOG(QString("Rejected call to '%1' — session %2 is busy").arg(name, sessionId));
         return makeResult("Session is busy processing another tool call. Try again.", true);
+    }
+
+    if (name == agent::kToolQuit && m_headless) {
+        emit quitRequested();
+        return makeResult("Headless 5250ng is shutting down.");
     }
 
     // Session lifecycle
@@ -382,16 +404,7 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, const R
     const QString sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
     const auto startSession = [this, sessionId, config, savedProfile = !profile.isEmpty()] {
-        McpSessionInfo info;
-        info.sessionId = sessionId;
-        info.hostname = config.hostname();
-        info.port = config.port();
-        info.useTLS = config.useTLS();
-        m_registry->addSession(info);
-        // Keep a saved session's credentials for login in-process.
-        if (savedProfile && !config.password().isEmpty())
-            m_savedCredentials.insert(sessionId, {config.username(), config.password()});
-        emit createSessionRequested(sessionId, config);
+        openSession(sessionId, config, savedProfile);
     };
 
     if (waitSeconds > 0) {
@@ -782,22 +795,25 @@ QJsonObject McpToolHandler::handleScreenshot(const QJsonObject &args) {
 
     MCP_LOG(QString("Taking screenshot to: %1").arg(path));
 
-    QPixmap pixmap = widget->grab();
-    if (pixmap.isNull()) {
-        MCP_ERROR("Screenshot capture returned null pixmap");
+    const QSize size = agent::terminalCaptureSize(args);
+    if (!size.isValid())
+        return makeResult("Width must be an integer from 320 to 7680 and height from 200 to 4320.", true);
+    const QImage image = widget->compositeScreenImage(size);
+    if (image.isNull()) {
+        MCP_ERROR("Screenshot capture returned a null image");
         return makeResult("Failed to capture screenshot.", true);
     }
 
     QFileInfo fi(path);
     QDir().mkpath(fi.absolutePath());
 
-    if (!pixmap.save(path, "PNG")) {
+    if (!image.save(path, "PNG")) {
         MCP_ERROR(QString("Failed to save screenshot to: %1").arg(path));
         return makeResult("Failed to save screenshot to: " + path, true);
     }
 
     MCP_LOG(QString("Screenshot saved: %1 (%2x%3)")
-                .arg(fi.absoluteFilePath()).arg(pixmap.width()).arg(pixmap.height()));
+                .arg(fi.absoluteFilePath()).arg(image.width()).arg(image.height()));
     return makeResult("Screenshot saved: " + fi.absoluteFilePath());
 }
 
@@ -1248,7 +1264,8 @@ QJsonObject McpToolHandler::handleLogin(const QJsonObject &args, const Request &
         password = args.value("password").toString();
     } else {
         if (!m_passwordPrompt)
-            return makeResult("No password provided and no password prompt is available.", true);
+            return makeResult(m_headless ? "Headless login needs a password or saved credentials."
+                                         : "No password provided and no password prompt is available.", true);
         QString sessionId = args.value("session_id").toString();
         QPointer<ui::widgets::Q5250ScreenWidget> widgetGuard = widget;
         // The prompt runs a nested event loop: reject other calls to this

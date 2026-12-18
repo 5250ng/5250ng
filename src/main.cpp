@@ -39,6 +39,7 @@
 #include <QTimer>
 
 #include <cstdio>
+#include <cstring>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -46,13 +47,17 @@
 // On Windows GUI apps (WinMain), stdout/stderr are not connected to any
 // console.  If launched from cmd.exe or PowerShell, attach to the parent
 // console so qDebug/qInfo output is visible.  Otherwise allocate a new one.
-static void attachWindowsConsole() {
+static void attachWindowsConsole(bool allocate = true) {
 #ifdef Q_OS_WIN
-    if (AttachConsole(ATTACH_PARENT_PROCESS) || AllocConsole()) {
+    if (AttachConsole(ATTACH_PARENT_PROCESS) || (allocate && AllocConsole())) {
         FILE *f = nullptr;
-        freopen_s(&f, "CONOUT$", "w", stdout);
-        freopen_s(&f, "CONOUT$", "w", stderr);
+        if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_CHAR)
+            freopen_s(&f, "CONOUT$", "w", stdout);
+        if (GetFileType(GetStdHandle(STD_ERROR_HANDLE)) == FILE_TYPE_CHAR)
+            freopen_s(&f, "CONOUT$", "w", stderr);
     }
+#else
+    Q_UNUSED(allocate);
 #endif
 }
 
@@ -65,7 +70,7 @@ static int commandLineError(const QString &message) {
 #ifdef Q_OS_WIN
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
     if (err == nullptr || err == INVALID_HANDLE_VALUE)
-        attachWindowsConsole();
+        attachWindowsConsole(false);
 #endif
     std::fprintf(stderr, "5250ng: %s\n", qPrintable(message));
     std::fflush(stderr);
@@ -73,7 +78,32 @@ static int commandLineError(const QString &message) {
 }
 
 int main(int argc, char *argv[]) {
+    bool headless = false;
+    bool platformOverride = false;
+    // Qt selects its platform before QCommandLineParser processes the app's
+    // options. Detect the documented switch before constructing QApplication.
+    for (int i = 1; i < argc && std::strcmp(argv[i], "--") != 0; ++i) {
+        const QByteArrayView arg(argv[i]);
+        headless |= arg == "--headless";
+        platformOverride |= arg == "-platform" || arg == "--platform"
+            || arg.startsWith("-platform=") || arg.startsWith("--platform=");
+        if (arg == "--host" || arg == "-H" || arg == "--port" || arg == "-p"
+            || arg == "--load-session-from-name" || arg == "-s"
+            || arg == "--load-session-from-file" || arg == "-f"
+            || arg == "--replay-pcap" || arg == "--mcp-server-port")
+            ++i;
+    }
+    if (headless) {
+        attachWindowsConsole(false);
+        if (platformOverride)
+            return commandLineError("--headless selects the Qt platform automatically");
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        qputenv("QT_QPA_OFFSCREEN_NO_GLX", "1");
+    }
+
     QApplication app(argc, argv);
+    if (headless)
+        app.setQuitOnLastWindowClosed(false);
 
     // Force Fusion style for cross-platform visual consistency
     app.setStyle(QStyleFactory::create("Fusion"));
@@ -124,6 +154,8 @@ int main(int argc, char *argv[]) {
     // MCP server options
     QCommandLineOption mcpEnableOption(QStringList() << "enable-mcp-server", "Enable the MCP server on startup");
     parser.addOption(mcpEnableOption);
+    QCommandLineOption headlessOption("headless", "Run without windows, controlled by the MCP server");
+    parser.addOption(headlessOption);
     QCommandLineOption mcpPortOption(QStringList() << "mcp-server-port", "MCP server port (default: 9250)", "port");
     parser.addOption(mcpPortOption);
 
@@ -132,7 +164,7 @@ int main(int argc, char *argv[]) {
     // Set debug level if requested on the command line or turned on from
     // Help > Enable Debug Logging in a previous run
     if (parser.isSet(debugOption)) {
-        attachWindowsConsole();
+        attachWindowsConsole(!headless);
     }
     if (parser.isSet(debugOption)
         || QSettings().value(logger::kDebugLoggingSettingKey, false).toBool()) {
@@ -151,6 +183,8 @@ int main(int argc, char *argv[]) {
         if (parser.isSet(tlsOption))
             return commandLineError("--tls requires --host");
     }
+    if (parser.isSet(headlessOption) && !parser.isSet(mcpEnableOption))
+        return commandLineError("--headless requires --enable-mcp-server");
     if (parser.isSet(mcpPortOption) && !parser.isSet(mcpEnableOption))
         return commandLineError("--mcp-server-port requires --enable-mcp-server");
 
@@ -276,8 +310,22 @@ int main(int argc, char *argv[]) {
     // Load user keyboard mapping (falls back to defaults when none saved).
     core::KeyboardMapping::instance().load();
 
-    MainWindow win;
-    win.show();
+    MainWindow win(nullptr, headless);
+    if (headless) {
+        const auto port = agent::AgentConfig::instance().mcpServerPort();
+        const QString error = win.startHeadlessMcp(port);
+        if (!error.isEmpty())
+            return commandLineError(error);
+        const QByteArray token = win.mcpBearerToken();
+        std::fprintf(stdout, "MCP endpoint: http://localhost:%u/mcp\n", static_cast<unsigned>(port));
+        if (token == qgetenv("MCP_5250NG_TOKEN"))
+            std::fprintf(stdout, "Authenticate with the MCP_5250NG_TOKEN environment value as a bearer token.\n");
+        else
+            std::fprintf(stdout, "Authorization: Bearer %s\n", token.constData());
+        std::fflush(stdout);
+    } else {
+        win.show();
+    }
 
     // Auto-connect if host was provided
     if (autoConnect) {

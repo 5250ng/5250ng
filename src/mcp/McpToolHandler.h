@@ -79,6 +79,9 @@ class McpToolHandler : public QObject {
     QJsonObject makeResult(const QString &text, bool isError = false) const;
 
     /// Called by McpServer when MainWindow has created the session tab.
+    void openSession(const QString &sessionId, const session::SessionConfig &config, bool reuseCredentials);
+    void setHeadless(bool enabled) { m_headless = enabled; }
+
     void onSessionCreated(const QString &sessionId,
                           ui::widgets::Q5250ScreenWidget *widget);
 
@@ -102,6 +105,7 @@ class McpToolHandler : public QObject {
   signals:
     void createSessionRequested(const QString &sessionId, const session::SessionConfig &config);
     void closeSessionRequested(const QString &sessionId);
+    void quitRequested();
 
   private:
     /// Look up session widget. Returns nullptr and sets error result if invalid.
@@ -153,6 +157,7 @@ class McpToolHandler : public QObject {
     /// Read screen text from a specific widget (thread-safe).
     QString readScreenText(ui::widgets::Q5250ScreenWidget *widget);
 
+    bool m_headless = false;
     McpSessionRegistry *m_registry;
     PasswordPrompt m_passwordPrompt;
     SavedSessionsProvider m_savedSessionsProvider;

@@ -687,9 +687,12 @@ void MainWindow::runStartupScript(Session *s) {
         QStringList msgs;
         for (const auto &err : parseResult.errors)
             msgs << QString("Line %1: %2").arg(err.line).arg(err.message);
-        qt_ui_style::StyledMessageBox::warning(this, "Startup Script",
-            QString("The startup script '%1' was not run because it contains errors:\n\n%2")
-                .arg(s->config.startupScriptName(), msgs.join("\n")));
+        const QString error = QString("The startup script '%1' was not run because it contains errors:\n\n%2")
+            .arg(s->config.startupScriptName(), msgs.join("\n"));
+        if (m_headless)
+            LOG_WARNING(error);
+        else
+            qt_ui_style::StyledMessageBox::warning(this, "Startup Script", error);
         return;
     }
 
@@ -807,8 +810,11 @@ void MainWindow::runStartupScript(Session *s) {
 
     *connError = connect(s->scriptExecutor, &core::scripting::ScriptExecutor::executionError, this,
         [this](int line, const QString &msg) {
-            qt_ui_style::StyledMessageBox::information(this, "Script Error",
-                QString("Line %1: %2").arg(line).arg(msg));
+            const QString error = QString("Line %1: %2").arg(line).arg(msg);
+            if (m_headless)
+                LOG_WARNING(error);
+            else
+                qt_ui_style::StyledMessageBox::information(this, "Script Error", error);
         });
 
     // LOG lines go to this session's log, not to whichever tab is shown
@@ -821,6 +827,14 @@ void MainWindow::runStartupScript(Session *s) {
 
     *connPause = connect(s->scriptExecutor, &core::scripting::ScriptExecutor::pauseRequested, this,
         [this, execGuard]() {
+            if (m_headless) {
+                if (execGuard)
+                    QMetaObject::invokeMethod(execGuard.data(), [execGuard] {
+                        if (execGuard)
+                            execGuard->resumeAfterPause();
+                    }, Qt::QueuedConnection);
+                return;
+            }
             qt_ui_style::StyledMessageBox::information(this, "Script Paused",
                 "Script execution paused.\nClick OK to continue.");
             if (!execGuard.isNull()) execGuard->resumeAfterPause();
@@ -830,6 +844,14 @@ void MainWindow::runStartupScript(Session *s) {
         [this, execGuard](const QStringList &labels, const QStringList &varNames,
                           const QList<bool> &masked) {
             if (execGuard.isNull()) return;
+            if (m_headless) {
+                LOG_WARNING("Startup script stopped because interactive INPUT is unavailable in headless mode.");
+                QMetaObject::invokeMethod(execGuard.data(), [execGuard] {
+                    if (execGuard)
+                        execGuard->stop();
+                }, Qt::QueuedConnection);
+                return;
+            }
 
             QStringList values;
             if (ui::dialogs::ScriptInputDialog::ask(labels, masked, &values, this))

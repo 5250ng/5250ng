@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "McpServer.h"
+#include <QCoreApplication>
 #include "McpHttpParser.h"
 #include "mcp_request_guard.h"
 #include "agent/tool_definitions.h"
@@ -138,6 +139,9 @@ McpServer::McpServer(QObject *parent)
             this, &McpServer::createSessionRequested);
     connect(m_toolHandler, &McpToolHandler::closeSessionRequested,
             this, &McpServer::closeSessionRequested);
+    connect(m_toolHandler, &McpToolHandler::quitRequested, this, [] {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), &QCoreApplication::quit, Qt::QueuedConnection);
+    });
 }
 
 void McpServer::onSessionCreated(const QString &sessionId,
@@ -159,6 +163,14 @@ void McpServer::updateSessionStatus(const QString &sessionId, McpConnectionState
 
 void McpServer::setPasswordPrompt(McpToolHandler::PasswordPrompt prompt) {
     m_toolHandler->setPasswordPrompt(std::move(prompt));
+}
+
+void McpServer::setHeadless(bool enabled) {
+    m_toolHandler->setHeadless(enabled);
+}
+
+void McpServer::openSession(const session::SessionConfig &config) {
+    m_toolHandler->openSession(QUuid::createUuid().toString(QUuid::WithoutBraces), config, true);
 }
 
 bool McpServer::start(quint16 port) {

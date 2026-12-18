@@ -20,6 +20,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSize>
 #include <QList>
 #include <QString>
 
@@ -523,12 +524,28 @@ inline QJsonObject toolListSavedSessionsSchema() {
     return schema;
 }
 
+inline const QSize kDefaultTerminalCaptureSize(1280, 720);
+
+inline QSize terminalCaptureSize(const QJsonObject &args, QSize defaults = kDefaultTerminalCaptureSize) {
+    const auto width = args.value("width");
+    const auto height = args.value("height");
+    const int w = width.isUndefined() ? defaults.width() : width.toInt(-1);
+    const int h = height.isUndefined() ? defaults.height() : height.toInt(-1);
+    return w >= 320 && w <= 7680 && h >= 200 && h <= 4320 ? QSize(w, h) : QSize();
+}
+
+inline QJsonObject terminalCaptureDimensions(QJsonObject properties) {
+    properties["width"] = QJsonObject{{"type", "integer"}, {"minimum", 320}, {"maximum", 7680}};
+    properties["height"] = QJsonObject{{"type", "integer"}, {"minimum", 200}, {"maximum", 4320}};
+    return properties;
+}
+
 // screenshot — capture terminal screen as PNG
 inline const QString kToolScreenshot = QStringLiteral("screenshot");
 
 inline const QString kToolScreenshotDescription = QStringLiteral(
     "Capture the terminal screen of a session as a PNG image. "
-    "Saves the screenshot to the specified file path. "
+    "Saves the screenshot to the specified file path. Default resolution is 1280 by 720 pixels. "
     "Useful for generating visual reports.");
 
 inline QJsonObject toolScreenshotSchema() {
@@ -546,7 +563,7 @@ inline QJsonObject toolScreenshotSchema() {
 
     QJsonObject schema;
     schema["type"] = "object";
-    schema["properties"] = properties;
+    schema["properties"] = terminalCaptureDimensions(properties);
     schema["required"] = QJsonArray{"session_id", "path"};
     return schema;
 }
@@ -601,10 +618,17 @@ inline bool isStartRecordingTool(const QString &name) {
 inline QJsonObject toolStartVideoSchema() {
     auto schema = toolStartPcapSchema();
     schema["required"] = QJsonArray{"path", "format"};
-    schema["properties"] = QJsonObject{
+    schema["properties"] = terminalCaptureDimensions({
         {"path", QJsonObject{{"type", "string"}, {"description", "Path where the video will be saved"}}},
-        {"format", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mp4", "webm"}}}}};
+        {"format", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mp4", "webm"}}}}});
     return schema;
+}
+
+inline const QString kToolQuit = QStringLiteral("quit");
+inline const QString kToolQuitDescription = QStringLiteral("Stop the headless 5250ng process.");
+
+inline QJsonObject toolQuitSchema() {
+    return {{"type", "object"}, {"properties", QJsonObject{}}};
 }
 
 // set_debug_logging — turn application debug logging on or off

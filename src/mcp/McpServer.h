@@ -74,6 +74,8 @@ class McpServer : public QObject {
 
     /// Installs the GUI prompt login uses when the client omits the password.
     void setPasswordPrompt(McpToolHandler::PasswordPrompt prompt);
+    void setHeadless(bool enabled);
+    void openSession(const session::SessionConfig &config);
 
   signals:
     void started(quint16 port);
