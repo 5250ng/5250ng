@@ -55,7 +55,8 @@ VideoRecorder::~VideoRecorder() {
     stop();
 }
 
-QJsonObject VideoRecorder::start(const QString &path, Format format, QSize size, RenderFrame render) {
+QJsonObject VideoRecorder::start(const QString &path, Format format, QSize size, RenderFrame render,
+                                 const QString &themeId) {
     if (active())
         return {{"error", "This session is already recording to video."}};
     if (path.trimmed().isEmpty())
@@ -76,6 +77,7 @@ QJsonObject VideoRecorder::start(const QString &path, Format format, QSize size,
     m_frames = m_durationMs = 0;
     m_stopping = false;
     m_size = size;
+    m_themeId = themeId;
 
     QStringList args{"-hide_banner", "-loglevel", "error", "-nostats", "-nostdin", "-y",
         "-f", "rawvideo", "-pixel_format", "rgba",
@@ -234,7 +236,7 @@ void VideoRecorder::cleanup() {
 QJsonObject VideoRecorder::status() const {
     QJsonObject result{{"recording", active()}, {"path", m_path}, {"frames", m_frames},
                        {"duration_ms", active() && !m_stopping ? m_elapsed.elapsed() : m_durationMs},
-                       {"width", m_size.width()}, {"height", m_size.height()}};
+                       {"width", m_size.width()}, {"height", m_size.height()}, {"theme", m_themeId}};
     if (!m_error.isEmpty())
         result["last_error"] = m_error;
     return result;

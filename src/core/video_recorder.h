@@ -37,7 +37,8 @@ class VideoRecorder : public QObject {
 
     explicit VideoRecorder(QObject *parent = nullptr);
     ~VideoRecorder() override;
-    QJsonObject start(const QString &path, Format format, QSize size, RenderFrame render);
+    QJsonObject start(const QString &path, Format format, QSize size, RenderFrame render,
+                      const QString &themeId = {});
     QJsonObject stop();
     QJsonObject status() const;
     bool active() const { return bool(m_output); }
@@ -60,6 +61,7 @@ class VideoRecorder : public QObject {
     std::unique_ptr<VideoOutput> m_output;
     QString m_path;
     QString m_error;
+    QString m_themeId;
     QByteArray m_encoderError;
     RenderFrame m_render;
     QImage m_frame;
