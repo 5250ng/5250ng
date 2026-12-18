@@ -119,6 +119,7 @@ class Q5250ScreenWidget : public QWidget {
     // composited here, so this is the emulator's answer to the 5292's local
     // Screen Copy: nothing host-side can serialise the graphics plane.
     QImage compositeScreenImage();
+    QImage compositeScreenImage(QSize pixelSize);
     // Saves compositeScreenImage() to `path`, format taken from the suffix.
     bool exportCompositeScreen(const QString &path);
     const QImage &gddmGraphicsPlane() const { return m_gddmGraphicsPlane; }
@@ -306,7 +307,7 @@ class Q5250ScreenWidget : public QWidget {
     bool handleLocalPrint(const QKeyEvent &event, core::MappedAction action) const;
 
     // Rendering
-    void renderScreen(QPainter &painter);
+    void renderScreen(QPainter &painter, QSize pixelSize = {});
     void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell, bool graphicsVisible);
     void renderCursorRules(QPainter &painter);
     void renderCellGrid(QPainter &painter);
@@ -316,7 +317,7 @@ class Q5250ScreenWidget : public QWidget {
     void updateCursorWidget();
 
     // Layout
-    void calculateCellSize();
+    void calculateCellSize(QSize pixelSize = {});
   public:
     qreal cellWidthF() const { return m_cellWidthF; }
     qreal cellHeightF() const { return m_cellHeightF; }
@@ -327,7 +328,7 @@ class Q5250ScreenWidget : public QWidget {
   private:
     QPoint cellPosition(int row, int col) const;
     QRect cellRect(int row, int col) const;
-    QPoint screenOffset() const;                        // Offset to center the screen
+    QPoint screenOffset(QSize pixelSize = {}) const;                        // Offset to center the screen
     QPoint screenToCell(const QPoint &screenPos) const; // Convert screen coordinates to cell coordinates
     bool isCellSelected(int row,
                         int col) const; // Check if a cell is in the selection

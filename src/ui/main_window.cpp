@@ -414,6 +414,8 @@ void MainWindow::onViewApplicationLog() {
 MainWindow::~MainWindow() {
     cancelPcapReplayLoad();
     for (Session *s : m_sessions) {
+        if (s && s->videoRecorder)
+            s->videoRecorder->stop();
         if (s && s->replayControls)
             s->replayControls->stop();
         if (s && s->worker) {
@@ -708,6 +710,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     !session->config.isReplay() &&
                     state == tn5250::client::TN5250Client::ConnectionState::Connected);
             }
+            if (state != State::Connected && session->videoRecorder && session->videoRecorder->active())
+                session->videoRecorder->stop();
             if (session->connectionStatus) {
                 const auto previousState = session->connectionStatus->state();
                 session->connectionStatus->setState(state);
@@ -1027,10 +1031,22 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     applySavedMatchReplace(session);
 
     auto *display = session->displayWidget;
+    session->videoRecorder = new core::VideoRecorder(session->container);
+    connect(display, &ui::widgets::Q5250ScreenWidget::screenContentsChanged,
+            session->videoRecorder, &core::VideoRecorder::screenChanged);
+    connect(display->screenBuffer(), &ui::widgets::ScreenBuffer::cursorMoved,
+            session->videoRecorder, &core::VideoRecorder::screenChanged);
+    connect(session->videoRecorder, &core::VideoRecorder::stopped, this,
+            [this, session](const QString &path, const QString &error) {
+                updateRecordingIndicator(session);
+                if (!error.isEmpty())
+                    showRecordingError(tr("Video Recording"), path, error);
+            });
     display->setRecordingToolHandler([this, display](const QString &name, const QJsonObject &args) {
         for (auto *candidate : m_sessions) {
             if (candidate->displayWidget == display)
-                return runPcapTool(candidate, name, args);
+                return agent::isVideoTool(name) ? runVideoTool(candidate, name, args)
+                                                : runPcapTool(candidate, name, args);
         }
         return QJsonObject{{"error", "The session has closed."}};
     });
@@ -1470,6 +1486,9 @@ void MainWindow::syncSessionActions(Session *s) {
     const bool canRecordPcap = display && !s->config.isReplay()
         && s->connectionStatus && s->connectionStatus->state() == State::Connected;
     set(m_pcapRecordingAction, canRecordPcap, canRecordPcap && s->pcapRecording);
+    const bool canRecordVideo = display && s->videoRecorder && s->connectionStatus
+        && s->connectionStatus->state() == State::Connected;
+    set(m_videoRecordingAction, canRecordVideo, canRecordVideo && s->videoRecorder->active());
     set(m_sessionLoggingAction, s, s && s->sessionLogger && s->sessionLogger->isActive());
     set(m_matchReplaceEnableAction, s, s && s->matchReplace && s->matchReplace->isEnabled());
     set(m_scriptRecordAction, s, s && s->macroRecorder && s->macroRecorder->isRecording());

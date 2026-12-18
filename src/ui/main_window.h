@@ -22,6 +22,7 @@
 #include "core/macro_recorder.h"
 #include <5250script/script_executor.h>
 #include "core/session_logger.h"
+#include "core/video_recorder.h"
 #include "core/screen_history.h"
 #include "logger/logger.h"
 #include "network/tn5250_qt/client/client.h"
@@ -147,6 +148,7 @@ class MainWindow : public MainWindowBase {
     void setupScriptEditor();
     void onToggleSessionLogging();
     void onTogglePcapRecording();
+    void onToggleVideoRecording();
     void onHistoryBack();
     void onHistoryForward();
     void onHistoryExit();
@@ -216,6 +218,7 @@ class MainWindow : public MainWindowBase {
         QLabel *codePageLabel;
         QToolButton *tlsDetailsButton;
         bool pcapRecording = false;
+        core::VideoRecorder *videoRecorder = nullptr;
         bool hostAvailable = false;
         bool confirmedSystemName = false;
         quint64 connectionGeneration = 0;
@@ -262,6 +265,8 @@ class MainWindow : public MainWindowBase {
     void syncSessionActions(Session *s);
     static void updateOperatorStatus(Session *session);
     QJsonObject runPcapTool(Session *session, const QString &name, const QJsonObject &args);
+    QJsonObject runVideoTool(Session *session, const QString &name, const QJsonObject &args);
+    QImage renderVideoFrame(const Session *session, QSize size);
     void updateRecordingIndicator(Session *session);
     void showRecordingError(const QString &title, const QString &path, const QString &error);
     void syncHistoryActions(const ui::widgets::Q5250ScreenWidget *display);
@@ -351,6 +356,7 @@ class MainWindow : public MainWindowBase {
     QMenu *m_scriptsSubmenu;
     QAction *m_sessionLoggingAction;
     QAction *m_pcapRecordingAction = nullptr;
+    QAction *m_videoRecordingAction = nullptr;
     QAction *m_cursorRulesAction;
     QAction *m_showFieldProtectionAction;
     QAction *m_showInputFieldsAction;

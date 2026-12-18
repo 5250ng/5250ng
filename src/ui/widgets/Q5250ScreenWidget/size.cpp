@@ -59,12 +59,12 @@ QSize Q5250ScreenWidget::minimumSizeHint() const {
  * In Wide mode, cells are stretched to fill the entire widget width and height.
  * The font fits the cell height and width in both modes.
  */
-void Q5250ScreenWidget::calculateCellSize() {
+void Q5250ScreenWidget::calculateCellSize(QSize pixelSize) {
     if (!m_screenBuffer) {
         return;
     }
 
-    QSize widgetSize = size();
+    const QSize widgetSize = pixelSize.isValid() ? pixelSize : size();
     if (widgetSize.width() <= 0 || widgetSize.height() <= 0) {
         QFontMetrics fm(m_baseFont);
         m_cellSize = QSize(fm.horizontalAdvance('M'), fm.height());

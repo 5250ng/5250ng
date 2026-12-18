@@ -178,6 +178,8 @@ set(CORE_SOURCES
     src/core/command_runner.h
     src/core/pcap_recorder.cpp
     src/core/pcap_recorder.h
+    src/core/video_recorder.cpp
+    src/core/video_recorder.h
     src/core/pcap_replay.cpp
     src/core/pcap_replay.h
 )
@@ -630,6 +632,7 @@ if(BUILD_TESTS)
 
     add_tn5250_test(test_terminal_theme tests/unit/test_terminal_theme.cpp)
     add_tn5250_test(test_pcap_replay tests/unit/test_pcap_replay.cpp)
+    add_tn5250_test(test_video_recorder tests/unit/test_video_recorder.cpp)
     add_tn5250_test(test_match_replace tests/unit/test_match_replace.cpp)
     add_tn5250_test(test_match_replace_hidden_cells tests/unit/test_match_replace_hidden_cells.cpp)
     add_tn5250_test(test_background_session_code_page tests/unit/test_background_session_code_page.cpp)

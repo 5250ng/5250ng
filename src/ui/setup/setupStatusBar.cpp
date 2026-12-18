@@ -77,4 +77,6 @@ void MainWindow::updateOperatorStatus(Session *session) {
     session->kbdStateLabel->setText(indicators.join(QStringLiteral("  ")));
     session->kbdStateLabel->setToolTip(text);
     session->kbdStateLabel->setAccessibleDescription(text);
+    if (session->videoRecorder)
+        session->videoRecorder->screenChanged();
 }

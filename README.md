@@ -243,6 +243,12 @@ No command line needed:
     ./build/bin/5250ng
     ```
 
+### Record a session to video
+
+Choose **Session → Record Session to Video…**, then select MP4 or WebM and a destination. Choose the menu item again to stop and save the video. The recorder also saves the file when the session disconnects or its tab closes.
+
+Install [FFmpeg](https://ffmpeg.org/download.html) with the `libx264` encoder for MP4 and `libvpx-vp9` for WebM, and make `ffmpeg` available on the application's `PATH`. Recordings include the terminal content visible on screen, which may contain sensitive text.
+
 ## Example
 
 <details>

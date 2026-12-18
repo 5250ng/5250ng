@@ -33,6 +33,10 @@ void MainWindow::onCloseTabRequested(int index) {
     if (s->mcpControlled && !s->mcpSessionId.isEmpty() && m_mcpServer && s != m_closingForReconnect) {
         m_mcpServer->onSessionClosed(s->mcpSessionId);
     }
+    if (s->videoRecorder) {
+        s->videoRecorder->stop();
+        s->videoRecorder->disconnect(this);
+    }
     if (s->pcapRecording)
         runPcapTool(s, agent::kToolStopPcap, {});
     // Disconnect all signals from worker to prevent queued signals from
