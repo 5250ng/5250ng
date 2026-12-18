@@ -182,6 +182,7 @@ QJsonArray McpToolHandler::listTools() const {
         {agent::kToolThemeRemoveCrt, agent::kToolThemeRemoveCrtDescription, agent::toolThemeRemoveCrtSchema},
         {agent::kToolThemeReset, agent::kToolThemeResetDescription, agent::toolThemeResetSchema},
         {agent::kToolThemeSetFromFile, agent::kToolThemeSetFromFileDescription, agent::toolThemeSetFromFileSchema},
+        {agent::kToolThemeImport, agent::kToolThemeImportDescription, agent::toolThemeImportSchema},
         {agent::kToolGetTheme, agent::kToolGetThemeDescription, agent::toolGetThemeSchema},
         {agent::kToolSetDebugLogging, agent::kToolSetDebugLoggingDescription, agent::toolSetDebugLoggingSchema},
         {agent::kToolGetLogs, agent::kToolGetLogsDescription, agent::toolGetLogsSchema},
@@ -328,6 +329,7 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
         return handleThemeMutation(name, arguments);
     if (name == agent::kToolThemeSetFromFile)
         return handleThemeMutation(name, arguments);
+    if (name == agent::kToolThemeImport)      return handleThemeImport(arguments);
     if (name == agent::kToolGetTheme)         return handleGetTheme(arguments);
 
     // McpServer answers names outside listTools() with a -32602 error
@@ -658,6 +660,17 @@ QJsonObject McpToolHandler::handleListThemes(const QJsonObject &args) {
         result["session"] = current;
     }
     return makeJsonResult(result);
+}
+
+QJsonObject McpToolHandler::handleThemeImport(const QJsonObject &args) {
+    const QString path = args.value("path").toString();
+    if (path.trimmed().isEmpty())
+        return makeResult("Parameter path must be a non-empty theme file path.", true);
+    const auto imported = ui::themes::TerminalThemeManager::instance().importThemeFile(path);
+    if (!imported)
+        return makeResult(imported.error, true);
+    return makeJsonResult({{"id", imported.id}, {"original_id", imported.originalId},
+                           {"renamed", imported.id != imported.originalId}});
 }
 
 QJsonObject McpToolHandler::handleGetTheme(const QJsonObject &args) {

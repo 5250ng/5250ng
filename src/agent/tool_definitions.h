@@ -735,6 +735,14 @@ inline QJsonObject toolThemeSetFromFileSchema() {
         {"save_as_user_theme", QJsonObject{{"type", "boolean"}, {"default", false}}}}, {"path"});
 }
 
+inline const QString kToolThemeImport = QStringLiteral("theme_import");
+inline const QString kToolThemeImportDescription = QStringLiteral(
+    "Install a terminal theme from a .5250theme or JSON file without applying it to any session.");
+
+inline QJsonObject toolThemeImportSchema() {
+    return themeToolSchema({{"path", QJsonObject{{"type", "string"}}}}, {"path"});
+}
+
 inline const QString kToolGetTheme = QStringLiteral("get_theme");
 inline const QString kToolGetThemeDescription = QStringLiteral(
     "Read the resolved settings of an installed terminal theme. Call list_themes for available IDs. "

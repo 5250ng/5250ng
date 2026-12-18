@@ -27,6 +27,7 @@ class HeadlessMcpTest(unittest.TestCase):
         for key in ("QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "MCP_5250NG_TOKEN"):
             self.env.pop(key, None)
         self.env["XDG_CONFIG_HOME"] = work.name
+        self.env["XDG_DATA_HOME"] = work.name
         self.request_id = 0
 
     def start(self, *args, token=None):
@@ -375,6 +376,22 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertTrue(self.tool("get_theme", id="test-in-memory-theme")["isError"])
         reset = self.tool("theme_reset_session", **args)
         self.assertEqual(json.loads(reset["content"][0]["text"])["id"], "ibm_infowindow_ii")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "uses isolated XDG theme storage")
+    def test_theme_import_is_immediately_visible_and_renames_collisions(self):
+        self.start()
+        path = self.directory / "library.json"
+        path.write_text(json.dumps({"id": "classic_white", "displayName": "User theme",
+                                    "colors": {"green": "#112233"}}), encoding="utf-8")
+        result = self.tool("theme_import", path=str(path))
+        self.assertFalse(result["isError"], result)
+        imported = json.loads(result["content"][0]["text"])
+        self.assertTrue(imported["renamed"])
+        self.assertEqual(imported["original_id"], "classic_white")
+        lookup = self.tool("get_theme", id=imported["id"])
+        theme = json.loads(lookup["content"][0]["text"])
+        self.assertFalse(theme["builtin"])
+        self.assertEqual(theme["colors"]["green"], "#112233")
 
     def test_get_theme_returns_resolved_theme_json(self):
         self.start()

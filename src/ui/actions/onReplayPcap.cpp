@@ -291,10 +291,18 @@ void MainWindow::configurePcapVideo(const QString &path, QVector<core::pcap::Rep
     form->addRow(tr("&Height (pixels)"), height);
 
     auto *theme = new QComboBox(dialog);
-    auto &themeManager = ui::themes::TerminalThemeManager::instance();
-    for (const auto &id : themeManager.availableThemes())
-        theme->addItem(themeManager.theme(id).displayName, id);
-    theme->setCurrentIndex(theme->findData(themeManager.defaultThemeId()));
+    auto *themeManager = &ui::themes::TerminalThemeManager::instance();
+    const auto refreshThemes = [theme, themeManager] {
+        const auto selected = theme->currentData();
+        theme->clear();
+        for (const auto &id : themeManager->availableThemes())
+            theme->addItem(themeManager->theme(id).displayName, id);
+        const int index = theme->findData(selected);
+        theme->setCurrentIndex(index >= 0 ? index : theme->findData(themeManager->defaultThemeId()));
+    };
+    refreshThemes();
+    connect(themeManager, &ui::themes::TerminalThemeManager::themeRegistered, theme, refreshThemes);
+    connect(themeManager, &ui::themes::TerminalThemeManager::themeRemoved, theme, refreshThemes);
     form->addRow(tr("Terminal &theme"), theme);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);

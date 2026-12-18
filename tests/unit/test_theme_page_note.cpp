@@ -14,12 +14,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "ui/dialogs/connect_dialog.h"
 #include "ui/dialogs/session_settings_dialog.h"
 #include "ui/themes/terminal_theme_manager.h"
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QComboBox>
 #include <QLabel>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QtTest/QtTest>
 
@@ -115,6 +118,49 @@ class TestThemePageNote : public QObject {
         overrideColor->setChecked(false);
         QVERIFY(!editor.currentTheme().hruleColor.isValid());
         QCOMPARE(rule->property("swatchColor").value<QColor>(), builtIn.hruleColor);
+    }
+
+    void openThemeListsSeeNewRegistrationsWithoutDroppingDrafts() {
+        using namespace ui::themes;
+        auto &manager = TerminalThemeManager::instance();
+        TerminalTheme current;
+        current.id = QStringLiteral("theme-list-current-test");
+        current.displayName = QStringLiteral("Current Theme");
+        current.colorGreen = QColor("#445566");
+        manager.registerTheme(current);
+        const auto removeCurrent = qScopeGuard([&] { manager.deleteUserTheme(current.id); });
+
+        ConnectDialog connection;
+        SessionSettingsDialog editor;
+        editor.setTheme(current);
+        auto findThemeCombo = [&](const QWidget &dialog) -> QComboBox * {
+            for (auto *combo : dialog.findChildren<QComboBox *>())
+                if (combo->findData(current.id) >= 0)
+                    return combo;
+            return nullptr;
+        };
+        auto *connectionCombo = findThemeCombo(connection);
+        auto *editorCombo = findThemeCombo(editor);
+        QVERIFY(connectionCombo && editorCombo);
+        connectionCombo->setCurrentIndex(connectionCombo->findData(current.id));
+        QCOMPARE(editorCombo->currentData().toString(), current.id);
+
+        auto *overrideRule = editor.findChild<QCheckBox *>("hruleColorOverride");
+        QVERIFY(overrideRule);
+        overrideRule->setChecked(true);
+        QVERIFY(editor.currentTheme().hruleColor.isValid());
+        const auto draft = editor.currentTheme().toJson();
+
+        TerminalTheme imported;
+        imported.id = QStringLiteral("theme-list-imported-test");
+        imported.displayName = QStringLiteral("Imported Theme");
+        manager.registerTheme(imported);
+        const auto removeImported = qScopeGuard([&] { manager.deleteUserTheme(imported.id); });
+        QVERIFY(connectionCombo->findData(imported.id) >= 0);
+        QVERIFY(editorCombo->findData(imported.id) >= 0);
+        QCOMPARE(connectionCombo->currentData().toString(), current.id);
+        QCOMPARE(editorCombo->currentData().toString(), current.id);
+        QCOMPARE(editor.currentTheme().toJson(), draft);
     }
 
 #ifndef Q_OS_MACOS

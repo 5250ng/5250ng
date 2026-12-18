@@ -127,6 +127,7 @@ class McpToolHandler : public QObject {
     QList<session::SessionConfig> mcpAllowedSavedSessions() const;
 
     QJsonObject makeJsonResult(const QJsonObject &object) const;
+    QJsonObject handleThemeImport(const QJsonObject &args);
     QJsonObject handleGetTheme(const QJsonObject &args);
     QJsonObject handleThemeMutation(const QString &tool, const QJsonObject &args);
     QJsonObject handleListThemes(const QJsonObject &args);
