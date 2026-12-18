@@ -178,6 +178,8 @@ set(CORE_SOURCES
     src/core/command_runner.h
     src/core/pcap_recorder.cpp
     src/core/pcap_recorder.h
+    src/core/video_recorder.cpp
+    src/core/video_recorder.h
     src/core/pcap_replay.cpp
     src/core/pcap_replay.h
 )

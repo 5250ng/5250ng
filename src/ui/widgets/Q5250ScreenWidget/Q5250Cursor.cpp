@@ -43,21 +43,23 @@ void Q5250Cursor::paintEvent(QPaintEvent *event) {
     QPainter p(this);
 
     // DPI-aware minimum thickness so cursor remains visible on high-DPI displays
-    int minPx = qMax(2, qRound(2 * devicePixelRatioF()));
+    paintCursor(p, rect(), qMax(2, qRound(2 * devicePixelRatioF())));
+}
 
+void Q5250Cursor::paintCursor(QPainter &p, const QRect &bounds, int minPx) const {
     switch (m_shape) {
     case CursorShape::Block:
-        p.fillRect(rect(), m_color);
+        p.fillRect(bounds, m_color);
         break;
     case CursorShape::Underline: {
-        int h = qMax(minPx, rect().height() / 6);
-        QRect underline(0, rect().height() - h, rect().width(), h);
+        int h = qMax(minPx, bounds.height() / 6);
+        QRect underline(bounds.left(), bounds.bottom() - h + 1, bounds.width(), h);
         p.fillRect(underline, m_color);
         break;
     }
     case CursorShape::Bar: {
-        int w = qMax(minPx, rect().width() / 6);
-        QRect bar(0, 0, w, rect().height());
+        int w = qMax(minPx, bounds.width() / 6);
+        QRect bar(bounds.left(), bounds.top(), w, bounds.height());
         p.fillRect(bar, m_color);
         break;
     }

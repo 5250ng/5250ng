@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "Q5250ScreenWidget.h"
+#include <QScopedValueRollback>
 
 #include <algorithm>
 #include <type_traits>
@@ -380,6 +381,33 @@ QImage Q5250ScreenWidget::compositeScreenImage() {
     return image;
 }
 
+QImage Q5250ScreenWidget::compositeScreenImage(QSize pixelSize) {
+    QImage image(pixelSize, QImage::Format_ARGB32);
+    if (image.isNull())
+        return image;
+
+    // Use the ordinary renderer with export-size metrics. Keep the widget
+    // geometry and the interactive cursor and layout untouched.
+    const QScopedValueRollback font(m_font);
+    const QScopedValueRollback cellSize(m_cellSize);
+    const QScopedValueRollback cellWidth(m_cellWidthF);
+    const QScopedValueRollback cellHeight(m_cellHeightF);
+    if (pixelSize != size())
+        calculateCellSize(pixelSize);
+    image.fill(m_bgColor);
+    QPainter painter(&image);
+    renderScreen(painter, pixelSize);
+    const QPoint cursor = m_screenBuffer->cursorPosition();
+    if (m_cursorWidget && m_cursorEnabled && m_cursorBlinkState && !isViewingHistory()
+        && m_screenBuffer->isCursorVisible()
+        && cursor.x() >= 0 && cursor.x() < m_screenBuffer->cols()
+        && cursor.y() >= 0 && cursor.y() < m_screenBuffer->rows()) {
+        m_cursorWidget->paintCursor(painter,
+            cellRect(cursor.y(), cursor.x()).translated(screenOffset(pixelSize)), 2);
+    }
+    return image;
+}
+
 bool Q5250ScreenWidget::exportCompositeScreen(const QString &path) {
     const QImage image = compositeScreenImage();
     if (image.isNull())
@@ -407,18 +435,18 @@ void Q5250ScreenWidget::setGddmGraphicsOpacity(qreal opacity) {
  * Draws cells (with theme/attributes), contiguous underlines, optional cell grid,
  * selection border, hotspot underlines, and cursor rules overlay when enabled.
  */
-void Q5250ScreenWidget::renderScreen(QPainter &painter) {
+void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize) {
     if (m_matchReplaceDirty && m_matchReplace && m_matchReplace->isEnabled())
         refreshMatchReplaceOverlay();
     painter.setFont(m_font);
 
     // Calculate offset to center the screen
-    QPoint offset = screenOffset();
+    const QPoint offset = screenOffset(pixelSize);
 
     // Clip to widget bounds so grid content doesn't overflow when
     // the widget is smaller than the calculated grid (e.g., during resize)
     painter.save();
-    painter.setClipRect(rect());
+    painter.setClipRect(pixelSize.isValid() ? QRect(QPoint(), pixelSize) : rect());
     painter.translate(offset);
 
     // History view paints the snapshot being viewed instead of the live screen
@@ -650,7 +678,7 @@ QColor Q5250ScreenWidget::getColorForCode(uint8_t colorCode) const {
  * Calculate the translation offset to center the screen within the widget.
  * Offsets are clamped to non-negative values.
  */
-QPoint Q5250ScreenWidget::screenOffset() const {
+QPoint Q5250ScreenWidget::screenOffset(QSize pixelSize) const {
     if (!m_screenBuffer) {
         return QPoint(0, 0);
     }
@@ -663,7 +691,7 @@ QPoint Q5250ScreenWidget::screenOffset() const {
     // Use floating-point cell dimensions for precise centering
     int screenWidth = qRound(m_cellWidthF * displayedGridSize().width());
 
-    QSize widgetSize = size();
+    const QSize widgetSize = pixelSize.isValid() ? pixelSize : size();
     int offsetX = (widgetSize.width() - screenWidth) / 2;
 
     // Clamp to non-negative; if widget is smaller than grid, anchor left

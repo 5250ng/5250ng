@@ -42,8 +42,11 @@ static const QList<ToolDefinition> kProviderTools = {
     {kToolSendKeys, kToolSendKeysDescription, toolSendKeysSchema},
     {kToolSetCursorPosition, kToolSetCursorPositionDescription, toolSetCursorPositionSchema},
     {kToolStartPcap, kToolStartPcapDescription, toolStartPcapSchema},
+    {kToolStartVideo, kToolStartVideoDescription, toolStartVideoSchema},
     {kToolStopPcap, kToolStopPcapDescription, recordingControlSchema},
+    {kToolStopVideo, kToolStopVideoDescription, recordingControlSchema},
     {kToolTypeText, kToolTypeTextDescription, toolTypeTextSchema},
+    {kToolVideoStatus, kToolVideoStatusDescription, recordingControlSchema},
     {kToolWaitForText, kToolWaitForTextDescription, toolWaitForTextSchema},
     {kToolWriteFile, kToolWriteFileDescription, toolWriteFileSchema},
 };

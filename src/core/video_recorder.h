@@ -1,0 +1,71 @@
+// 5250ng - A modern IBM TN5250 terminal emulator
+// Copyright (C) 2025-2026 Remi GASCOU (Podalirius)
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+#pragma once
+
+#include <QElapsedTimer>
+#include <QImage>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QProcess>
+#include <QTemporaryFile>
+#include <QTimer>
+#include <functional>
+#include <memory>
+
+namespace core {
+
+class VideoRecorder : public QObject {
+    Q_OBJECT
+
+  public:
+    enum class Format { Mp4, WebM };
+    using RenderFrame = std::function<QImage()>;
+
+    explicit VideoRecorder(QObject *parent = nullptr);
+    ~VideoRecorder() override;
+    QJsonObject start(const QString &path, Format format, QSize size, RenderFrame render);
+    QJsonObject stop();
+    QJsonObject status() const;
+    bool active() const { return bool(m_output); }
+
+  signals:
+    void stopped(const QString &path, const QString &error);
+
+  private:
+    void sample();
+    void pump(qint64 dueFrames);
+    void finish(int exitCode, QProcess::ExitStatus exitStatus);
+    void fail(const QString &message);
+    void cleanup();
+
+    QProcess m_encoder;
+    QTimer m_timer;
+    QElapsedTimer m_elapsed;
+    std::unique_ptr<QLockFile> m_lock;
+    std::unique_ptr<QTemporaryFile> m_output;
+    QString m_path;
+    QString m_error;
+    QByteArray m_encoderError;
+    RenderFrame m_render;
+    QImage m_frame;
+    QSize m_size;
+    qint64 m_frames = 0;
+    qint64 m_durationMs = 0;
+    bool m_stopping = false;
+};
+
+} // namespace core

@@ -105,6 +105,10 @@ void MainWindow::setupMenuBar() {
         "Record Session to PCAP...", this, &MainWindow::onTogglePcapRecording);
     m_pcapRecordingAction->setCheckable(true);
     m_pcapRecordingAction->setEnabled(false);
+    m_videoRecordingAction = sessionMenu->addAction(
+        "Record Session to Video...", this, &MainWindow::onToggleVideoRecording);
+    m_videoRecordingAction->setCheckable(true);
+    m_videoRecordingAction->setEnabled(false);
     sessionMenu->addSeparator();
     m_disconnectAction =
         sessionMenu->addAction("&Disconnect", this, &MainWindow::onDisconnect);

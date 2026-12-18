@@ -35,6 +35,7 @@ class Q5250Cursor : public QWidget {
 
     void setCursorShape(CursorShape shape);
     CursorShape cursorShape() const { return m_shape; }
+    void paintCursor(QPainter &painter, const QRect &bounds, int minThickness) const;
 
   protected:
     void paintEvent(QPaintEvent *event) override;

@@ -576,6 +576,37 @@ inline QJsonObject toolStartPcapSchema() {
                 {"description", "Path where the PCAP file will be saved"}}}}}};
 }
 
+inline const QString kToolStartVideo = QStringLiteral("start_video_recording");
+inline const QString kToolStopVideo = QStringLiteral("stop_video_recording");
+inline const QString kToolVideoStatus = QStringLiteral("video_recording_status");
+inline const QString kToolStartVideoDescription = QStringLiteral(
+    "Record the current session's terminal display to an MP4 or WebM file. "
+    "Visible sensitive text appears in the video. Requires FFmpeg on PATH.");
+inline const QString kToolStopVideoDescription = QStringLiteral("Stop and save the session's video recording.");
+inline const QString kToolVideoStatusDescription = QStringLiteral(
+    "Get the session's video recording status, path, elapsed milliseconds and frame count.");
+
+inline bool isVideoTool(const QString &name) {
+    return name == kToolStartVideo || name == kToolStopVideo || name == kToolVideoStatus;
+}
+
+inline bool isRecordingTool(const QString &name) {
+    return isPcapTool(name) || isVideoTool(name);
+}
+
+inline bool isStartRecordingTool(const QString &name) {
+    return name == kToolStartPcap || name == kToolStartVideo;
+}
+
+inline QJsonObject toolStartVideoSchema() {
+    auto schema = toolStartPcapSchema();
+    schema["required"] = QJsonArray{"path", "format"};
+    schema["properties"] = QJsonObject{
+        {"path", QJsonObject{{"type", "string"}, {"description", "Path where the video will be saved"}}},
+        {"format", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mp4", "webm"}}}}};
+    return schema;
+}
+
 // set_debug_logging — turn application debug logging on or off
 inline const QString kToolSetDebugLogging = QStringLiteral("set_debug_logging");
 
