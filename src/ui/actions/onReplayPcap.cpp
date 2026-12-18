@@ -18,17 +18,24 @@
 #include "logger/logger.h"
 #include "mcp/McpServer.h"
 #include "network/tn5250_qt/devices/devices.h"
+#include "agent/tool_definitions.h"
+#include "ui/rendering/pcap_video_job.h"
+#include "ui/themes/terminal_theme_manager.h"
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QProgressDialog>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QThread>
-#include <QMessageBox>
 #include <memory>
 
 namespace {
@@ -69,25 +76,33 @@ struct PendingCapture {
 } // namespace
 
 void MainWindow::onReplayPcap() {
+    choosePcap(tr("Replay Session from PCAP"), false);
+}
+
+void MainWindow::onRenderPcapVideo() {
+    choosePcap(tr("Render PCAP to Video"), true);
+}
+
+void MainWindow::choosePcap(const QString &title, bool renderVideo) {
     if (m_replayDialog || m_replayReader)
         return;
 
-    auto *picker = new QFileDialog(this, "Replay Session from PCAP",
+    auto *picker = new QFileDialog(this, title,
         QString(), "Capture files (*.pcap *.pcapng *.cap);;All files (*)");
     picker->setAttribute(Qt::WA_DeleteOnClose);
     picker->setFileMode(QFileDialog::ExistingFile);
     m_replayDialog = picker;
-    connect(picker, &QDialog::finished, this, [this, picker](int result) {
+    connect(picker, &QDialog::finished, this, [this, picker, renderVideo](int result) {
         if (m_replayDialog != picker)
             return;
         m_replayDialog.clear();
         if (result == QDialog::Accepted && !picker->selectedFiles().isEmpty())
-            loadPcapReplay(picker->selectedFiles().first(), true);
+            loadPcapReplay(picker->selectedFiles().first(), true, renderVideo);
     });
     static_cast<QDialog *>(picker)->open();
 }
 
-void MainWindow::loadPcapReplay(const QString &path, bool chooseStream) {
+void MainWindow::loadPcapReplay(const QString &path, bool chooseStream, bool renderVideo) {
     auto capture = std::make_shared<PendingCapture>();
     auto *reader = QThread::create([capture, path, chooseStream] {
         if (chooseStream) {
@@ -99,24 +114,48 @@ void MainWindow::loadPcapReplay(const QString &path, bool chooseStream) {
         }
     });
     m_replayReader = reader;
-    statusBar()->showMessage("Reading capture…");
-    connect(reader, &QThread::finished, this, [this, capture, path, chooseStream, reader = QPointer<QThread>(reader)] {
+    if (renderVideo) {
+        auto *progress = new QProgressDialog(tr("Reading capture…"), tr("Cancel"), 0, 0, this);
+        progress->setWindowTitle(tr("Render PCAP to Video"));
+        progress->setAttribute(Qt::WA_DeleteOnClose);
+        progress->setMinimumDuration(0);
+        m_replayDialog = progress;
+        connect(progress, &QProgressDialog::canceled, this, [this, progress] {
+            if (m_replayDialog == progress)
+                cancelPcapReplayLoad();
+        });
+        progress->show();
+    } else {
+        statusBar()->showMessage("Reading capture…");
+    }
+    connect(reader, &QThread::finished, this, [this, capture, path, chooseStream, renderVideo, reader = QPointer<QThread>(reader)] {
         if (!reader || m_replayReader != reader)
             return;
         m_replayReader.clear();
-        statusBar()->clearMessage();
+        if (renderVideo && m_replayDialog) {
+            const auto progress = m_replayDialog;
+            m_replayDialog.clear();
+            progress->close();
+        } else {
+            statusBar()->clearMessage();
+        }
         if (capture->streams.isEmpty()) {
             if (m_headless) {
                 logger::Logger::instance()->error(capture->error);
                 qWarning().noquote() << capture->error;
                 return;
             }
-            auto *warning = new QMessageBox(QMessageBox::Warning, "Replay Session from PCAP",
-                capture->error, QMessageBox::Ok, this);
+            auto *warning = new QMessageBox(QMessageBox::Warning,
+                renderVideo ? tr("Render PCAP to Video") : tr("Replay Session from PCAP"),
+                tr("%1: %2").arg(path, capture->error), QMessageBox::Ok, this);
             warning->setAttribute(Qt::WA_DeleteOnClose);
             warning->setTextFormat(Qt::PlainText);
             m_replayDialog = warning;
             warning->open();
+            return;
+        }
+        if (renderVideo) {
+            configurePcapVideo(path, std::move(capture->streams));
             return;
         }
         if (!chooseStream) {
@@ -195,6 +234,128 @@ void MainWindow::loadPcapReplay(const QString &path, bool chooseStream) {
     });
     connect(reader, &QThread::finished, reader, &QObject::deleteLater);
     reader->start();
+}
+
+void MainWindow::configurePcapVideo(const QString &path, QVector<core::pcap::ReplaySession> captures) {
+    auto *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Render PCAP to Video"));
+    m_replayDialog = dialog;
+    auto *form = new QFormLayout(dialog);
+
+    auto *streams = new QComboBox(dialog);
+    streams->setObjectName("pcapVideoStream");
+    for (const auto &stream : captures) {
+        streams->addItem(tr("%1 → %2 · %3 records")
+                             .arg(stream.serverEndpoint, stream.clientEndpoint)
+                             .arg(stream.records.size()));
+    }
+    form->addRow(tr("&Stream"), streams);
+
+    auto *formats = new QComboBox(dialog);
+    formats->addItem(tr("MP4 video"), QStringLiteral("mp4"));
+    formats->addItem(tr("WebM video"), QStringLiteral("webm"));
+    form->addRow(tr("Video &format"), formats);
+    const QFileInfo pcap(path);
+    const QString suggested = pcap.absolutePath() + "/" + pcap.completeBaseName();
+    auto *destination = new QLineEdit(suggested + ".mp4", dialog);
+    auto *pathRow = new QHBoxLayout;
+    pathRow->addWidget(destination);
+    auto *browse = new QPushButton(tr("&Browse…"), dialog);
+    pathRow->addWidget(browse);
+    form->addRow(tr("&Output file"), pathRow);
+    connect(browse, &QPushButton::clicked, dialog, [dialog, destination, formats] {
+        const QString suffix = formats->currentData().toString();
+        QString selected = QFileDialog::getSaveFileName(
+            dialog, tr("Save Rendered Video"), destination->text(),
+            tr("Video files (*.%1)").arg(suffix));
+        if (!selected.isEmpty()) {
+            if (QFileInfo(selected).suffix().isEmpty())
+                selected += "." + suffix;
+            destination->setText(selected);
+        }
+    });
+    connect(formats, &QComboBox::currentIndexChanged, dialog, [destination, formats, suggested] {
+        const auto current = destination->text();
+        if (current == suggested + ".mp4" || current == suggested + ".webm")
+            destination->setText(suggested + "." + formats->currentData().toString());
+    });
+
+    auto *width = new QSpinBox(dialog);
+    width->setRange(320, 7680);
+    width->setValue(agent::kDefaultTerminalCaptureSize.width());
+    form->addRow(tr("&Width (pixels)"), width);
+    auto *height = new QSpinBox(dialog);
+    height->setRange(200, 4320);
+    height->setValue(agent::kDefaultTerminalCaptureSize.height());
+    form->addRow(tr("&Height (pixels)"), height);
+
+    auto *theme = new QComboBox(dialog);
+    auto &themeManager = ui::themes::TerminalThemeManager::instance();
+    for (const auto &id : themeManager.availableThemes())
+        theme->addItem(themeManager.theme(id).displayName, id);
+    theme->setCurrentIndex(theme->findData(themeManager.defaultThemeId()));
+    form->addRow(tr("Terminal &theme"), theme);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    auto *render = buttons->button(QDialogButtonBox::Ok);
+    render->setText(tr("Render"));
+    connect(destination, &QLineEdit::textChanged, dialog, [render](const QString &text) {
+        render->setEnabled(!text.trimmed().isEmpty());
+    });
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::finished, this,
+            [this, dialog, captures = std::move(captures), path,
+             streams, formats, destination, width, height, theme](int result) mutable {
+        if (m_replayDialog != dialog)
+            return;
+        m_replayDialog.clear();
+        if (result != QDialog::Accepted)
+            return;
+
+        ui::rendering::PcapVideoOptions options;
+        options.pcapPath = path;
+        options.path = destination->text();
+        options.size = QSize(width->value(), height->value());
+        options.format = formats->currentData().toString() == "mp4" ? core::VideoFormat::Mp4 : core::VideoFormat::WebM;
+        options.stream = streams->currentIndex() + 1;
+        options.themeId = theme->currentData().toString();
+
+        auto *progress = new QProgressDialog(tr("Rendering video…"), tr("Cancel"), 0, 100, this);
+        progress->setWindowTitle(tr("Render PCAP to Video"));
+        progress->setWindowModality(Qt::NonModal);
+        progress->setAutoClose(false);
+        progress->setMinimumDuration(0);
+        progress->setValue(0);
+        m_replayDialog = progress;
+        auto *job = new ui::rendering::PcapVideoJob(progress);
+        connect(progress, &QProgressDialog::canceled, job, &ui::rendering::PcapVideoJob::cancel);
+        connect(job, &ui::rendering::PcapVideoJob::progress, progress, &QProgressDialog::setValue);
+        connect(job, &ui::rendering::PcapVideoJob::finished, this, [this, progress, path = options.path](const QJsonObject &video) {
+            if (m_replayDialog == progress)
+                m_replayDialog.clear();
+            progress->hide();
+            progress->deleteLater();
+            if (video.value("cancelled").toBool())
+                return;
+            const QString error = video.value("error").toString();
+            if (!error.isEmpty()) {
+                showRecordingError(tr("Render PCAP to Video"), path, error);
+            } else {
+                QString message = tr("Video saved to: %1").arg(video.value("path").toString());
+                const auto warnings = video.value("warnings").toArray();
+                for (const auto &warning : warnings)
+                    message += " " + warning.toString();
+                statusBar()->showMessage(message, 15000);
+            }
+        });
+        progress->show();
+        const int streamIndex = options.stream - 1;
+        job->start(std::move(options), std::move(captures[streamIndex]));
+    });
+    dialog->open();
 }
 
 void MainWindow::startPcapReplay(const QString &path) {

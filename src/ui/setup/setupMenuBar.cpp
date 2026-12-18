@@ -101,6 +101,7 @@ void MainWindow::setupMenuBar() {
     connectAction->setShortcuts(connectShortcuts);
     sessionMenu->addAction("Edit Saved &Sessions...", this, &MainWindow::onEditSavedSessions);
     sessionMenu->addAction("Replay Session from &PCAP...", this, &MainWindow::onReplayPcap);
+    sessionMenu->addAction("Render PCAP to &Video...", this, &MainWindow::onRenderPcapVideo);
     m_pcapRecordingAction = sessionMenu->addAction(
         "Record Session to PCAP...", this, &MainWindow::onTogglePcapRecording);
     m_pcapRecordingAction->setCheckable(true);
