@@ -16,6 +16,7 @@
 
 #include "video_recorder.h"
 
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -42,6 +43,8 @@ VideoRecorder::VideoRecorder(QObject *parent) : QObject(parent) {
     m_timer.setTimerType(Qt::PreciseTimer);
     m_timer.setInterval(1000 / framesPerSecond);
     connect(&m_timer, &QTimer::timeout, this, &VideoRecorder::sample);
+    m_screenChange.setSingleShot(true);
+    connect(&m_screenChange, &QTimer::timeout, this, &VideoRecorder::sample);
     connect(&m_encoder, &QProcess::bytesWritten, this, [this] {
         if (m_elapsed.isValid())
             pump(m_elapsed.elapsed() * framesPerSecond / 1000 + 1);
@@ -125,6 +128,11 @@ QJsonObject VideoRecorder::start(const QString &path, Format format, QSize size,
     return status();
 }
 
+void VideoRecorder::screenChanged() {
+    if (active() && !m_screenChange.isActive())
+        m_screenChange.start(0);
+}
+
 void VideoRecorder::sample() {
     if (!active() || m_stopping)
         return;
@@ -158,6 +166,7 @@ void VideoRecorder::pump(qint64 dueFrames) {
             return;
         }
         ++m_frames;
+        m_lastQueuedFrame = m_frame;
     }
 }
 
@@ -165,14 +174,41 @@ QJsonObject VideoRecorder::stop() {
     if (!active())
         return status();
 
-    pump(m_elapsed.elapsed() * framesPerSecond / 1000 + 1);
+    m_timer.stop();
+    m_screenChange.stop();
+    m_durationMs = m_elapsed.elapsed();
+    const QImage finalFrame = m_render().convertToFormat(QImage::Format_RGBA8888);
+    if (finalFrame.isNull() || finalFrame.size() != m_size) {
+        fail(QStringLiteral("Could not render the final video frame."));
+        return {{"error", m_error}};
+    }
+
+    QDeadlineTimer deadline(8000);
+    const auto drainTo = [this, &deadline](qint64 target) {
+        while (active() && m_frames < target) {
+            pump(target);
+            if (m_frames >= target || !active())
+                break;
+            const auto timeLeft = deadline.remainingTime();
+            if (timeLeft <= 0 || !m_encoder.waitForBytesWritten(static_cast<int>(timeLeft)))
+                break;
+        }
+        return active() && m_frames >= target;
+    };
+    const qint64 dueFrames = m_durationMs * framesPerSecond / 1000 + 1;
+    if (drainTo(dueFrames - 1)) {
+        const bool changed = finalFrame != m_lastQueuedFrame;
+        m_frame = finalFrame;
+        if (!drainTo(qMax(dueFrames, m_frames + (changed ? 1 : 0))) && active())
+            fail(QStringLiteral("Timed out handing the final frames to FFmpeg."));
+    } else if (active()) {
+        fail(QStringLiteral("Timed out handing queued frames to FFmpeg."));
+    }
     if (!active())
         return {{"error", m_error}};
-    m_durationMs = m_elapsed.elapsed();
-    m_timer.stop();
     m_stopping = true;
     m_encoder.closeWriteChannel();
-    if (m_encoder.state() != QProcess::NotRunning && !m_encoder.waitForFinished(8000)) {
+    if (m_encoder.state() != QProcess::NotRunning && !m_encoder.waitForFinished(static_cast<int>(deadline.remainingTime()))) {
         if (active())
             fail(QStringLiteral("Timed out finishing the video file."));
     }
@@ -221,6 +257,8 @@ void VideoRecorder::cleanup() {
     m_timer.stop();
     m_render = {};
     m_frame = {};
+    m_lastQueuedFrame = {};
+    m_screenChange.stop();
     m_elapsed.invalidate();
     m_output.reset();
     m_lock.reset();

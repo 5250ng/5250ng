@@ -1032,6 +1032,10 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
 
     auto *display = session->displayWidget;
     session->videoRecorder = new core::VideoRecorder(session->container);
+    connect(display, &ui::widgets::Q5250ScreenWidget::screenContentsChanged,
+            session->videoRecorder, &core::VideoRecorder::screenChanged);
+    connect(display->screenBuffer(), &ui::widgets::ScreenBuffer::cursorMoved,
+            session->videoRecorder, &core::VideoRecorder::screenChanged);
     connect(session->videoRecorder, &core::VideoRecorder::stopped, this,
             [this, session](const QString &path, const QString &error) {
                 updateRecordingIndicator(session);

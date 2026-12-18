@@ -67,6 +67,7 @@ void TestVideoRecorder::recordsAndDecodes() {
     QTest::qWait(240);
     color = Qt::blue;
     QTest::qWait(240);
+    color = Qt::green;
     const auto stopped = recorder.stop();
     QVERIFY2(!stopped.contains("error"), qPrintable(stopped.value("error").toString()));
     QVERIFY(!stopped.value("recording").toBool());
@@ -82,7 +83,7 @@ void TestVideoRecorder::recordsAndDecodes() {
     const int frameBytes = size.width() * size.height() * 4;
     QCOMPARE(output.size(), frames * frameBytes);
     QVERIFY(static_cast<quint8>(output[0]) > 200); // red channel of the first frame
-    QVERIFY(static_cast<quint8>(output[output.size() - frameBytes + 2]) > 200); // final blue frame
+    QVERIFY(static_cast<quint8>(output[output.size() - frameBytes + 1]) > 200); // final green frame
 }
 
 QTEST_GUILESS_MAIN(TestVideoRecorder)

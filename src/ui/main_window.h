@@ -266,6 +266,7 @@ class MainWindow : public MainWindowBase {
     static void updateOperatorStatus(Session *session);
     QJsonObject runPcapTool(Session *session, const QString &name, const QJsonObject &args);
     QJsonObject runVideoTool(Session *session, const QString &name, const QJsonObject &args);
+    QImage renderVideoFrame(const Session *session, QSize size);
     void updateRecordingIndicator(Session *session);
     void showRecordingError(const QString &title, const QString &path, const QString &error);
     void syncHistoryActions(const ui::widgets::Q5250ScreenWidget *display);

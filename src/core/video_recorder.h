@@ -41,6 +41,7 @@ class VideoRecorder : public QObject {
     QJsonObject stop();
     QJsonObject status() const;
     bool active() const { return bool(m_output); }
+    void screenChanged();
 
   signals:
     void stopped(const QString &path, const QString &error);
@@ -54,6 +55,7 @@ class VideoRecorder : public QObject {
 
     QProcess m_encoder;
     QTimer m_timer;
+    QTimer m_screenChange;
     QElapsedTimer m_elapsed;
     std::unique_ptr<QLockFile> m_lock;
     std::unique_ptr<QTemporaryFile> m_output;
@@ -62,6 +64,7 @@ class VideoRecorder : public QObject {
     QByteArray m_encoderError;
     RenderFrame m_render;
     QImage m_frame;
+    QImage m_lastQueuedFrame;
     QSize m_size;
     qint64 m_frames = 0;
     qint64 m_durationMs = 0;
