@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import shutil
 from pathlib import Path
 import socket
 import struct
@@ -74,8 +75,7 @@ class HeadlessMcpTest(unittest.TestCase):
         self.protocol_session = session
         self.assertTrue(session)
 
-    def rpc(self, method, params):
-        self.request_id += 1
+    def request(self, payload):
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -83,17 +83,22 @@ class HeadlessMcpTest(unittest.TestCase):
         }
         if hasattr(self, "protocol_session"):
             headers["Mcp-Session-Id"] = self.protocol_session
-        payload = {"jsonrpc": "2.0", "id": self.request_id, "method": method, "params": params}
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
             conn.request("POST", "/mcp", json.dumps(payload), headers)
             response = conn.getresponse()
             self.assertEqual(response.status, 200)
-            result = json.loads(response.read())
-            self.assertIn("result", result, result)
-            return result["result"], response.getheader("Mcp-Session-Id")
+            return json.loads(response.read()), response.getheader("Mcp-Session-Id")
         finally:
             conn.close()
+
+    def rpc(self, method, params):
+        self.request_id += 1
+        result, session = self.request(
+            {"jsonrpc": "2.0", "id": self.request_id, "method": method, "params": params}
+        )
+        self.assertIn("result", result, result)
+        return result["result"], session
 
     def tool(self, name, **args):
         return self.rpc("tools/call", {"name": name, "arguments": args})[0]
@@ -112,12 +117,16 @@ class HeadlessMcpTest(unittest.TestCase):
         listener.listen()
         listener.settimeout(8)
 
+        send_second_screen = threading.Event()
+
         def serve():
             conn, _ = listener.accept()
             with conn:
                 # Telnet binary and EOR, TERMINAL-TYPE SEND, then a Write To Display.
                 conn.sendall(bytes.fromhex("fffb00fffd00fffb19fffd19fffd18fffa1801fff0"))
                 conn.sendall(bytes.fromhex("001512a0000004000003044004110000c8c5d3d3d6ffef"))
+                if send_second_screen.wait(timeout=8):
+                    conn.sendall(bytes.fromhex("001512a0000004000003044004110000e6d6d9d3c4ffef"))
                 conn.settimeout(12)
                 try:
                     while conn.recv(4096):
@@ -160,8 +169,46 @@ class HeadlessMcpTest(unittest.TestCase):
         refusal = self.tool("screenshot", path=str(path), width=0, **args)
         self.assertTrue(refusal["isError"])
 
-        self.assertFalse(self.tool("quit").get("isError"))
+        capture = self.directory / "session.pcap"
+        started = self.tool("start_pcap_recording", path=str(capture), **args)
+        self.assertFalse(started.get("isError"), started)
+        ffmpeg = shutil.which("ffmpeg")
+        video = self.directory / "session.mp4"
+        if ffmpeg:
+            video_start = self.tool("start_video_recording", path=str(video), format="mp4",
+                                    width=641, height=361, **args)
+            self.assertFalse(video_start.get("isError"), video_start)
+        send_second_screen.set()
+        result = self.tool("wait_for_text", text="WORLD", timeout=2500, **args)
+        self.assertFalse(result.get("isError"), result)
+        self.assertIn("WORLD", self.tool("read_screen", **args)["content"][0]["text"])
+        result = self.tool("stop_pcap_recording", **args)
+        self.assertFalse(result.get("isError"), result)
+        self.assertIn(bytes.fromhex("e6d6d9d3c4"), capture.read_bytes())
+
+        if ffmpeg:
+            result = self.tool("stop_video_recording", **args)
+            self.assertFalse(result.get("isError"), result)
+            decoded = subprocess.run(
+                [ffmpeg, "-v", "error", "-i", str(video), "-frames:v", "1",
+                 "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
+                capture_output=True, timeout=10,
+            )
+            self.assertEqual(decoded.returncode, 0, decoded.stderr)
+            self.assertEqual(len(decoded.stdout), 641 * 361 * 4)
+
+        # The quit acknowledgement must survive a later, deferred call in the same batch.
+        batch = [
+            {"jsonrpc": "2.0", "id": "quit", "method": "tools/call",
+             "params": {"name": "quit", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": "wait", "method": "tools/call",
+             "params": {"name": "wait_for_text", "arguments": dict(args, text="ABSENT", timeout=100)}},
+        ]
+        responses, _ = self.request(batch)
+        self.assertEqual([response["id"] for response in responses], ["quit", "wait"])
+        self.assertFalse(responses[0]["result"].get("isError"))
         self.assertEqual(self.process.wait(timeout=5), 0)
+
 
     def test_supplied_token(self):
         self.start(token="x" * 36)
