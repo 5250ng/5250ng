@@ -325,6 +325,14 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertEqual(appearance()["crt"]["scanline_intensity"], 0.8)
         self.assertFalse(self.tool("theme_crt_remove", **args)["isError"])
         self.assertFalse(appearance()["crt"]["enabled"])
+        reset = self.tool("theme_reset_session", **args)
+        self.assertFalse(reset["isError"], reset)
+        self.assertEqual(set(json.loads(reset["content"][0]["text"])["cleared"]),
+                         {"background_image", "background_color", "crt"})
+        self.assertEqual(appearance()["source"], "profile")
+        self.assertNotEqual(appearance()["background"]["color"], "#3fa040")
+        reset_again = self.tool("theme_reset_session", **args)
+        self.assertEqual(json.loads(reset_again["content"][0]["text"])["cleared"], [])
 
     def test_get_theme_returns_resolved_theme_json(self):
         self.start()
