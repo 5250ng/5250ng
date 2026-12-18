@@ -265,6 +265,195 @@ class TestThemeImportPaths : public QObject {
         QVERIFY(manager.deleteUserTheme(replacement.id));
     }
 
+    void loadThemeFileReportsErrorsAndDefaults() {
+        auto &manager = TerminalThemeManager::instance();
+        const QString path = m_tmp.filePath("validate.5250theme");
+
+        const auto missing = manager.loadThemeFile(path);
+        QVERIFY(!missing);
+        QVERIFY(missing.error.contains(path));
+
+        auto writeAndLoad = [&](const QByteArray &bytes) {
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
+                qFatal("Could not write validation fixture");
+            file.close();
+            return manager.loadThemeFile(path);
+        };
+
+        QVERIFY(writeAndLoad("{broken").error.contains("invalid JSON"));
+        QVERIFY(writeAndLoad("[]").error.contains("JSON object"));
+        QVERIFY(writeAndLoad("{}").error.contains("missing id"));
+        auto invalid = writeAndLoad(R"({"id":"theme","colors":{"green":"not-a-color"}})");
+        QVERIFY(!invalid);
+        QVERIFY(invalid.error.contains("colors.green"));
+        QVERIFY(invalid.error.contains("not-a-color"));
+
+        invalid = writeAndLoad(R"({"id":"theme","parentThemeId":"missing-parent"})");
+        QVERIFY(!invalid);
+        QVERIFY(invalid.error.contains("missing-parent"));
+        invalid = writeAndLoad(R"({"id":"theme","background":{"imageData":"invalid"}})");
+        QVERIFY(!invalid);
+        QVERIFY(invalid.error.contains("background.imageData"));
+        invalid = writeAndLoad(R"({"id":"theme","background":{"screenOpacity":1.5}})");
+        QVERIFY(!invalid);
+        QVERIFY(invalid.error.contains("background.screenOpacity"));
+
+        const auto loaded = writeAndLoad(themeJson("theme-defaults-test", pngData(), "/foreign/file.png"));
+        QVERIFY(loaded);
+        QCOMPARE(loaded.theme.displayName, QString("Imported"));
+        QVERIFY(loaded.theme.backgroundImagePath.isEmpty());
+        QCOMPARE(QImage::fromData(loaded.theme.backgroundImageData).pixelColor(0, 0), QColor(Qt::red));
+        QVERIFY(loaded.defaultedFields.contains("font.family"));
+        QVERIFY(loaded.defaultedFields.contains("background.imageOpacity"));
+        QVERIFY(!loaded.defaultedFields.contains("background.color"));
+        QVERIFY(!manager.hasTheme(loaded.theme.id));
+        QVERIFY(!QFile::exists(QDir(m_imagesDir).absoluteFilePath(loaded.theme.id + ".png")));
+    }
+
+    void importReportsAssignedIdAndRollsBackImageOnFailure() {
+        auto &manager = TerminalThemeManager::instance();
+        QDir directory(QFileInfo(m_imagesDir).absolutePath());
+        QVERIFY(directory.mkpath("."));
+        const QString originalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString inputPath = m_tmp.filePath("import.5250theme");
+        QFile input(inputPath);
+        QVERIFY(input.open(QIODevice::WriteOnly));
+        const auto originalJson = themeJson(originalId, pngData(), QString());
+        QCOMPARE(input.write(originalJson), originalJson.size());
+        input.close();
+
+        const QString blockedDestination = originalId + ".json";
+        QVERIFY(directory.mkdir(blockedDestination));
+        const auto removeDirectory = qScopeGuard([&] { directory.rmdir(blockedDestination); });
+        const auto before = manager.availableThemes();
+        const auto failed = manager.importThemeFile(inputPath);
+        QVERIFY(!failed);
+        QVERIFY(failed.error.contains(inputPath));
+        QVERIFY(failed.error.contains(blockedDestination));
+        QCOMPARE(manager.availableThemes(), before);
+        QVERIFY(!QFile::exists(QDir(m_imagesDir).filePath(originalId + ".png")));
+        QVERIFY(directory.rmdir(blockedDestination));
+
+        const auto first = manager.importThemeFile(inputPath);
+        QVERIFY(first);
+        QCOMPARE(first.originalId, originalId);
+        QCOMPARE(first.id, originalId);
+        const auto second = manager.importThemeFile(inputPath);
+        QVERIFY(second);
+        QCOMPARE(second.originalId, first.originalId);
+        QVERIFY(second.id != first.id);
+        const auto firstTheme = manager.theme(first.id);
+        const auto secondTheme = manager.theme(second.id);
+        QVERIFY(!firstTheme.builtin && !secondTheme.builtin);
+        QVERIFY(QFile::exists(firstTheme.backgroundImagePath));
+        QVERIFY(QFile::exists(secondTheme.backgroundImagePath));
+        QVERIFY(firstTheme.backgroundImagePath != secondTheme.backgroundImagePath);
+        QVERIFY(manager.deleteUserTheme(first.id));
+        QVERIFY(manager.deleteUserTheme(second.id));
+        QVERIFY(QFile::remove(firstTheme.backgroundImagePath));
+        QVERIFY(QFile::remove(secondTheme.backgroundImagePath));
+    }
+
+    void exportRejectsInvalidEmbeddedImageWithoutReplacingFile() {
+        auto &manager = TerminalThemeManager::instance();
+        const QString path = m_tmp.filePath("existing-output.5250theme");
+        QFile original(path);
+        QVERIFY(original.open(QIODevice::WriteOnly));
+        QCOMPARE(original.write("existing"), qint64(8));
+        original.close();
+
+        TerminalTheme theme;
+        theme.id = "invalid-embedded-image";
+        theme.backgroundMode = TerminalTheme::Image;
+        theme.backgroundImageData = "not an image";
+        const auto result = manager.exportThemeFile(theme, path);
+        QVERIFY(!result);
+        QVERIFY(result.error.contains(path));
+        QVERIFY(result.error.contains("background.imageData"));
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QCOMPARE(original.readAll(), QByteArray("existing"));
+    }
+
+    void portableThemeCanDeriveFromAnInstalledThemeWithTheSameId() {
+        auto &manager = TerminalThemeManager::instance();
+        TerminalTheme parent;
+        parent.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        parent.backgroundColor = QColor("#aec3db");
+        manager.registerTheme(parent);
+        const auto removeParent = qScopeGuard([&] { manager.deleteUserTheme(parent.id); });
+
+        const QString path = m_tmp.filePath("same-id-child.5250theme");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto input = QJsonDocument(QJsonObject{{"id", parent.id}, {"parentThemeId", parent.id}}).toJson();
+        QCOMPARE(file.write(input), input.size());
+        file.close();
+
+        const auto loaded = manager.loadThemeFile(path);
+        QVERIFY(loaded);
+        QCOMPARE(loaded.theme.id, parent.id);
+        QCOMPARE(loaded.theme.backgroundColor, parent.backgroundColor);
+        const auto imported = manager.saveImportedTheme(loaded);
+        QVERIFY(imported);
+        const auto removeImported = qScopeGuard([&] { manager.deleteUserTheme(imported.id); });
+        QCOMPARE(imported.originalId, parent.id);
+        QVERIFY(imported.id != parent.id);
+        QCOMPARE(manager.resolvedTheme(imported.id).backgroundColor, parent.backgroundColor);
+    }
+
+    void exportIsStandaloneAndEmbedsImages() {
+        auto &manager = TerminalThemeManager::instance();
+        TerminalTheme parent;
+        parent.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        parent.backgroundMode = TerminalTheme::Image;
+        parent.backgroundImageData = pngData();
+        parent.fontSize = 21;
+        parent.colorBlue = QColor("#abcdef");
+        manager.registerTheme(parent);
+        const auto deleteParent = qScopeGuard([&] { manager.deleteUserTheme(parent.id); });
+
+        const QString inputPath = m_tmp.filePath("child.5250theme");
+        QFile input(inputPath);
+        QVERIFY(input.open(QIODevice::WriteOnly));
+        const QJsonObject child{{"id", "portable-theme-child"}, {"parentThemeId", parent.id},
+                                {"font", QJsonObject{{"family", "Monospace"}}}};
+        const auto bytes = QJsonDocument(child).toJson();
+        QCOMPARE(input.write(bytes), bytes.size());
+        input.close();
+
+        const auto loaded = manager.loadThemeFile(inputPath);
+        QVERIFY(loaded);
+        QCOMPARE(loaded.theme.fontFamily, QString("Monospace"));
+        QCOMPARE(loaded.theme.fontSize, 21);
+        QCOMPARE(loaded.theme.colorBlue, parent.colorBlue);
+        QVERIFY(!loaded.defaultedFields.contains("font.size"));
+
+        const QString outputPath = m_tmp.filePath("standalone.5250theme");
+        const auto unknown = manager.exportThemeFile("unknown-theme-for-export-test", outputPath);
+        QVERIFY(!unknown);
+        QVERIFY(unknown.error.contains(outputPath));
+        QVERIFY(!QFile::exists(outputPath));
+        const auto output = manager.exportThemeFile(loaded.theme, outputPath);
+        QVERIFY(output);
+        QCOMPARE(output.path, outputPath);
+        QCOMPARE(output.id, loaded.theme.id);
+        QVERIFY(output.imageEmbedded);
+        QVERIFY(manager.deleteUserTheme(parent.id));
+
+        const auto portableTheme = manager.loadThemeFile(output.path);
+        QVERIFY(portableTheme);
+        QVERIFY(portableTheme.theme.parentThemeId.isEmpty());
+        QVERIFY(portableTheme.theme.backgroundImagePath.isEmpty());
+        QCOMPARE(portableTheme.theme.backgroundImageData, parent.backgroundImageData);
+        QCOMPARE(portableTheme.theme.fontSize, 21);
+        QCOMPARE(portableTheme.theme.colorBlue, parent.colorBlue);
+
+        const auto unwritable = manager.exportThemeFile(loaded.theme, m_tmp.path());
+        QVERIFY(!unwritable);
+        QVERIFY(unwritable.error.contains(m_tmp.path()));
+    }
+
   private:
     static QByteArray pngData() {
         QImage img(2, 2, QImage::Format_RGB32);

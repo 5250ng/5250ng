@@ -19,12 +19,17 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
+#include <QSet>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QUuid>
 #include <algorithm>
+#include <utility>
 
 namespace ui::themes {
 
@@ -54,6 +59,147 @@ ThemeSource checkThemeSource(const QString &path, const QString &id) {
     if (storedId.isEmpty())
         return ThemeSource::Unreadable;
     return storedId == id ? ThemeSource::SameTheme : ThemeSource::OtherTheme;
+}
+
+QString writeAtomic(const QString &path, const QByteArray &data) {
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()
+        || !file.flush() || !file.commit()) {
+        return file.errorString();
+    }
+    return {};
+}
+
+QString invalidValue(const QString &field, const QJsonValue &value, const QString &expected) {
+    const auto json = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
+    return QStringLiteral("Invalid %1 value %2. Expected %3.")
+        .arg(field, QString::fromUtf8(json.mid(1, json.size() - 2)).left(100), expected);
+}
+
+class ThemeFileValidation {
+  public:
+    explicit ThemeFileValidation(const QJsonObject &root) : m_root(root) {}
+
+    template <typename Predicate>
+    void fields(const char *section, std::initializer_list<const char *> keys,
+                Predicate valid, const char *description) {
+        if (!m_error.isEmpty())
+            return;
+        const QString prefix = QString::fromLatin1(section);
+        const auto group = m_root.value(prefix);
+        if (!prefix.isEmpty() && group.isUndefined())
+            return;
+        if (!prefix.isEmpty() && !group.isObject()) {
+            m_error = invalidValue(prefix, group, QStringLiteral("an object"));
+            return;
+        }
+        const auto values = prefix.isEmpty() ? m_root : group.toObject();
+        for (const char *name : keys) {
+            const QString key = QString::fromLatin1(name);
+            const auto value = values.value(key);
+            if (!value.isUndefined() && !valid(value)) {
+                const auto field = prefix.isEmpty() ? key : prefix + QLatin1Char('.') + key;
+                m_error = invalidValue(field, value, QString::fromLatin1(description));
+                return;
+            }
+        }
+    }
+
+    QString error() const { return m_error; }
+
+  private:
+    const QJsonObject &m_root;
+    QString m_error;
+};
+
+QString validateThemeFile(const QJsonObject &json) {
+    ThemeFileValidation validation(json);
+    const auto color = [](const QJsonValue &v) { return v.isString() && QColor(v.toString()).isValid(); };
+    const auto text = [](const QJsonValue &v) { return v.isString(); };
+    const auto boolean = [](const QJsonValue &v) { return v.isBool(); };
+    const auto decimal = [](double maximum) {
+        return [maximum](const QJsonValue &v) {
+            return v.isDouble() && v.toDouble() >= 0.0 && v.toDouble() <= maximum;
+        };
+    };
+    const auto oneOf = [](QStringList allowed) {
+        return [allowed = std::move(allowed)](const QJsonValue &v) {
+            return v.isString() && allowed.contains(v.toString());
+        };
+    };
+
+    validation.fields("", {"displayName", "description", "parentThemeId"}, text, "a string");
+    validation.fields("", {"builtin"}, boolean, "true or false");
+    validation.fields("", {"globalBrightness", "globalSaturation"}, decimal(2.0), "a number between 0 and 2");
+    validation.fields("", {"gridMode"}, oneOf({"packed", "wide"}), "packed or wide");
+    validation.fields("", {"cellGridColor"}, color, "a valid color");
+    validation.fields("background", {"mode"}, oneOf({"color", "image"}), "color or image");
+    validation.fields("background", {"color"}, color, "a valid color");
+    validation.fields("background", {"imageLayout"}, oneOf({"stretch", "tile", "center", "fit"}),
+                      "stretch, tile, center, or fit");
+    validation.fields("background", {"imageOpacity", "screenOpacity"}, decimal(1.0), "a number between 0 and 1");
+    validation.fields("background", {"imageData"}, text, "a base64-encoded image");
+    validation.fields("font", {"family"}, text, "a string");
+    validation.fields("font", {"size"}, [](const QJsonValue &v) { return v.toInt(-1) > 0; },
+                      "a positive integer");
+    validation.fields("colors", {"black", "blue", "green", "cyan", "red", "pink", "yellow", "white", "cursor"},
+                      color, "a valid color");
+    validation.fields("selection", {"background", "foreground", "border", "fieldIndicator"}, color, "a valid color");
+    validation.fields("columnSeparator", {"enabled"}, boolean, "true or false");
+    validation.fields("columnSeparator", {"color"}, color, "a valid color");
+    validation.fields("columnSeparator", {"style"}, oneOf({"solid", "dotted", "dimmed"}), "solid, dotted, or dimmed");
+    validation.fields("cursor", {"shape"}, oneOf({"block", "underline", "bar"}), "block, underline, or bar");
+    validation.fields("cursor", {"blinkMs"}, [](const QJsonValue &v) { return v.toInt(-1) >= 0; },
+                      "a non-negative integer");
+    validation.fields("crtEffect", {"enabled"}, boolean, "true or false");
+    validation.fields("crtEffect", {"scanlineIntensity", "glowRadius", "curvature", "phosphorBloom"},
+                      decimal(1.0), "a number between 0 and 1");
+    validation.fields("monochrome", {"enabled"}, boolean, "true or false");
+    validation.fields("monochrome", {"color"}, color, "a valid color");
+    validation.fields("hrule", {"color"}, color, "a valid color");
+    validation.fields("footer", {"kbdStateColor", "systemNameColor", "historyColor", "macroColor", "coordinatesColor"},
+                      color, "a valid color");
+    return validation.error();
+}
+
+void appendSuppliedFields(QSet<QString> &fields, const QJsonObject &source,
+                          const QString &prefix = {}) {
+    for (auto field = source.begin(); field != source.end(); ++field) {
+        const QString path = prefix + field.key();
+        if (field->isObject())
+            appendSuppliedFields(fields, field->toObject(), path + QLatin1Char('.'));
+        else
+            fields.insert(path);
+    }
+}
+
+void appendDefaultedFields(QStringList &fields, const QSet<QString> &supplied,
+                           const QJsonObject &defaults, const QJsonObject &resolved,
+                           const QString &prefix = {}) {
+    for (auto it = defaults.begin(); it != defaults.end(); ++it) {
+        const auto key = it.key();
+        if (key == "id" || key == "builtin")
+            continue;
+        const QString path = prefix + key;
+        const auto value = resolved.value(key);
+        if (it->isObject()) {
+            appendDefaultedFields(fields, supplied, it->toObject(), value.toObject(), path + QLatin1Char('.'));
+        } else if (!supplied.contains(path) && (value.isUndefined() || value == *it || key == "displayName")) {
+            fields.append(path);
+        }
+    }
+}
+
+QByteArray readImage(const QString &path) {
+    if (!QFileInfo(path).isFile())
+        return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const auto bytes = file.readAll();
+    return file.error() == QFileDevice::NoError && !QImage::fromData(bytes).isNull()
+        ? bytes : QByteArray{};
 }
 
 } // namespace
@@ -237,31 +383,46 @@ QString TerminalThemeManager::userThemesDir() const {
 
 QString TerminalThemeManager::uniqueId(const QString &baseId) const {
     QMutexLocker locker(&m_mutex);
-    if (!m_themes.contains(baseId)) {
+    return uniqueIdLocked(baseId, [](const QString &) { return false; });
+}
+
+QString TerminalThemeManager::uniqueIdLocked(
+    const QString &baseId, const std::function<bool(const QString &)> &occupied) const {
+    auto available = [&](const QString &id) { return !m_themes.contains(id) && !occupied(id); };
+    if (available(baseId))
         return baseId;
-    }
     for (int i = 1; i < 1000; ++i) {
-        QString candidate = baseId + "_" + QString::number(i);
-        if (!m_themes.contains(candidate)) {
+        const QString candidate = baseId + QLatin1Char('_') + QString::number(i);
+        if (available(candidate))
             return candidate;
-        }
     }
-    return baseId + "_" + QUuid::createUuid().toString(QUuid::Id128).left(8);
+    QString candidate;
+    do {
+        candidate = baseId + QLatin1Char('_') + QUuid::createUuid().toString(QUuid::Id128).left(8);
+    } while (!available(candidate));
+    return candidate;
 }
 
 bool TerminalThemeManager::saveUserTheme(const TerminalTheme &theme) {
-    QDir dir(userThemesDir());
-    if (!dir.exists() && !dir.mkpath(".")) {
-        return false;
-    }
-
     QMutexLocker locker(&m_mutex);
-    auto &paths = m_userThemePaths[theme.id];
+    if (!saveUserThemeLocked(theme).isEmpty())
+        return false;
+    locker.unlock();
+    emit themeRegistered(theme.id);
+    return true;
+}
+
+QString TerminalThemeManager::saveUserThemeLocked(const TerminalTheme &theme) {
+    QDir dir(userThemesDir());
+    if (!dir.exists() && !dir.mkpath("."))
+        return QStringLiteral("Could not create theme directory '%1'").arg(dir.absolutePath());
+
+    auto paths = m_userThemePaths.value(theme.id);
     QString path;
     while (!paths.isEmpty()) {
         const auto source = checkThemeSource(paths.last(), theme.id);
         if (source == ThemeSource::Unreadable)
-            return false;
+            return QStringLiteral("Could not read the previous theme file '%1'").arg(paths.last());
         if (source != ThemeSource::OtherTheme) {
             path = paths.last();
             break;
@@ -273,7 +434,7 @@ bool TerminalThemeManager::saveUserTheme(const TerminalTheme &theme) {
         filename.replace(QRegularExpression("[^a-zA-Z0-9_-]"), "_");
         path = dir.absoluteFilePath(filename + ".json");
         if (QFileInfo(path).isDir())
-            return false;
+            return QStringLiteral("Theme file '%1' is a directory").arg(path);
         auto occupied = [this](const QString &candidate) {
             const QFileInfo info(candidate);
             return info.exists() || info.isSymLink()
@@ -282,28 +443,21 @@ bool TerminalThemeManager::saveUserTheme(const TerminalTheme &theme) {
         };
         for (int suffix = 1; occupied(path); ++suffix)
             path = dir.absoluteFilePath(QStringLiteral("%1_%2.json").arg(filename).arg(suffix));
+        paths.append(path);
     }
     // Saving a copied theme must not write through a link outside the library.
     if (QFileInfo(path).isSymLink())
-        return false;
+        return QStringLiteral("Theme file '%1' is a symbolic link").arg(path);
 
-    QJsonDocument doc(theme.toJson());
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly))
-        return false;
-    const QByteArray data = doc.toJson(QJsonDocument::Indented);
-    if (f.write(data) != data.size() || !f.flush() || !f.commit())
-        return false;
-
-    // Update registry
     TerminalTheme saved = theme;
     saved.builtin = false;
-    if (paths.isEmpty())
-        m_userThemePaths[theme.id].append(path);
+    const auto error = writeAtomic(path, QJsonDocument(saved.toJson()).toJson(QJsonDocument::Indented));
+    if (!error.isEmpty())
+        return QStringLiteral("Could not save theme file '%1': %2").arg(path, error);
+
+    m_userThemePaths.insert(saved.id, paths);
     m_themes.insert(saved.id, saved);
-    locker.unlock();
-    emit themeRegistered(saved.id);
-    return true;
+    return {};
 }
 
 bool TerminalThemeManager::deleteUserTheme(const QString &id) {
@@ -361,87 +515,237 @@ TerminalTheme TerminalThemeManager::duplicateTheme(const QString &id,
 
 // --- Import/Export ---
 
-bool TerminalThemeManager::importTheme(const QString &filePath) {
-    QFile f(filePath);
-    if (!f.open(QIODevice::ReadOnly)) {
-        return false;
-    }
+LoadedThemeFile TerminalThemeManager::loadThemeFile(const QString &path) const {
+    LoadedThemeFile loaded;
+    loaded.path = QFileInfo(path).absoluteFilePath();
+    auto fail = [&](const QString &reason) {
+        loaded.error = QStringLiteral("Theme file '%1': %2").arg(loaded.path, reason);
+        return loaded;
+    };
 
-    QJsonParseError err{};
-    QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-    f.close();
+    QFile file(loaded.path);
+    if (path.isEmpty())
+        return fail(QStringLiteral("path must be a non-empty file path"));
+    const QFileInfo info(loaded.path);
+    if (info.exists() && !info.isFile())
+        return fail(QStringLiteral("expected a regular file"));
+    if (!file.open(QIODevice::ReadOnly))
+        return fail(file.errorString());
+    const QByteArray bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError)
+        return fail(file.errorString());
 
-    if (doc.isNull() || !doc.isObject()) {
-        return false;
-    }
+    QJsonParseError parseError;
+    const auto doc = QJsonDocument::fromJson(bytes, &parseError);
+    if (parseError.error != QJsonParseError::NoError)
+        return fail(QStringLiteral("invalid JSON at byte %1 (%2)").arg(parseError.offset).arg(parseError.errorString()));
+    if (!doc.isObject())
+        return fail(QStringLiteral("expected a JSON object"));
 
-    TerminalTheme theme = TerminalTheme::fromJson(doc.object());
-    // The id comes from the file and names files on disk (the theme JSON and
-    // its extracted image): keep only characters that cannot leave the themes
-    // directory, as saveUserTheme() does for the JSON file name.
-    if (theme.id.isEmpty()) {
-        return false;
+    auto json = doc.object();
+    const auto id = json.value("id");
+    if (!id.isString() || id.toString().trimmed().isEmpty())
+        return fail(id.isUndefined() ? QStringLiteral("missing id")
+                                     : invalidValue(QStringLiteral("id"), id, QStringLiteral("a non-empty string")));
+    const auto validationError = validateThemeFile(json);
+    if (!validationError.isEmpty())
+        return fail(validationError);
+
+    auto background = json.value("background").toObject();
+    background.remove("imagePath");
+    if (background.contains("imageData")) {
+        const auto encoded = background.value("imageData").toString();
+        const auto decoded = QByteArray::fromBase64Encoding(encoded.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+        if (!decoded || decoded.decoded.isEmpty()) {
+            return fail(invalidValue(QStringLiteral("background.imageData"), background.value("imageData"),
+                                     QStringLiteral("a base64-encoded image")));
+        }
     }
+    if (json.contains("background"))
+        json["background"] = background;
+    json["builtin"] = false;
+
+    QSet<QString> supplied;
+    appendSuppliedFields(supplied, json);
+    TerminalTheme theme = TerminalTheme::fromJson(json);
+    {
+        QMutexLocker locker(&m_mutex);
+        if (!theme.parentThemeId.isEmpty() && !m_themes.contains(theme.parentThemeId)) {
+            return fail(QStringLiteral("unknown parentThemeId '%1'").arg(theme.parentThemeId));
+        }
+        // A portable theme can intentionally derive from an installed
+        // theme whose ID it shares. The imported theme gets a unique ID.
+        const auto loadedId = theme.id;
+        theme.id.clear();
+        theme = theme.resolved([this, &supplied](const QString &id) {
+            const auto parent = m_themes.value(id);
+            if (!parent.id.isEmpty()) {
+                auto source = parent.m_loadedJson.isEmpty() ? parent.toJson() : parent.m_loadedJson;
+                // The selected theme supplies its own identity.
+                source.remove("displayName");
+                appendSuppliedFields(supplied, source);
+            }
+            return parent;
+        });
+        theme.id = loadedId;
+    }
+    // A trusted installed parent can contribute a local image, but an
+    // external theme file never supplies a local path.
+    if (theme.backgroundMode == TerminalTheme::Image && theme.backgroundImageData.isEmpty()
+        && !theme.backgroundImagePath.isEmpty()) {
+        theme.backgroundImageData = readImage(theme.backgroundImagePath);
+    }
+    theme.backgroundImagePath.clear();
+    if (!theme.backgroundImageData.isEmpty() && QImage::fromData(theme.backgroundImageData).isNull()) {
+        return fail(QStringLiteral("Invalid background.imageData. Expected a base64-encoded image."));
+    }
+    TerminalTheme defaults;
+    auto defaultsJson = defaults.toJson();
+    defaultsJson["monochrome"] = QJsonObject{{"enabled", defaults.monochrome},
+                                             {"color", defaults.monochromeColor.name()}};
+    appendDefaultedFields(loaded.defaultedFields, supplied, defaultsJson, theme.toJson());
+    loaded.theme = std::move(theme);
+    return loaded;
+}
+
+ThemeImportResult TerminalThemeManager::importThemeFile(const QString &path) {
+    return saveImportedTheme(loadThemeFile(path));
+}
+
+ThemeImportResult TerminalThemeManager::saveImportedTheme(const LoadedThemeFile &loaded) {
+    if (!loaded)
+        return {{}, {}, loaded.error.isEmpty() ? QStringLiteral("No validated theme was supplied") : loaded.error};
+
+    TerminalTheme theme = loaded.theme;
+    const QString originalId = theme.id;
+    auto fail = [&](const QString &reason) {
+        return ThemeImportResult{{}, originalId, QStringLiteral("Could not import '%1': %2").arg(loaded.path, reason)};
+    };
     theme.id.replace(QRegularExpression("[^a-zA-Z0-9_-]"), "_");
-    if (theme.id.count('_') == theme.id.size()) {
-        // Nothing usable left (only punctuation or non-ASCII characters)
+    if (theme.id.count('_') == theme.id.size())
         theme.id = QStringLiteral("imported_theme");
-    }
-
-    // Ensure unique id if collision
-    theme.id = uniqueId(theme.id);
     theme.builtin = false;
-    // A path in an imported file names a file on the exporting machine, and
-    // re-exporting would embed whatever this machine has at that path. Only
-    // an embedded image, extracted below, is kept.
     theme.backgroundImagePath.clear();
 
-    // If the theme has embedded image data, extract it
+    QMutexLocker locker(&m_mutex);
+    const QDir themesDir(userThemesDir());
+    const QDir images(themesDir.absoluteFilePath("images"));
+    const bool createdThemesDir = !themesDir.exists();
+    QLockFile libraryLock(themesDir.absoluteFilePath(".import.lock"));
+    QString extractedPath;
+    bool createdImagesDir = false;
+    auto removePartial = qScopeGuard([&] {
+        if (!extractedPath.isEmpty())
+            QFile::remove(extractedPath);
+        if (createdImagesDir)
+            QDir().rmdir(images.absolutePath());
+        libraryLock.unlock();
+        if (createdThemesDir)
+            QDir().rmdir(themesDir.absolutePath());
+    });
+    if (createdThemesDir && !themesDir.mkpath("."))
+        return fail(QStringLiteral("Could not create theme directory '%1'").arg(themesDir.absolutePath()));
+    if (!libraryLock.tryLock())
+        return fail(QStringLiteral("Could not lock the theme directory '%1'").arg(themesDir.absolutePath()));
+
+    // Other application instances can save themes after this registry loaded.
+    QSet<QString> idsOnDisk;
+    for (const auto &name : themesDir.entryList({"*.json", "*.5250theme"}, QDir::Files)) {
+        QFile file(themesDir.filePath(name));
+        if (file.open(QIODevice::ReadOnly))
+            idsOnDisk.insert(QJsonDocument::fromJson(file.readAll()).object().value("id").toString());
+    }
+    auto imagePath = [&images](const QString &id) { return images.absoluteFilePath(id + ".png"); };
+    theme.id = uniqueIdLocked(theme.id, [&](const QString &id) {
+        const QFileInfo info(imagePath(id));
+        return idsOnDisk.contains(id) || info.exists() || info.isSymLink();
+    });
+
     if (!theme.backgroundImageData.isEmpty()) {
-        QDir dir(userThemesDir() + "/images");
-        if (!dir.exists()) {
-            dir.mkpath(".");
+        if (QFileInfo(images.absolutePath()).isSymLink())
+            return fail(QStringLiteral("Image directory '%1' is a symbolic link").arg(images.absolutePath()));
+        if (!images.exists()) {
+            if (!images.mkpath("."))
+                return fail(QStringLiteral("Could not create image directory '%1'").arg(images.absolutePath()));
+            createdImagesDir = true;
         }
-        QString imgPath = dir.absoluteFilePath(theme.id + ".png");
-        QFile imgFile(imgPath);
-        if (imgFile.open(QIODevice::WriteOnly)) {
-            imgFile.write(theme.backgroundImageData);
-            imgFile.close();
-            theme.backgroundImagePath = imgPath;
-        }
+
+        const QString path = imagePath(theme.id);
+        const auto error = writeAtomic(path, theme.backgroundImageData);
+        if (!error.isEmpty())
+            return fail(QStringLiteral("Could not save image '%1': %2").arg(path, error));
+        extractedPath = path;
+        theme.backgroundImagePath = path;
     }
 
-    return saveUserTheme(theme);
+    const auto error = saveUserThemeLocked(theme);
+    if (!error.isEmpty())
+        return fail(error);
+    removePartial.dismiss();
+    libraryLock.unlock();
+    locker.unlock();
+    emit themeRegistered(theme.id);
+    return {theme.id, originalId, {}};
+}
+
+ThemeExportResult TerminalThemeManager::exportThemeFile(const QString &id, const QString &path) const {
+    const auto resolved = resolvedTheme(id);
+    if (resolved.id.isEmpty()) {
+        return {QFileInfo(path).absoluteFilePath(), id, false,
+                QStringLiteral("Could not export theme '%1' to '%2': unknown theme ID").arg(id, path)};
+    }
+    return exportThemeFile(resolved, path);
+}
+
+ThemeExportResult TerminalThemeManager::exportThemeFile(const TerminalTheme &theme, const QString &path) const {
+    ThemeExportResult result{QFileInfo(path).absoluteFilePath(), theme.id, false, {}};
+    auto fail = [&](const QString &reason) {
+        result.error = QStringLiteral("Could not export theme '%1' to '%2': %3").arg(result.id, result.path, reason);
+        return result;
+    };
+    if (path.isEmpty())
+        return fail(QStringLiteral("path must be a non-empty file path"));
+    if (theme.id.isEmpty())
+        return fail(QStringLiteral("missing theme ID"));
+
+    TerminalTheme copy;
+    {
+        QMutexLocker locker(&m_mutex);
+        copy = theme.resolved([this](const QString &id) { return m_themes.value(id); });
+    }
+    if (copy.backgroundMode == TerminalTheme::Image && copy.backgroundImageData.isEmpty()
+        && !copy.backgroundImagePath.isEmpty()) {
+        copy.backgroundImageData = readImage(copy.backgroundImagePath);
+    }
+
+    if (!copy.backgroundImageData.isEmpty() && QImage::fromData(copy.backgroundImageData).isNull())
+        return fail(QStringLiteral("Invalid background.imageData. Expected image bytes."));
+
+    // All values are explicit in the portable file. It works even when the
+    // receiving machine has no copy of the original parent or image.
+    copy.parentThemeId.clear();
+    copy.backgroundImagePath.clear();
+    const auto json = copy.toJson();
+    const auto invalid = validateThemeFile(json);
+    if (!invalid.isEmpty())
+        return fail(invalid);
+    const auto error = writeAtomic(result.path, QJsonDocument(json).toJson(QJsonDocument::Indented));
+    if (!error.isEmpty())
+        return fail(error);
+    result.imageEmbedded = !copy.backgroundImageData.isEmpty();
+    return result;
+}
+
+bool TerminalThemeManager::importTheme(const QString &filePath) {
+    return bool(importThemeFile(filePath));
 }
 
 bool TerminalThemeManager::exportTheme(const QString &id, const QString &filePath) const {
-    return exportTheme(resolvedTheme(id), filePath);
+    return bool(exportThemeFile(id, filePath));
 }
 
 bool TerminalThemeManager::exportTheme(const TerminalTheme &theme, const QString &filePath) const {
-    TerminalTheme t = theme;
-    if (t.id.isEmpty()) {
-        return false;
-    }
-
-    // Embed background image if it exists
-    if (t.backgroundMode == TerminalTheme::Image && !t.backgroundImagePath.isEmpty()
-        && t.backgroundImageData.isEmpty()) {
-        QFile imgFile(t.backgroundImagePath);
-        if (imgFile.open(QIODevice::ReadOnly)) {
-            const QByteArray data = imgFile.readAll();
-            imgFile.close();
-            // Embed only an actual image, never an arbitrary file the path
-            // happens to name.
-            if (!QImage::fromData(data).isNull())
-                t.backgroundImageData = data;
-        }
-    }
-
-    const QByteArray data = QJsonDocument(t.toJson()).toJson(QJsonDocument::Indented);
-    QSaveFile f(filePath);
-    return f.open(QIODevice::WriteOnly)
-        && f.write(data) == data.size() && f.flush() && f.commit();
+    return bool(exportThemeFile(theme, filePath));
 }
 
 } // namespace ui::themes

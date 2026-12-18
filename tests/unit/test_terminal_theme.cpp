@@ -51,8 +51,10 @@ class TestTerminalTheme : public QObject {
     // Theme inheritance
     void testResolvedNoParent();
     void testResolvedWithParent();
+    void testResolvedSparseJsonPreservesExplicitDefaultsAndEdits();
     void testResolvedMissingParent();
     void testResolvedMaxDepth();
+    void testResolvedLongSparseChain();
     void testResolvedPreservesDescription();
 };
 
@@ -368,6 +370,34 @@ void TestTerminalTheme::testResolvedWithParent() {
     QCOMPARE(resolved.fontSize, 16);
 }
 
+void TestTerminalTheme::testResolvedSparseJsonPreservesExplicitDefaultsAndEdits() {
+    TerminalTheme parent;
+    parent.id = "parent";
+    parent.fontFamily = "Parent Font";
+    parent.fontSize = 23;
+    parent.colorBlue = QColor("#68ad85");
+    parent.colorGreen = QColor("#001100");
+    parent.colorRed = QColor("#a127ea");
+    parent.monochrome = true;
+    const auto lookup = [&parent](const QString &) { return parent; };
+
+    auto child = TerminalTheme::fromJson({
+        {"id", "child"}, {"parentThemeId", "parent"},
+        {"font", QJsonObject{{"size", 14}}},
+        {"colors", QJsonObject{{"green", "#00ff00"}}},
+        {"monochrome", QJsonObject{{"enabled", false}}},
+    });
+    child.colorRed = QColor("#118822");
+
+    const auto resolved = child.resolved(lookup);
+    QCOMPARE(resolved.fontFamily, parent.fontFamily);
+    QCOMPARE(resolved.fontSize, 14); // Explicit default overrides the parent.
+    QCOMPARE(resolved.colorBlue, parent.colorBlue);
+    QCOMPARE(resolved.colorGreen, QColor("#00ff00")); // Also an explicit default.
+    QCOMPARE(resolved.colorRed, child.colorRed); // Programmatic edit survives.
+    QVERIFY(!resolved.monochrome);
+}
+
 void TestTerminalTheme::testResolvedMissingParent() {
     TerminalTheme child;
     child.id = "orphan";
@@ -402,6 +432,29 @@ void TestTerminalTheme::testResolvedMaxDepth() {
     // Should terminate without hanging
     TerminalTheme resolved = a.resolved(lookup, 5);
     QCOMPARE(resolved.id, QString("a"));
+}
+
+void TestTerminalTheme::testResolvedLongSparseChain() {
+    QMap<QString, TerminalTheme> themes;
+    TerminalTheme root;
+    root.id = "root";
+    root.colorGreen = QColor("#abcdef");
+    root.fontSize = 18;
+    themes.insert(root.id, root);
+
+    QString parent = root.id;
+    for (int i = 0; i < 8; ++i) {
+        const QString child = QString("child%1").arg(i);
+        themes.insert(child, TerminalTheme::fromJson({{"id", child}, {"parentThemeId", parent}}));
+        parent = child;
+    }
+
+    const auto lookup = [&themes](const QString &id) { return themes.value(id); };
+    const auto resolved = themes.value(parent).resolved(lookup);
+    QCOMPARE(resolved.colorGreen, root.colorGreen);
+    QCOMPARE(resolved.fontSize, root.fontSize);
+    QCOMPARE(resolved.id, parent);
+    QCOMPARE(themes.value(parent).resolved(lookup, 3).colorGreen, TerminalTheme{}.colorGreen);
 }
 
 void TestTerminalTheme::testResolvedPreservesDescription() {
