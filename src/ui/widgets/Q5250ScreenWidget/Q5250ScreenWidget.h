@@ -59,6 +59,7 @@ class TerminalCaptureStyle {
   public:
     explicit TerminalCaptureStyle(const ui::themes::TerminalTheme &theme);
     TerminalCaptureStyle(const ui::themes::TerminalTheme &theme, const QImage &background);
+    const QString &themeId() const { return m_theme.id; }
     const QImage &backgroundImage() const { return m_background; }
 
   private:

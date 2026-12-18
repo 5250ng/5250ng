@@ -177,9 +177,16 @@ class HeadlessMcpTest(unittest.TestCase):
         ffmpeg = shutil.which("ffmpeg")
         video = self.directory / "session.mp4"
         if ffmpeg:
+            unknown = self.tool("start_video_recording", path=str(video), format="mp4",
+                                theme="missing-test-theme", **args)
+            self.assertTrue(unknown["isError"])
+            self.assertIn("missing-test-theme", unknown["content"][0]["text"])
+            self.assertFalse(video.exists())
             video_start = self.tool("start_video_recording", path=str(video), format="mp4",
-                                    width=641, height=361, **args)
+                                    width=641, height=361, theme="classic_white", **args)
             self.assertFalse(video_start.get("isError"), video_start)
+            video_status = self.tool("video_recording_status", **args)
+            self.assertEqual(json.loads(video_status["content"][0]["text"])["theme"], "classic_white")
         send_second_screen.set()
         result = self.tool("wait_for_text", text="WORLD", timeout=2500, **args)
         self.assertFalse(result.get("isError"), result)

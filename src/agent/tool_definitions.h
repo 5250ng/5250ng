@@ -636,6 +636,18 @@ inline QJsonObject toolQuitSchema() {
     return {{"type", "object"}, {"properties", QJsonObject{}}};
 }
 
+inline QJsonObject toolMcpStartVideoSchema() {
+    auto schema = toolStartVideoSchema();
+    auto properties = schema.value("properties").toObject();
+    properties["session_id"] = QJsonObject{{"type", "string"}};
+    properties["theme"] = captureThemeProperty();
+    schema["properties"] = properties;
+    auto required = schema.value("required").toArray();
+    required.append("session_id");
+    schema["required"] = required;
+    return schema;
+}
+
 inline const QString kToolListThemes = QStringLiteral("list_themes");
 inline const QString kToolListThemesDescription = QStringLiteral(
     "List installed terminal themes and the application default. A session_id also reports "

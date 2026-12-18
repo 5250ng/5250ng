@@ -17,6 +17,7 @@
 #include "../main_window.h"
 #include "agent/tool_definitions.h"
 #include "logger/logger.h"
+#include "ui/themes/terminal_theme_manager.h"
 
 #include <QFileDialog>
 #include <QMessageBox>
@@ -120,11 +121,21 @@ QJsonObject MainWindow::runVideoTool(Session *session, const QString &name, cons
     const QSize frameSize = agent::terminalCaptureSize(args, defaults);
     if (!frameSize.isValid())
         return {{"error", "Width must be an integer from 320 to 7680 and height from 200 to 4320."}};
-    const auto style = display->currentCaptureStyle();
+    auto style = display->currentCaptureStyle();
+    const auto requestedTheme = args.value("theme");
+    if (!requestedTheme.isUndefined()) {
+        const QString id = requestedTheme.toString();
+        if (id.trimmed().isEmpty())
+            return {{"error", "Parameter theme must be a non-empty ID. Call list_themes for available IDs."}};
+        auto selected = ui::themes::TerminalThemeManager::instance().resolvedTheme(id);
+        if (selected.id.isEmpty())
+            return {{"error", QString("Unknown theme ID '%1'. Call list_themes for available IDs.").arg(id)}};
+        style = ui::widgets::TerminalCaptureStyle(session->themeOverrides.apply(std::move(selected)));
+    }
     const auto result = recorder->start(args.value("path").toString(), format, frameSize,
                                        [this, session, frameSize, style] {
         return renderVideoFrame(session, frameSize, style);
-    });
+    }, style.themeId());
     updateRecordingIndicator(session);
     return result;
 }

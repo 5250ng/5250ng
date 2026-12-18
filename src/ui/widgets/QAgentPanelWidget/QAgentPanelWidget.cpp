@@ -1967,7 +1967,8 @@ void QAgentPanelWidget::onStartRecordingToolCall(const agent::ToolCall &call) {
 agent::ToolResult QAgentPanelWidget::runRecordingTool(const agent::ToolCall &call) {
     if (!m_displayWidget)
         return {call.id, false, tr("Recording is unavailable in this session.")};
-    const auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    auto args = QJsonDocument::fromJson(call.arguments.toUtf8()).object();
+    args.remove("theme");
     const auto result = m_displayWidget->recordingTool(call.name, args);
     if (result.contains("error"))
         return {call.id, false, result.value("error").toString()};
