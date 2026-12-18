@@ -454,13 +454,21 @@ void ConnectDialog::setupUI() {
     QFormLayout *themeLayout = new QFormLayout(themeGroup);
     m_themeCombo = new QComboBox(this);
     auto &themeMgr = ui::themes::TerminalThemeManager::instance();
-    for (const QString &id : themeMgr.availableThemes()) {
-        ui::themes::TerminalTheme t = themeMgr.theme(id);
-        QString label = t.displayName;
-        if (t.builtin)
-            label += " (built-in)";
-        m_themeCombo->addItem(label, id);
-    }
+    const auto refreshThemes = [this, &themeMgr] {
+        const auto selected = m_themeCombo->currentData();
+        const QSignalBlocker blocker(m_themeCombo);
+        m_themeCombo->clear();
+        for (const QString &id : themeMgr.availableThemes()) {
+            const auto theme = themeMgr.theme(id);
+            const QString label = theme.builtin ? theme.displayName + " (built-in)" : theme.displayName;
+            m_themeCombo->addItem(label, id);
+        }
+        const int index = m_themeCombo->findData(selected);
+        if (index >= 0)
+            m_themeCombo->setCurrentIndex(index);
+    };
+    refreshThemes();
+    connect(&themeMgr, &ui::themes::TerminalThemeManager::themeRegistered, this, refreshThemes);
     themeLayout->addRow("Theme:", m_themeCombo);
     themeGroup->setLayout(themeLayout);
     const int themePage = addPage(themeGroup);

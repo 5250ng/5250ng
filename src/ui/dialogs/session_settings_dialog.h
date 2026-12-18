@@ -92,7 +92,7 @@ class SessionSettingsDialog : public QDialog {
     QWidget *buildCRTSection();
     QWidget *buildBrightnessSection();
 
-    void populateThemeDropdown();
+    void populateThemeDropdown(bool loadSelection = true);
     void loadThemeToUI(const ui::themes::TerminalTheme &theme,
                        const ui::themes::TerminalTheme &rawTheme);
     ui::themes::TerminalTheme collectThemeFromUI() const;

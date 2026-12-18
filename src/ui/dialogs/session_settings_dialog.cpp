@@ -27,12 +27,16 @@
 #include <QHBoxLayout>
 #include <QRandomGenerator>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QVBoxLayout>
 
 SessionSettingsDialog::SessionSettingsDialog(QWidget *parent) : QDialog(parent) {
     setupUI();
     populateThemeDropdown();
+    auto &manager = ui::themes::TerminalThemeManager::instance();
+    connect(&manager, &ui::themes::TerminalThemeManager::themeRegistered, this,
+            [this] { populateThemeDropdown(false); });
 }
 
 // --- Setup ---
@@ -685,10 +689,11 @@ void SessionSettingsDialog::onColorSwatchClicked() {
 
 // --- Theme dropdown ---
 
-void SessionSettingsDialog::populateThemeDropdown() {
+void SessionSettingsDialog::populateThemeDropdown(bool loadSelection) {
     auto &mgr = ui::themes::TerminalThemeManager::instance();
     QString filter = m_themeFilter ? m_themeFilter->text().trimmed() : QString();
-    m_themeCombo->blockSignals(true);
+    const auto previous = m_themeCombo->currentData();
+    const QSignalBlocker blocker(m_themeCombo);
     m_themeCombo->clear();
     for (const QString &id : mgr.availableThemes()) {
         ui::themes::TerminalTheme t = mgr.theme(id);
@@ -704,7 +709,11 @@ void SessionSettingsDialog::populateThemeDropdown() {
         if (t.builtin) label += " (built-in)";
         m_themeCombo->addItem(label, id);
     }
-    m_themeCombo->blockSignals(false);
+    if (!loadSelection) {
+        // An external import adds a choice while the editor holds a draft.
+        m_themeCombo->setCurrentIndex(m_themeCombo->findData(previous));
+        return;
+    }
 
     // Select default
     int idx = m_themeCombo->findData(m_currentThemeId);
@@ -1148,7 +1157,6 @@ void SessionSettingsDialog::onImportTheme() {
 
     auto &mgr = ui::themes::TerminalThemeManager::instance();
     if (mgr.importTheme(path)) {
-        populateThemeDropdown();
         qt_ui_style::StyledMessageBox::information(this, "Import", "Theme imported successfully.");
     } else {
         qt_ui_style::StyledMessageBox::warning(this, "Import", "Failed to import theme.");
