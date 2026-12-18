@@ -63,6 +63,7 @@
 #include <memory>
 #include <QWidgetAction>
 #include "ui/themes/terminal_theme_manager.h"
+#include "ui/themes/terminal_presentation.h"
 #include "ui/themes/manager.h"
 #include "ui/window_geometry.h"
 #include <QDragEnterEvent>
@@ -1672,42 +1673,26 @@ void MainWindow::applyThemeToSession(Session *session, const QString &themeId) {
 }
 
 void MainWindow::applyTerminalTheme(Session *session, const ui::themes::TerminalTheme &theme) {
-    // Background image stored on session, painted in container's event filter
-    if (theme.backgroundMode == ui::themes::TerminalTheme::Image) {
-        if (!theme.backgroundImagePath.isEmpty()) {
-            session->bgImage = QPixmap(theme.backgroundImagePath);
-        } else if (!theme.backgroundImageData.isEmpty()) {
-            session->bgImage.loadFromData(theme.backgroundImageData);
-        } else {
-            session->bgImage = QPixmap();
-        }
-        session->bgImageLayout = theme.backgroundImageLayout;
-        session->bgImageOpacity = theme.backgroundImageOpacity;
-    } else {
-        session->bgImage = QPixmap();
-    }
-    // Invalidate cached scaled background so it's regenerated on next paint
-    session->bgImageScaled = QPixmap();
-    session->bgImageScaledSize = QSize();
+    if (session->terminalView)
+        session->terminalView->applyTerminalTheme(theme);
+    session->bgImage = session->displayWidget->currentCaptureStyle().backgroundImage();
+    session->bgImageLayout = theme.backgroundImageLayout;
+    session->bgImageOpacity = theme.backgroundImageOpacity;
+    session->terminalBackground = theme.adjustColor(theme.backgroundColor);
 
-    // Container transparency when background image is active
-    bool hasBgImage = (theme.backgroundMode == ui::themes::TerminalTheme::Image
-                       && theme.screenBackgroundOpacity < 1.0);
+    const bool hasBgImage = !session->bgImage.isNull() && theme.screenBackgroundOpacity < 1.0;
     session->terminalContainer->setAttribute(Qt::WA_TranslucentBackground, hasBgImage);
     session->terminalContainer->setAutoFillBackground(false);
+    session->terminalContainer->update();
 
-    if (session->terminalView) {
-        session->terminalView->applyTerminalTheme(theme);
-    }
-    QColor bgWithAlpha = theme.backgroundColor;
-    if (hasBgImage) {
+    QColor bgWithAlpha = session->terminalBackground;
+    if (hasBgImage)
         bgWithAlpha.setAlphaF(theme.screenBackgroundOpacity);
-    }
     QString bgRgba = hasBgImage
         ? QString("rgba(%1,%2,%3,%4)")
               .arg(bgWithAlpha.red()).arg(bgWithAlpha.green())
               .arg(bgWithAlpha.blue()).arg(bgWithAlpha.alphaF(), 0, 'f', 2)
-        : theme.backgroundColor.name(QColor::HexRgb);
+        : session->terminalBackground.name(QColor::HexRgb);
     if (session->statusBar) {
         session->statusBar->setStyleSheet(
             QString("background-color: %1;").arg(bgRgba));
@@ -1843,42 +1828,14 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
             }
         }
     }
-    // Paint background image behind children in the terminal container
     if (event->type() == QEvent::Paint) {
-        for (auto *s : m_sessions) {
-            if (obj == s->terminalContainer && !s->bgImage.isNull()) {
-                QPainter p(s->terminalContainer);
-                p.setOpacity(s->bgImageOpacity);
-                QRect r = s->terminalContainer->rect();
-                switch (s->bgImageLayout) {
-                case ui::themes::TerminalTheme::Stretch:
-                    // Use cached scaled pixmap; regenerate only when size changes
-                    if (s->bgImageScaledSize != r.size()) {
-                        s->bgImageScaled = s->bgImage.scaled(r.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-                        s->bgImageScaledSize = r.size();
-                    }
-                    p.drawPixmap(0, 0, s->bgImageScaled);
-                    break;
-                case ui::themes::TerminalTheme::Tile:
-                    for (int y = 0; y < r.height(); y += s->bgImage.height())
-                        for (int x = 0; x < r.width(); x += s->bgImage.width())
-                            p.drawPixmap(x, y, s->bgImage);
-                    break;
-                case ui::themes::TerminalTheme::Center:
-                    p.drawPixmap((r.width() - s->bgImage.width()) / 2,
-                                 (r.height() - s->bgImage.height()) / 2,
-                                 s->bgImage);
-                    break;
-                case ui::themes::TerminalTheme::Fit:
-                    if (s->bgImageScaledSize != r.size()) {
-                        s->bgImageScaled = s->bgImage.scaled(r.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-                        s->bgImageScaledSize = r.size();
-                    }
-                    p.drawPixmap((r.width() - s->bgImageScaled.width()) / 2,
-                                 (r.height() - s->bgImageScaled.height()) / 2,
-                                 s->bgImageScaled);
-                    break;
-                }
+        for (auto *session : m_sessions) {
+            if (obj == session->terminalContainer && session->terminalBackground.isValid()) {
+                QPainter painter(session->terminalContainer);
+                const auto bounds = session->terminalContainer->rect();
+                painter.fillRect(bounds, session->terminalBackground);
+                ui::themes::paintTerminalBackgroundImage(painter, bounds, session->bgImage,
+                    session->bgImageLayout, session->bgImageOpacity);
                 break;
             }
         }

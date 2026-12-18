@@ -120,7 +120,7 @@ QJsonObject MainWindow::runVideoTool(Session *session, const QString &name, cons
     const QSize frameSize = agent::terminalCaptureSize(args, defaults);
     if (!frameSize.isValid())
         return {{"error", "Width must be an integer from 320 to 7680 and height from 200 to 4320."}};
-    const ui::widgets::TerminalCaptureStyle style(effectiveTerminalTheme(session));
+    const auto style = display->currentCaptureStyle();
     const auto result = recorder->start(args.value("path").toString(), format, frameSize,
                                        [this, session, frameSize, style] {
         return renderVideoFrame(session, frameSize, style);

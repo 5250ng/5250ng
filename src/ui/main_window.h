@@ -260,9 +260,8 @@ class MainWindow : public MainWindowBase {
         ui::widgets::QCRTOverlayWidget *crtOverlay;
         // Background image (painted in container's Paint event via event filter)
         SessionThemeOverrides themeOverrides;
-        QPixmap bgImage;
-        QPixmap bgImageScaled;       // Cached scaled version
-        QSize bgImageScaledSize;     // Size the cache was generated for
+        QImage bgImage;
+        QColor terminalBackground;
         ui::themes::TerminalTheme::BackgroundImageLayout bgImageLayout =
             ui::themes::TerminalTheme::Stretch;
         double bgImageOpacity = 1.0;
