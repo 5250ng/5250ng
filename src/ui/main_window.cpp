@@ -1073,6 +1073,10 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 if (!error.isEmpty())
                     showRecordingError(tr("Video Recording"), path, error);
             });
+    display->setCaptureThemeTransform([this, display](ui::themes::TerminalTheme theme) {
+        const auto *current = sessionForDisplay(display);
+        return current ? current->themeOverrides.apply(std::move(theme)) : theme;
+    });
     display->setRecordingToolHandler([this, display](const QString &name, const QJsonObject &args) {
         for (auto *candidate : m_sessions) {
             if (candidate->displayWidget == display)
