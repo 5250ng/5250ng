@@ -272,9 +272,9 @@ QJsonObject TerminalTheme::toJson() const {
     json["gridMode"] = gridModeToString(gridMode);
 
     // Monochrome
-    if (monochrome) {
+    if (monochrome || !parentThemeId.isEmpty() || monochromeColor != TerminalTheme{}.monochromeColor) {
         QJsonObject mono;
-        mono["enabled"] = true;
+        mono["enabled"] = monochrome;
         mono["color"] = colorToHex(monochromeColor);
         json["monochrome"] = mono;
     }
@@ -312,6 +312,7 @@ QJsonObject TerminalTheme::toJson() const {
 
 TerminalTheme TerminalTheme::fromJson(const QJsonObject &json) {
     TerminalTheme t;
+    t.m_loadedJson = json;
 
     t.id          = json["id"].toString();
     t.displayName = json["displayName"].toString(t.id);
@@ -327,6 +328,10 @@ TerminalTheme TerminalTheme::fromJson(const QJsonObject &json) {
         t.backgroundImagePath    = bg["imagePath"].toString();
         if (bg.contains("imageData")) {
             t.backgroundImageData = QByteArray::fromBase64(bg["imageData"].toString().toLatin1());
+            // Only the presence of the source field affects inheritance.
+            // Avoid retaining a second encoded copy of the decoded image.
+            bg["imageData"] = true;
+            t.m_loadedJson["background"] = bg;
         }
         t.backgroundImageLayout  = imageLayoutFromString(bg["imageLayout"].toString());
         t.backgroundImageOpacity = bg["imageOpacity"].toDouble(1.0);
@@ -336,7 +341,7 @@ TerminalTheme TerminalTheme::fromJson(const QJsonObject &json) {
     // Font
     if (json.contains("font") && json["font"].isObject()) {
         QJsonObject fontObj = json["font"].toObject();
-        t.fontFamily = fontObj["family"].toString("Courier");
+        t.fontFamily = fontObj["family"].toString(t.fontFamily);
         t.fontSize   = fontObj["size"].toInt(14);
     }
 
@@ -434,101 +439,71 @@ TerminalTheme TerminalTheme::fromJson(const QJsonObject &json) {
 
 // --- Theme inheritance ---
 
+namespace {
+
+QJsonObject inheritThemeValues(QJsonObject inherited, const QJsonObject &values,
+                               const QJsonObject &explicitValues, const QJsonObject &originalValues) {
+    for (auto value = values.begin(); value != values.end(); ++value) {
+        const auto key = value.key();
+        const auto explicitValue = explicitValues.value(key);
+        const auto originalValue = originalValues.value(key);
+        if (value->isObject()) {
+            auto section = inheritThemeValues(inherited.value(key).toObject(), value->toObject(),
+                                              explicitValue.toObject(), originalValue.toObject());
+            if (!section.isEmpty())
+                inherited[key] = section;
+        } else if (!explicitValue.isUndefined() || *value != originalValue) {
+            inherited[key] = *value;
+        }
+    }
+    return inherited;
+}
+
+} // namespace
+
 TerminalTheme TerminalTheme::resolved(
-    const std::function<TerminalTheme(const QString &)> &lookup,
-    int maxDepth) const {
-
-    if (parentThemeId.isEmpty() || maxDepth <= 0) {
+    const std::function<TerminalTheme(const QString &)> &lookup, int maxDepth) const {
+    if (parentThemeId.isEmpty() || maxDepth <= 0)
         return *this;
+
+    const TerminalTheme parent = lookup(parentThemeId);
+    if (parent.id.isEmpty())
+        return *this;
+
+    auto inherited = parent.resolved(lookup, maxDepth - 1).toJson();
+    const auto values = toJson();
+    const auto &explicitValues = m_loadedJson.isEmpty() ? values : m_loadedJson;
+    // The presence of an embedded image controls inheritance. There is no
+    // need to decode the same base64 again when comparing edits.
+    auto sourceForComparison = m_loadedJson;
+    auto sourceBackground = sourceForComparison.value("background").toObject();
+    sourceBackground.remove("imageData");
+    sourceForComparison["background"] = sourceBackground;
+    const auto originalValues = m_loadedJson.isEmpty()
+        ? QJsonObject{} : fromJson(sourceForComparison).toJson();
+
+    // A replacement image supplies its own source. Never combine it with a
+    // conflicting path or embedded image left over from the parent.
+    auto inheritedBackground = inherited.value("background").toObject();
+    const auto explicitBackground = explicitValues.value("background").toObject();
+    const auto originalBackground = originalValues.value("background").toObject();
+    const auto background = values.value("background").toObject();
+    if (m_loadedJson.isEmpty() || explicitBackground.contains("imageData")
+        || explicitBackground.contains("imagePath")
+        || background.value("imagePath") != originalBackground.value("imagePath")
+        || background.contains("imageData")) {
+        inheritedBackground.remove("imagePath");
+        inheritedBackground.remove("imageData");
+        inherited["background"] = inheritedBackground;
     }
 
-    TerminalTheme parent = lookup(parentThemeId);
-    if (parent.id.isEmpty()) {
-        // Parent not found - return self as-is
-        return *this;
-    }
-
-    // Recursively resolve the parent
-    TerminalTheme resolvedParent = parent.resolved(lookup, maxDepth - 1);
-
-    // Start with the resolved parent and overlay our values.
-    // For simplicity, we overlay all explicitly-set fields.
-    // In this implementation, *all* fields from the child override the parent
-    // (a more granular approach would track which fields were explicitly set).
-    TerminalTheme result = resolvedParent;
-
-    // Always override identity
-    result.id          = id;
+    auto result = fromJson(inheritThemeValues(inherited, values, explicitValues, originalValues));
+    // Metadata belongs to the selected theme, including empty values.
+    result.id = id;
     result.displayName = displayName;
     result.description = description;
-    result.builtin     = builtin;
+    result.builtin = builtin;
     result.parentThemeId = parentThemeId;
-
-    // Override all visual properties from child
-    result.backgroundMode         = backgroundMode;
-    result.backgroundColor        = backgroundColor;
-    result.backgroundImagePath    = backgroundImagePath;
-    result.backgroundImageData    = backgroundImageData;
-    result.backgroundImageLayout  = backgroundImageLayout;
-    result.backgroundImageOpacity = backgroundImageOpacity;
-    result.screenBackgroundOpacity = screenBackgroundOpacity;
-
-    result.fontFamily = fontFamily;
-    result.fontSize   = fontSize;
-
-    result.colorBlack  = colorBlack;
-    result.colorBlue   = colorBlue;
-    result.colorGreen  = colorGreen;
-    result.colorCyan   = colorCyan;
-    result.colorRed    = colorRed;
-    result.colorPink   = colorPink;
-    result.colorYellow = colorYellow;
-    result.colorWhite  = colorWhite;
-
-    result.selectionBackground = selectionBackground;
-    result.selectionForeground = selectionForeground;
-    result.selectionBorder     = selectionBorder;
-    result.fieldIndicatorColor = fieldIndicatorColor;
-
-    result.columnSeparatorEnabled = columnSeparatorEnabled;
-    result.columnSeparatorColor = columnSeparatorColor;
-    result.columnSeparatorStyle = columnSeparatorStyle;
-    result.cellGridColor = cellGridColor;
-
-    result.cursorColor      = cursorColor;
-    result.cursorShape      = cursorShape;
-    result.cursorBlinkRateMs = cursorBlinkRateMs;
-
-    result.gridMode = gridMode;
-
-    result.monochrome = monochrome;
-    result.monochromeColor = monochromeColor;
-
-    result.crtEffectEnabled     = crtEffectEnabled;
-    result.crtScanlineIntensity = crtScanlineIntensity;
-    result.crtGlowRadius        = crtGlowRadius;
-    result.crtCurvature         = crtCurvature;
-    result.crtPhosphorBloom     = crtPhosphorBloom;
-
-    // HRule (only override if explicitly set in child)
-    if (hruleColor.isValid())
-        result.hruleColor = hruleColor;
-
-    // Footer indicator colors (only override if explicitly set in child)
-    if (footerKbdStateColor.isValid())
-        result.footerKbdStateColor = footerKbdStateColor;
-    if (footerSystemNameColor.isValid())
-        result.footerSystemNameColor = footerSystemNameColor;
-    if (footerHistoryColor.isValid())
-        result.footerHistoryColor = footerHistoryColor;
-    if (footerMacroColor.isValid())
-        result.footerMacroColor = footerMacroColor;
-    if (footerCoordinatesColor.isValid())
-        result.footerCoordinatesColor = footerCoordinatesColor;
-
-    result.globalBrightness = globalBrightness;
-    result.globalSaturation = globalSaturation;
-
     return result;
 }
 

@@ -142,6 +142,12 @@ struct TerminalTheme {
     static CursorShape cursorShapeFromString(const QString &str);
     static QString gridModeToString(GridMode mode);
     static GridMode gridModeFromString(const QString &str);
+
+  private:
+    friend class TerminalThemeManager;
+    // Omitted JSON fields inherit. Keep the source so a later programmatic
+    // edit to an omitted value can still become an explicit override.
+    QJsonObject m_loadedJson;
 };
 
 } // namespace ui::themes

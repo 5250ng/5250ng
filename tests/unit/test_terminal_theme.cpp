@@ -51,6 +51,7 @@ class TestTerminalTheme : public QObject {
     // Theme inheritance
     void testResolvedNoParent();
     void testResolvedWithParent();
+    void testResolvedSparseJsonPreservesExplicitDefaultsAndEdits();
     void testResolvedMissingParent();
     void testResolvedMaxDepth();
     void testResolvedPreservesDescription();
@@ -366,6 +367,34 @@ void TestTerminalTheme::testResolvedWithParent() {
     QCOMPARE(resolved.colorGreen, QColor(0, 255, 0));
     QCOMPARE(resolved.fontFamily, QString("IBM 3270"));
     QCOMPARE(resolved.fontSize, 16);
+}
+
+void TestTerminalTheme::testResolvedSparseJsonPreservesExplicitDefaultsAndEdits() {
+    TerminalTheme parent;
+    parent.id = "parent";
+    parent.fontFamily = "Parent Font";
+    parent.fontSize = 23;
+    parent.colorBlue = QColor("#68ad85");
+    parent.colorGreen = QColor("#001100");
+    parent.colorRed = QColor("#a127ea");
+    parent.monochrome = true;
+    const auto lookup = [&parent](const QString &) { return parent; };
+
+    auto child = TerminalTheme::fromJson({
+        {"id", "child"}, {"parentThemeId", "parent"},
+        {"font", QJsonObject{{"size", 14}}},
+        {"colors", QJsonObject{{"green", "#00ff00"}}},
+        {"monochrome", QJsonObject{{"enabled", false}}},
+    });
+    child.colorRed = QColor("#118822");
+
+    const auto resolved = child.resolved(lookup);
+    QCOMPARE(resolved.fontFamily, parent.fontFamily);
+    QCOMPARE(resolved.fontSize, 14); // Explicit default overrides the parent.
+    QCOMPARE(resolved.colorBlue, parent.colorBlue);
+    QCOMPARE(resolved.colorGreen, QColor("#00ff00")); // Also an explicit default.
+    QCOMPARE(resolved.colorRed, child.colorRed); // Programmatic edit survives.
+    QVERIFY(!resolved.monochrome);
 }
 
 void TestTerminalTheme::testResolvedMissingParent() {

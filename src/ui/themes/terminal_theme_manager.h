@@ -24,6 +24,32 @@
 
 namespace ui::themes {
 
+struct LoadedThemeFile {
+    QString path;
+    TerminalTheme theme;
+    QStringList defaultedFields;
+    QString error;
+
+    explicit operator bool() const { return error.isEmpty() && !theme.id.isEmpty(); }
+};
+
+struct ThemeImportResult {
+    QString id;
+    QString originalId;
+    QString error;
+
+    explicit operator bool() const { return !id.isEmpty(); }
+};
+
+struct ThemeExportResult {
+    QString path;
+    QString id;
+    bool imageEmbedded = false;
+    QString error;
+
+    explicit operator bool() const { return error.isEmpty(); }
+};
+
 class TerminalThemeManager : public QObject {
     Q_OBJECT
 
@@ -53,6 +79,12 @@ class TerminalThemeManager : public QObject {
     TerminalTheme duplicateTheme(const QString &id, const QString &newDisplayName);
 
     // Import/Export (.5250theme or .json)
+    LoadedThemeFile loadThemeFile(const QString &path) const;
+    ThemeImportResult importThemeFile(const QString &path);
+    ThemeImportResult saveImportedTheme(const LoadedThemeFile &loaded);
+    ThemeExportResult exportThemeFile(const QString &id, const QString &path) const;
+    ThemeExportResult exportThemeFile(const TerminalTheme &theme, const QString &path) const;
+
     bool importTheme(const QString &filePath);
     bool exportTheme(const QString &id, const QString &filePath) const;
     bool exportTheme(const TerminalTheme &theme, const QString &filePath) const;
@@ -72,6 +104,8 @@ class TerminalThemeManager : public QObject {
     bool registerThemeFromJsonResource(const QString &resourcePath);
     QString userThemesDir() const;
     QString uniqueId(const QString &baseId) const;
+    QString uniqueIdLocked(const QString &baseId, const std::function<bool(const QString &)> &occupied) const;
+    QString saveUserThemeLocked(const TerminalTheme &theme);
 
     QMap<QString, TerminalTheme> m_themes;
     QMap<QString, QStringList> m_userThemePaths;
