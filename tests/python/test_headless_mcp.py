@@ -268,6 +268,22 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertFalse(self.tool("quit").get("isError"))
         self.assertEqual(self.process.wait(timeout=5), 0)
 
+    def test_screenshot_theme_is_capture_only(self):
+        self.start()
+        opened = self.tool("create_session", hostname="127.0.0.1", port=1)
+        args = {"session_id": opened["_meta"]["5250ng/connection"]["session_id"], "width": 320, "height": 200}
+        path = self.directory / "selected.png"
+        invalid = self.tool("screenshot", path=str(path), theme="missing-theme", **args)
+        self.assertTrue(invalid["isError"])
+        self.assertFalse(path.exists())
+        self.assertIn("missing-theme", invalid["content"][0]["text"])
+        self.assertFalse(self.tool("screenshot", path=str(path), theme="classic_white", **args)["isError"])
+        default_path = self.directory / "default.png"
+        self.assertFalse(self.tool("screenshot", path=str(default_path), **args)["isError"])
+        self.assertNotEqual(path.read_bytes(), default_path.read_bytes())
+        current = self.tool("list_themes", session_id=args["session_id"])
+        self.assertEqual(json.loads(current["content"][0]["text"])["session"]["id"], "ibm_infowindow_ii")
+
     def test_list_themes_reports_default_and_session_appearance(self):
         self.start()
         result = self.tool("list_themes")

@@ -36,6 +36,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QPointer>
@@ -881,20 +882,52 @@ QJsonObject McpToolHandler::handleScreenshot(const QJsonObject &args) {
     const QSize size = agent::terminalCaptureSize(args);
     if (!size.isValid())
         return makeResult("Width must be an integer from 320 to 7680 and height from 200 to 4320.", true);
-    const QImage image = widget->compositeScreenImage(size);
+    QImage image;
+    const auto requestedTheme = args.value("theme");
+    if (requestedTheme.isUndefined()) {
+        image = widget->compositeScreenImage(size);
+    } else {
+        const QString id = requestedTheme.toString();
+        if (id.trimmed().isEmpty())
+            return makeResult("Parameter theme must be a non-empty ID. Call list_themes for available IDs.", true);
+        auto theme = ui::themes::TerminalThemeManager::instance().resolvedTheme(id);
+        if (theme.id.isEmpty())
+            return makeResult(QString("Unknown theme ID '%1'. Call list_themes for available IDs.").arg(id), true);
+        const ui::widgets::TerminalCaptureStyle style(widget->addCaptureOverrides(std::move(theme)));
+        image = widget->compositeScreenImage(size, style);
+    }
     if (image.isNull()) {
         MCP_ERROR("Screenshot capture returned a null image");
         return makeResult("Failed to capture screenshot.", true);
     }
 
     QFileInfo fi(path);
-    QDir().mkpath(fi.absolutePath());
-
-    if (!image.save(path, "PNG")) {
-        MCP_ERROR(QString("Failed to save screenshot to: %1").arg(path));
-        return makeResult("Failed to save screenshot to: " + path, true);
+    QStringList missing;
+    for (QFileInfo parent(fi.absolutePath()); !parent.exists(); parent.setFile(parent.absolutePath())) {
+        if (parent.absoluteFilePath() == parent.absolutePath())
+            return makeResult(QString("Could not locate a directory for screenshot '%1'.").arg(path), true);
+        missing.prepend(parent.absoluteFilePath());
     }
+    QStringList created;
+    auto removeEmptyDirectories = qScopeGuard([&created] {
+        for (auto it = created.crbegin(); it != created.crend(); ++it)
+            QDir().rmdir(*it);
+    });
+    for (const auto &directory : std::as_const(missing)) {
+        if (QDir().mkdir(directory))
+            created.append(directory);
+        else if (!QFileInfo(directory).isDir())
+            return makeResult(QString("Could not create screenshot directory '%1'.").arg(directory), true);
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return makeResult(QString("Could not save screenshot '%1': %2").arg(path, file.errorString()), true);
+    if (!image.save(&file, "PNG"))
+        return makeResult(QString("Could not encode screenshot '%1': %2").arg(path, file.errorString()), true);
+    if (!file.commit())
+        return makeResult(QString("Could not save screenshot '%1': %2").arg(path, file.errorString()), true);
 
+    removeEmptyDirectories.dismiss();
     MCP_LOG(QString("Screenshot saved: %1 (%2x%3)")
                 .arg(fi.absoluteFilePath()).arg(image.width()).arg(image.height()));
     return makeResult("Screenshot saved: " + fi.absoluteFilePath());

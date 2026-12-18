@@ -540,6 +540,10 @@ inline QJsonObject terminalCaptureDimensions(QJsonObject properties) {
     return properties;
 }
 
+inline QJsonObject captureThemeProperty() {
+    return {{"type", "string"}, {"description", "Installed terminal theme ID from list_themes"}};
+}
+
 // screenshot — capture terminal screen as PNG
 inline const QString kToolScreenshot = QStringLiteral("screenshot");
 
@@ -560,6 +564,7 @@ inline QJsonObject toolScreenshotSchema() {
     QJsonObject properties;
     properties["session_id"] = sidProp;
     properties["path"] = pathProp;
+    properties["theme"] = captureThemeProperty();
 
     QJsonObject schema;
     schema["type"] = "object";

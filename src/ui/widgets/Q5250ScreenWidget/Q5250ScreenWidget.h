@@ -262,6 +262,11 @@ class Q5250ScreenWidget : public QWidget {
         return m_recordingTool ? m_recordingTool(name, args)
                                : QJsonObject{{"error", "Recording is unavailable in this session."}};
     }
+    using CaptureThemeTransform = std::function<ui::themes::TerminalTheme(ui::themes::TerminalTheme)>;
+    void setCaptureThemeTransform(CaptureThemeTransform transform) { m_captureThemeTransform = std::move(transform); }
+    ui::themes::TerminalTheme addCaptureOverrides(ui::themes::TerminalTheme theme) const {
+        return m_captureThemeTransform ? m_captureThemeTransform(std::move(theme)) : theme;
+    }
     void setLocalPrintHandler(std::function<bool(bool activate)> handler);
     bool requestLocalPrint(bool activate) const;
 
@@ -499,6 +504,7 @@ class Q5250ScreenWidget : public QWidget {
     QPoint m_pendingFieldExit{-1, -1};
     core::KeyChord m_modifierTap;
     RecordingToolHandler m_recordingTool;
+    CaptureThemeTransform m_captureThemeTransform;
     std::function<bool(bool)> m_localPrintHandler;
     int m_hexDigitsRemaining = 0;
     uint8_t m_hexByte = 0;
