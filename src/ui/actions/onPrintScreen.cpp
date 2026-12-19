@@ -17,9 +17,12 @@
 #include "ui/main_window.h"
 #include "ui/widgets/printer_session_widget.h"
 
+#include <QBuffer>
 #include <QPainter>
+#include <QPdfWriter>
 #include <QPrintDialog>
 #include <QPrinter>
+#include <QSaveFile>
 #include <QtUiStyle/StyledMessageBox.h>
 
 void MainWindow::onPrintScreen() {
@@ -39,20 +42,58 @@ void MainWindow::onPrintScreen() {
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    QPainter painter;
-    if (!painter.begin(&printer)) {
-        qt_ui_style::StyledMessageBox::warning(this, tr("Print Screen"),
-                                               tr("The printer could not be opened."));
-        return;
-    }
     const QSizeF paper = printer.pageRect(QPrinter::DevicePixel).size();
     QSizeF size = image.size();
     size.scale(paper, Qt::KeepAspectRatio);
     const QPointF topLeft((paper.width() - size.width()) / 2,
                           (paper.height() - size.height()) / 2);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    painter.drawImage(QRectF(topLeft, size), image);
-    painter.end();
+    const auto drawPage = [&](QPaintDevice &device, const QImage &screen) {
+        QPainter painter;
+        if (!painter.begin(&device))
+            return false;
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(QRectF(topLeft, size), screen);
+        return painter.end();
+    };
+
+    if (printer.outputFormat() == QPrinter::PdfFormat && !printer.outputFileName().isEmpty()) {
+        // Finish the PDF before opening a destination. The PDF engine does
+        // not expose short writes through QPainter's result.
+        QBuffer pdf;
+        bool rendered = false;
+        if (pdf.open(QIODevice::WriteOnly)) {
+            QPdfWriter writer(&pdf);
+            writer.setTitle(printer.docName());
+            writer.setResolution(printer.resolution());
+            QImage screen = image;
+            if (printer.colorMode() == QPrinter::GrayScale) {
+                screen = image.convertToFormat(QImage::Format_ARGB32);
+                for (int y = 0; y < screen.height(); ++y) {
+                    auto *row = reinterpret_cast<QRgb *>(screen.scanLine(y));
+                    for (int x = 0; x < screen.width(); ++x) {
+                        const int gray = qGray(row[x]);
+                        row[x] = qRgba(gray, gray, gray, qAlpha(row[x]));
+                    }
+                }
+            }
+            if (!screen.isNull() && writer.setPageLayout(printer.pageLayout()))
+                rendered = drawPage(writer, screen);
+        }
+        const QByteArray &bytes = pdf.data();
+        QSaveFile file(printer.outputFileName());
+        if (!rendered || bytes.isEmpty() || !file.open(QIODevice::WriteOnly)
+            || file.write(bytes) != bytes.size() || !file.flush() || !file.commit()) {
+            qt_ui_style::StyledMessageBox::warning(this, tr("Print Screen"),
+                                                   tr("Could not save the screen as a PDF."));
+        }
+        return;
+    }
+
+    if (!drawPage(printer, image) || printer.printerState() == QPrinter::Error
+        || printer.printerState() == QPrinter::Aborted) {
+        qt_ui_style::StyledMessageBox::warning(this, tr("Print Screen"),
+                                               tr("The screen could not be printed."));
+    }
 }
 
 void MainWindow::onNewPrinterSession() {
