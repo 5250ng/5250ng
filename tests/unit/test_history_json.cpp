@@ -198,6 +198,37 @@ class TestHistoryJson : public QObject {
     }
 #endif
 
+    void preservesImportedHostnameUntilImportedScreensAreEvicted() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto imported = directory.filePath("imported.json");
+        const auto exported = directory.filePath("exported.json");
+        Q5250ScreenWidget source;
+        record(source, 0xC1);
+
+        QString error;
+        QVERIFY2(source.screenHistory()->exportJson(imported, "archived.test", error), qPrintable(error));
+        Q5250ScreenWidget target;
+        auto *history = target.screenHistory();
+        history->setMaxDepth(2);
+        QVERIFY2(target.importHistoryJson(imported, error), qPrintable(error));
+
+        QVERIFY2(history->exportJson(exported, "current.test", error), qPrintable(error));
+        QCOMPARE(readJson(exported).value("hostname").toString(), QString("archived.test"));
+
+        record(target, 0xC2);
+        QCOMPARE(history->count(), 2);
+        QVERIFY2(history->exportJson(exported, "current.test", error), qPrintable(error));
+        const auto mixed = readJson(exported);
+        QVERIFY(mixed.value("hostname").isString());
+        QVERIFY(mixed.value("hostname").toString().isEmpty());
+
+        record(target, 0xC3);
+        QCOMPARE(history->count(), 2);
+        QVERIFY2(history->exportJson(exported, "current.test", error), qPrintable(error));
+        QCOMPARE(readJson(exported).value("hostname").toString(), QString("current.test"));
+    }
+
     void rejectsInvalidFilesWithoutReplacingHistory_data() {
         QTest::addColumn<QString>("part");
         QTest::newRow("malformed document") << QString("json");

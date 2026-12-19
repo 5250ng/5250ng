@@ -47,6 +47,8 @@ void ScreenHistory::push(const ScreenSnapshot &snapshot) {
 
 void ScreenHistory::clear() {
     m_history.clear();
+    m_firstLiveReference = m_nextReference;
+    m_importedHostname.clear();
 }
 
 const ScreenSnapshot &ScreenHistory::at(int index) const {
