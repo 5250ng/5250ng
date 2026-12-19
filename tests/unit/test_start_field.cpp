@@ -146,6 +146,36 @@ class TestStartField : public QObject {
         QCOMPARE(widget.gddmGraphicsPlane().pixelColor(0, 277), QColor(Qt::red));
     }
 
+    void readInputUsesMasterMdtAndFixedScreenOrder() {
+        ui::widgets::Q5250ScreenWidget widget;
+        // Define the later field first, then an earlier one with an embedded
+        // NUL and trailing NUL. The Read command follows the screen write.
+        present(widget, QByteArray::fromHex("1102051D4000200003C240401101011D4000200003C1000004420000"));
+        QSignalSpy reply(&widget, &ui::widgets::Q5250ScreenWidget::inputReady);
+        const auto pressEnter = [&] {
+            widget.moveCursor(0, 1);
+            widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+            widget.dispatchMappedAction(core::MappedAction::Enter);
+        };
+        pressEnter();
+        QCOMPARE(reply.size(), 1);
+        QCOMPARE(reply.takeFirst().first().toByteArray(), QByteArray::fromHex("0102F1"));
+
+        auto *screen = widget.screenBuffer();
+        screen->markFieldModified(1, 5);
+        // Keep the NULs explicit regardless of how Enter touches the cursor field.
+        screen->writeChar(0, 2, 0x00);
+        screen->writeChar(0, 3, 0x00);
+        pressEnter();
+        QCOMPARE(reply.size(), 1);
+        QCOMPARE(reply.takeFirst().first().toByteArray(), QByteArray::fromHex("0102F1C14040C24040"));
+
+        screen->resetAllMDTFlags();
+        pressEnter();
+        QCOMPARE(reply.size(), 1);
+        QCOMPARE(reply.takeFirst().first().toByteArray(), QByteArray::fromHex("0102F1"));
+    }
+
     void outputFieldCanHidePreviouslyWrittenCells() {
         ui::widgets::Q5250ScreenWidget widget;
         present(widget, QByteArray::fromHex("110102C1C21101011D270002"));
