@@ -73,7 +73,7 @@ class TN5250CommandHandler : public QObject {
     void onClearScreenRequested();
     void onKeyboardUnlockRequested();
     void onControlCharactersReceived(uint8_t cc1, uint8_t cc2);
-    void processDeferredCC2(uint8_t cc2);
+    void processDeferredCC2(uint8_t cc2, bool cursorOverride = false);
     void onSohReceived(uint8_t errorRow, uint8_t ckm1, uint8_t ckm2, uint8_t ckm3);
     void onRollRequested(uint8_t topRow, uint8_t botRow, uint8_t lines, bool up);
     void onWriteErrorCode(const QByteArray &errorCode);
