@@ -151,6 +151,38 @@ class TestTypingOutsideFields : public QObject {
         QCOMPARE(widget.operatorErrorCode(), 24);
         QCOMPARE(buf->character(3, 10), uint8_t(0x40));
     }
+    void alphabeticOnlyAcceptsLettersAndLimitedPunctuation() {
+        Q5250ScreenWidget widget;
+        auto *screen = widget.screenBuffer();
+        screen->setField(3, 10, 8, false);
+        screen->setFieldFFW(3, 10, 0x41, 0x00);
+        widget.moveCursor(3, 10);
+
+        for (const QChar invalid : QStringLiteral("$7!")) {
+            widget.dispatchCharacter(invalid);
+            QCOMPARE(widget.operatorErrorCode(), 8);
+            QCOMPARE(screen->character(3, 10), uint8_t(0x40));
+            QCOMPARE(screen->cursorPosition(), QPoint(10, 3));
+            QVERIFY(!screen->getField(3, 10).modified);
+            widget.dispatchMappedAction(core::MappedAction::Reset);
+        }
+
+        screen->writeChar(3, 10, 0xC2);
+        widget.activateMenuOption(QStringLiteral("1"));
+        QCOMPARE(widget.operatorErrorCode(), 8);
+        QCOMPARE(screen->character(3, 10), uint8_t(0xC2));
+        QVERIFY(!screen->getField(3, 10).modified);
+        widget.dispatchMappedAction(core::MappedAction::Reset);
+
+        const QString valid = QStringLiteral("Aé ,.-'");
+        for (qsizetype i = 0; i < valid.size(); ++i) {
+            widget.dispatchCharacter(valid[i]);
+            QCOMPARE(widget.operatorErrorCode(), 0);
+            QCOMPARE(screen->character(3, 10 + i), widget.codePage().fromUnicode(valid[i]));
+        }
+        QVERIFY(screen->getField(3, 10).modified);
+    }
+
     void fieldMarkAndHexUseNormalFieldRules() {
         using core::MappedAction;
         Q5250ScreenWidget widget;
