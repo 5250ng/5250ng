@@ -41,6 +41,22 @@ class TestScreenHistorySnapshots : public QObject {
         QVERIFY(QString::fromUtf8(history->at(1).cellData).contains("FIRST SCREEN"));
     }
 
+    void searchNormalizesBlanksAndRespectsRowBoundaries() {
+        Q5250ScreenWidget widget;
+        auto *buffer = widget.screenBuffer();
+        widget.beginHostScreenUpdate();
+        buffer->writeChar(0, 0, 0xC1); // A
+        buffer->writeChar(0, 1, 0x00); // Null cell
+        buffer->writeChar(0, 2, 0xC2); // B
+        buffer->writeChar(0, buffer->cols() - 1, 0xE7); // X
+        buffer->writeChar(1, 0, 0xE8); // Y
+        widget.endHostScreenUpdate();
+
+        const auto *history = widget.screenHistory();
+        QCOMPARE(history->search(QStringLiteral("a b")), QVector<int>{0});
+        QVERIFY(history->search(QStringLiteral("XY")).isEmpty());
+    }
+
     // Redrawing the same screen adds nothing
     void identicalScreenIsNotRecordedTwice() {
         Q5250ScreenWidget widget;

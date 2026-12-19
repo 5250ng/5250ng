@@ -707,18 +707,8 @@ static QString screenGeometry(int rows, int cols, int cursorRow, int cursorCol) 
         .arg(rows).arg(cols).arg(cursorRow + 1).arg(cursorCol + 1);
 }
 
-static QString printableScreenRow(QString row) {
-    for (QChar &character : row) {
-        if (!character.isPrint())
-            character = QLatin1Char(' ');
-    }
-    return row;
-}
-
 static QString numberedScreenRow(int row, QString text) {
-    text = printableScreenRow(std::move(text));
-    while (text.endsWith(QLatin1Char(' ')))
-        text.chop(1);
+    text = core::printableScreenRow(std::move(text));
     return QStringLiteral("%1 | %2\n").arg(row + 1, 2, 10, QLatin1Char('0')).arg(text);
 }
 
@@ -2059,7 +2049,7 @@ void QAgentPanelWidget::onListScreenHistoryToolCall(const agent::ToolCall &call)
         const QString cells = QString::fromUtf8(screen.cellData);
         QString summary;
         for (int row = 0; row < screen.rows && summary.isEmpty(); ++row)
-            summary = printableScreenRow(cells.mid(row * screen.cols, screen.cols)).trimmed();
+            summary = core::printableScreenRow(cells.mid(row * screen.cols, screen.cols)).trimmed();
 
         entries.append(QJsonObject{
             {"index", history.referenceAt(index)},
