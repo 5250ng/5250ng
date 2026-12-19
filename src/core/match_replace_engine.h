@@ -22,6 +22,7 @@
 #include <QString>
 #include <QVector>
 #include <cstdint>
+#include <optional>
 
 namespace core {
 
@@ -64,9 +65,10 @@ class MatchReplaceEngine : public QObject {
     void overlayRebuilt();
 
   private:
-    QString applyRules(const QString &line) const;
+    std::optional<QString> applyRules(const QString &line) const;
 
     bool m_enabled = false;
+    bool m_limitReported = false;
     QVector<MatchReplaceRule> m_rules;
     QVector<QRegularExpression> m_compiled; // per rule, compiled by setRules()
 
