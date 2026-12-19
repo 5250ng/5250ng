@@ -103,6 +103,37 @@ class TestAgentMarkdown : public QObject {
         QCOMPARE(copied, QStringList{QString("Prose\n| One | Two |\n|---|---|")});
     }
 
+    void nestedFenceKeepsFollowingListProseOutsideCode_data() {
+        QTest::addColumn<QString>("proseItem");
+        QTest::addColumn<bool>("quoted");
+        QTest::newRow("wrapped inline code") << QString("- `Done\n  now`") << false;
+        QTest::newRow("empty marker line") << QString("-\n  `Done now`") << false;
+        QTest::newRow("quoted empty marker line") << QString("-\n  `Done now`") << true;
+    }
+
+    void nestedFenceKeepsFollowingListProseOutsideCode() {
+        QFETCH(QString, proseItem);
+        QFETCH(bool, quoted);
+        QString reply = "- Command\n  ```cl\n  DSPJOB\n  - WRKACTJOB `literal`\n  ```\n" + proseItem;
+        if (quoted)
+            reply = "> " + reply.replace("\n", "\n> ");
+        reply += "\n\n[ref]: https://example.test \"`title`\"\n\n[reference][ref]";
+        QStringList copied;
+        QTextDocument rendered;
+        rendered.setHtml(agent::markdownToHtml(reply, testColors, [&](const QString &snippet) {
+            copied.append(snippet);
+            return QString("copy:test");
+        }));
+        QCOMPARE(copied, QStringList{QString("DSPJOB\n- WRKACTJOB `literal`")});
+        const auto *code = rendered.find("DSPJOB").currentTable();
+        QVERIFY(code);
+        QCOMPARE(code->rows(), 2);
+        const auto prose = rendered.find("Done now");
+        QVERIFY(!prose.isNull());
+        QVERIFY(!prose.currentTable());
+        QCOMPARE(rendered.find("reference").charFormat().anchorHref(), QString("https://example.test"));
+    }
+
     void inlineCodeUsesTheThemeColors() {
         QTextDocument rendered;
         rendered.setHtml(agent::markdownToHtml("Run `DSPJOB` now.", {"#172033", "#f0e0d0", {}, {}}));

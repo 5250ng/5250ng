@@ -168,22 +168,95 @@ static QString markdownWithNumberedFences(const QString &markdown, const QTextDo
     return lines.join('\n');
 }
 
-static bool isCodeBlock(const QTextBlock &block) {
+static bool isMonospace(const QTextCharFormat &format) {
+    return format.fontFixedPitch() ||
+        format.fontFamilies().toStringList().contains(QStringLiteral("monospace"));
+}
+
+static QSet<int> findInlineCodeListItems(const QString &markdown, const QTextDocument &original,
+                                        QTextDocument::MarkdownFeatures features) {
+    QSet<int> candidates;
+    for (auto block = original.begin(); block.isValid(); block = block.next()) {
+        const auto format = block.blockFormat();
+        if (block.textList() && format.topMargin() != 0 && !block.text().isEmpty()
+            && format.hasProperty(QTextFormat::BlockCodeFence))
+            candidates.insert(block.blockNumber());
+    }
+    if (candidates.isEmpty())
+        return {};
+
+    // Qt can give an inline-code-only list item the preceding fence's
+    // block and character formats. Insert plain text at the beginning of
+    // list items in a probe. Inside an actual fence it stays monospace.
+    QString marker = QStringLiteral("5250ngInlineProbe");
+    while (markdown.contains(marker))
+        marker += QLatin1Char('x');
+    const QString prefix = marker + QLatin1Char(' ');
+    static const QRegularExpression listItemWithInlineCode(QStringLiteral(
+        R"(^([\t ]*(?:>[\t ]*)*(?:[-+*]|[0-9]+[.)])[\t ]+(?:>[\t ]*)*(?:\[[ xX]\][\t ]+)?)(.*`.*)$)"));
+    static const QRegularExpression linkReference(QStringLiteral(R"(^\[[^\]]+\]:)"));
+    static const QRegularExpression emptyListItem(QStringLiteral(
+        R"(^[\t ]*(?:>[\t ]*)*(?:[-+*]|[0-9]+[.)])[\t ]*$)"));
+    static const QRegularExpression inlineContinuation(QStringLiteral(R"(^([\t ]*(?:>[\t ]*)*[\t ]+)(\S.*`.*|`.*)$)"));
+    auto lines = markdown.split(QLatin1Char('\n'));
+    bool changed = false;
+    bool previousLineWasListMarker = false;
+    for (QString &line : lines) {
+        auto item = listItemWithInlineCode.match(line);
+        if (!item.hasMatch() && previousLineWasListMarker)
+            item = inlineContinuation.match(line);
+        previousLineWasListMarker = emptyListItem.match(line).hasMatch();
+        if (!item.hasMatch() || linkReference.match(item.captured(2)).hasMatch())
+            continue;
+        const auto fence = codeFence.match(line);
+        if (fence.hasMatch() && !fence.captured(3).contains(QLatin1Char('`')))
+            continue;
+        line.insert(item.capturedEnd(1), prefix);
+        changed = true;
+    }
+    if (!changed)
+        return {};
+
+    QTextDocument probe;
+    probe.setMarkdown(lines.join(QLatin1Char('\n')), features);
+    if (probe.blockCount() != original.blockCount())
+        return {};
+
+    QSet<int> proseItems;
+    for (int blockNumber : candidates) {
+        const auto originalBlock = original.findBlockByNumber(blockNumber);
+        const auto tagged = probe.findBlockByNumber(blockNumber);
+        if (QString(tagged.text()).remove(prefix) != originalBlock.text())
+            continue;
+        for (auto it = tagged.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            if (fragment.text().contains(marker) && !isMonospace(fragment.charFormat())) {
+                proseItems.insert(blockNumber);
+                break;
+            }
+        }
+    }
+    return proseItems;
+}
+
+static bool isCodeBlock(const QTextBlock &block, const QSet<int> &proseItems) {
     const auto format = block.blockFormat();
     if (!format.nonBreakableLines() && !format.hasProperty(QTextFormat::BlockCodeLanguage))
+        return false;
+    if (proseItems.contains(block.blockNumber()))
         return false;
     if (!block.textList() || format.topMargin() == 0 || block.text().isEmpty())
         return true;
 
-    // Qt can retain fence metadata on the prose list item after a fence.
-    // In this case only code lines use the fence's monospace run format.
-    const auto textFormat = block.begin().fragment().charFormat();
-    return !textFormat.fontFixedPitch() &&
-        textFormat.fontFamilies().toStringList().contains(QStringLiteral("monospace"));
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        if (!isMonospace(it.fragment().charFormat()))
+            return false;
+    }
+    return true;
 }
 
 static void formatCodeBlocks(QTextDocument &doc, const QTextDocument &fenceMetadata,
-                             const MarkdownColors &colors,
+                             const QSet<int> &proseItems, const MarkdownColors &colors,
                              const std::function<QString(const QString &)> &copyLink,
                              const QTextImageFormat &copyIcon) {
     struct CodeBlock {
@@ -196,7 +269,7 @@ static void formatCodeBlocks(QTextDocument &doc, const QTextDocument &fenceMetad
     QList<CodeBlock> codeBlocks;
     for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
         const auto format = block.blockFormat();
-        if (!isCodeBlock(block))
+        if (!isCodeBlock(block, proseItems))
             continue;
         const auto tagged = fenceMetadata.findBlockByNumber(block.blockNumber());
         const auto taggedFormat = tagged.blockFormat();
@@ -265,7 +338,7 @@ static void formatCodeBlocks(QTextDocument &doc, const QTextDocument &fenceMetad
     }
 }
 
-static void styleMarkdown(QTextDocument &doc, const MarkdownColors &colors) {
+static void styleMarkdown(QTextDocument &doc, const QSet<int> &proseItems, const MarkdownColors &colors) {
     struct StyledRange {
         int position;
         int length;
@@ -289,7 +362,7 @@ static void styleMarkdown(QTextDocument &doc, const MarkdownColors &colors) {
         if (auto *table = cursor.currentTable())
             tables.insert(table);
         auto format = block.blockFormat();
-        if (isCodeBlock(block))
+        if (isCodeBlock(block, proseItems))
             continue;
         if (format.hasProperty(QTextFormat::BlockCodeFence)) {
             format.clearProperty(QTextFormat::BlockCodeLanguage);
@@ -355,7 +428,8 @@ QString markdownToHtml(const QString &markdown,
     const QString normalized = separateTablesFromParagraphs(markdown, features);
     doc.setMarkdown(normalized, features);
 
-    styleMarkdown(doc, colors);
+    const auto proseItems = findInlineCodeListItems(normalized, doc, features);
+    styleMarkdown(doc, proseItems, colors);
     if (!doc.isEmpty()) {
         QTextDocument numbered;
         const QString tagged = markdownWithNumberedFences(normalized, doc, features);
@@ -364,7 +438,7 @@ QString markdownToHtml(const QString &markdown,
         // Keep the original display document. Some prefixes that resemble
         // fences can instead belong to a quoted or indented code line.
         const bool aligned = tagged != normalized && numbered.blockCount() == doc.blockCount();
-        formatCodeBlocks(doc, aligned ? numbered : doc, colors, copyLink, copyIcon);
+        formatCodeBlocks(doc, aligned ? numbered : doc, proseItems, colors, copyLink, copyIcon);
     }
     const QString html = doc.toHtml();
 
