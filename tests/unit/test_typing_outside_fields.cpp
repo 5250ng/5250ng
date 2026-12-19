@@ -254,6 +254,26 @@ class TestTypingOutsideFields : public QObject {
         QCOMPARE(buf->character(3, 10), uint8_t(0x40));
     }
 
+    void eraseInputKeepsUnmodifiedDefaults() {
+        using core::MappedAction;
+        Q5250ScreenWidget widget;
+        auto *screen = widget.screenBuffer();
+        screen->setField(3, 10, 3, false);
+        screen->setField(3, 20, 3, false);
+        screen->writeString(3, 10, QByteArray::fromHex("C1C2C3"));
+        screen->writeString(3, 20, QByteArray::fromHex("C4C5C6"));
+        widget.setICAddress(3, 20);
+        widget.moveCursor(3, 10);
+        widget.dispatchCharacter('X');
+        widget.dispatchMappedAction(MappedAction::EraseInput);
+
+        QCOMPARE(screen->getFieldData(screen->getField(3, 10)), QByteArray(3, char(0)));
+        QVERIFY(screen->getField(3, 10).modified);
+        QCOMPARE(screen->getFieldData(screen->getField(3, 20)), QByteArray::fromHex("C4C5C6"));
+        QVERIFY(!screen->getField(3, 20).modified);
+        QCOMPARE(screen->cursorPosition(), QPoint(20, 3));
+    }
+
     void cursorSelectNewLineAndRecordRequests() {
         using core::MappedAction;
         Q5250ScreenWidget widget;

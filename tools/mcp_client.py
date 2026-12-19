@@ -517,7 +517,7 @@ class Client5250:
         return self._call_tool("login", args)
 
     def clear_inputs(self, session_id: str) -> str:
-        """Clear all input fields on the current screen (Erase Input)."""
+        """Clear modified input fields on the current screen (Erase Input)."""
         return self._call_tool("clear_inputs", {"session_id": session_id})
 
     # ------------------------------------------------------------------
