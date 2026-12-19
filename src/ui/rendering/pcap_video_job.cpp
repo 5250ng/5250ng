@@ -66,9 +66,6 @@ QJsonArray replayWarnings(const core::pcap::ReplaySession &capture) {
 
 ui::widgets::TerminalCaptureFooter replayFooter(const ui::widgets::Q5250ScreenWidget &display,
                                                const core::pcap::ReplaySession &capture) {
-    const auto cursor = display.screenBuffer()->cursorPosition();
-    const QString coordinates = QStringLiteral("%1/%2")
-        .arg(cursor.y() + 1, 2, 10, QLatin1Char('0')).arg(cursor.x() + 1, 3, 10, QLatin1Char('0'));
     const QString codePage = QStringLiteral("CP %1").arg(static_cast<int>(display.codePage().id()), 3, 10, QLatin1Char('0'));
     QStringList indicators;
     using KeyboardState = ui::widgets::KeyboardState;
@@ -92,7 +89,8 @@ ui::widgets::TerminalCaptureFooter replayFooter(const ui::widgets::Q5250ScreenWi
         indicators.append(QStringLiteral("MW"));
     if (display.insertMode())
         indicators.append(QStringLiteral("INS"));
-    return {{}, capture.deviceType, codePage, indicators.join(QStringLiteral("  ")), coordinates};
+    return {{}, capture.deviceType, codePage, indicators.join(QStringLiteral("  ")),
+            display.cursorPositionText()};
 }
 
 } // namespace

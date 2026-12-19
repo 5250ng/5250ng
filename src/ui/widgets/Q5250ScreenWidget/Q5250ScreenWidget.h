@@ -206,6 +206,7 @@ class Q5250ScreenWidget : public QWidget {
     bool isSelectionEnabled() const { return m_selectionEnabled; }
 
     QRect cursorCellRect() const;
+    QString cursorPositionText() const;
 
     // Read-only mode (blocks user keyboard/mouse input except copy)
     // MCP-injected input bypasses read-only when m_mcpInjecting is set.

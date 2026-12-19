@@ -76,11 +76,6 @@
 #include <QStyleOptionTab>
 #include <climits>
 
-static QString formatCursorPosition(const QPoint &cursor) {
-    return QStringLiteral("%1/%2").arg(cursor.y() + 1, 2, 10, QLatin1Char('0'))
-                                 .arg(cursor.x() + 1, 3, 10, QLatin1Char('0'));
-}
-
 static QIcon tlsLockIcon(const QColor &color) {
     QIcon icon;
     for (int scale : {1, 2}) {
@@ -701,11 +696,23 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     footerLayout->addWidget(session->macroLabel);
 
     footerLayout->addStretch();
-    session->coordinatesLabel = new QLabel(formatCursorPosition(QPoint()), session->terminalContainer);
+    session->coordinatesLabel = new QLabel(session->displayWidget->cursorPositionText(),
+                                           session->terminalContainer);
     session->coordinatesLabel->setObjectName("oiaCursor");
     session->coordinatesLabel->setAccessibleName("Cursor row and column");
     session->coordinatesLabel->setStyleSheet("padding: 0px;");
     footerLayout->addWidget(session->coordinatesLabel);
+    const auto refreshCoordinates = [this, display = QPointer(session->displayWidget),
+                                     coordinates = QPointer(session->coordinatesLabel)] {
+        if (display && m_displayWidget == display)
+            updateCursorCoordinatesFont();
+        if (display && coordinates)
+            coordinates->setText(display->cursorPositionText());
+    };
+    connect(session->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::cursorMoved,
+            this, refreshCoordinates);
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::screenSizeChanged,
+            this, refreshCoordinates);
     QWidget *footerWidget = new QWidget(session->terminalContainer);
     footerWidget->setLayout(footerLayout);
     // DPI-aware footer height: based on font metrics rather than fixed pixels
@@ -1254,16 +1261,6 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                     Qt::QueuedConnection);
             }
         });
-    if (session->displayWidget->screenBuffer()) {
-        connect(session->displayWidget->screenBuffer(), &ui::widgets::ScreenBuffer::cursorMoved, this,
-            [this, session]() {
-                if (!session->coordinatesLabel) return;
-                if (m_sessions.indexOf(session) == m_activeIndex)
-                    updateCursorCoordinatesFont();
-                const QPoint pos = session->displayWidget->screenBuffer()->cursorPosition();
-                session->coordinatesLabel->setText(formatCursorPosition(pos));
-            });
-    }
 
     // Update coordinates label font when the screen widget resizes
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::cellSizeChanged, this,
@@ -1590,7 +1587,7 @@ void MainWindow::updateCursorCoordinates() {
     // Update font to match display widget (in case it changed due to resize)
     updateCursorCoordinatesFont();
 
-    m_cursorCoordinates->setText(formatCursorPosition(m_displayWidget->screenBuffer()->cursorPosition()));
+    m_cursorCoordinates->setText(m_displayWidget->cursorPositionText());
 }
 
 /**
