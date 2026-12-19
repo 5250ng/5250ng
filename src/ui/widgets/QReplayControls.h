@@ -7,6 +7,7 @@
 #include "core/pcap_replay.h"
 #include <QTimer>
 #include <QWidget>
+#include <optional>
 
 class QLabel;
 class QPushButton;
@@ -42,6 +43,7 @@ class QReplayControls : public QWidget {
     QTimer m_timer;
     QVector<core::pcap::ReplayRecord> m_records;
     int m_position = 0;
+    std::optional<qint64> m_latestCaptureTime;
     int m_seekTarget = -1;
     bool m_playing = false;
     bool m_resumeAfterSeek = false;
