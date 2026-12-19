@@ -104,8 +104,12 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
         if (action != core::MappedAction::None) {
             displayGuard->dispatchScriptAction(action);
         } else if (!text.isEmpty()) {
+            const QChar character = text.front();
+            // The terminal's text input ignores control characters.
+            if (character.category() == QChar::Other_Control)
+                return;
             const auto &codePage = displayGuard->codePage();
-            if (!codePage.canEncodeGraphic(text.front())) {
+            if (!codePage.canEncodeGraphic(character)) {
                 stop(QStringLiteral("Script input contains a character that cannot be represented in code page %1.")
                          .arg(static_cast<int>(codePage.id())));
                 return;

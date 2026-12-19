@@ -41,6 +41,7 @@ class TestScriptDollarEscape : public QObject {
     void init();
     void cleanup();
     void typeTextKeepsDollar();
+    void typeTextIgnoresEmbeddedControlCharacters();
     void typeTextRejectsUnrepresentableInputBeforeWriting();
     void sendKeysKeepsDollar();
     void loginKeepsDollarInPassword();
@@ -124,6 +125,13 @@ void TestScriptDollarEscape::typeTextKeepsDollar() {
     const QJsonObject result = call("type_text", {{"text", "Pa$word1"}});
     QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
     QCOMPARE(fieldText(5, 52), QString("Pa$word1"));
+}
+
+void TestScriptDollarEscape::typeTextIgnoresEmbeddedControlCharacters() {
+    const auto result = call("type_text", {{"text", "A\nB\tC"}});
+    QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
+    QCOMPARE(fieldText(5, 52), QString("ABC"));
+    QVERIFY(m_sentToHost.isEmpty());
 }
 
 void TestScriptDollarEscape::typeTextRejectsUnrepresentableInputBeforeWriting() {
