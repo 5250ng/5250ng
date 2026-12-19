@@ -357,6 +357,13 @@ if %CREATE_PACKAGE%==1 (
             echo [ERROR] windeployqt failed with exit code !DEPLOY_RESULT!
             exit /b !DEPLOY_RESULT!
         )
+        :: Headless MCP and offline rendering use the offscreen platform.
+        copy /y "!QT_ROOT!\plugins\platforms\qoffscreen.dll" "!DEPLOY_DIR!\platforms\" >nul
+        set "DEPLOY_RESULT=!errorlevel!"
+        if not "!DEPLOY_RESULT!"=="0" (
+            echo [ERROR] Could not package Qt's offscreen platform plugin
+            exit /b !DEPLOY_RESULT!
+        )
     ) else (
         echo [WARNING] QT_ROOT not set - skipping windeployqt
         echo          You may need to manually copy Qt DLLs
