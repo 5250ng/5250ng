@@ -98,6 +98,17 @@ class TestStartField : public QObject {
         QVERIFY(screen->getField(1, 1).modified);
     }
 
+    void transparentInputPreservesNulls() {
+        ui::widgets::Q5250ScreenWidget widget;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.handleRawScreenData(QByteArray::fromHex("1102011D40008000840020000410000400C10000"));
+        const auto *screen = widget.screenBuffer();
+        const auto field = screen->getField(1, 1);
+        QCOMPARE(field.controlWords, QByteArray::fromHex("80008400"));
+        QCOMPARE(screen->getInboundFieldData(field), QByteArray::fromHex("00C10000"));
+    }
+
     void outputFieldCanPrecedeGraphics() {
         ui::widgets::Q5250ScreenWidget widget;
         const QByteArray outputField = QByteArray::fromHex("1101011D200004");
