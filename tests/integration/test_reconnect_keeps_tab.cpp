@@ -16,6 +16,7 @@
 
 #include "agent/providers/openai_provider.h"
 #include "agent/tool_definitions.h"
+#include "core/keyboard_mapping.h"
 #include "mcp/McpHttpParser.h"
 #include "mcp/McpServer.h"
 #include "session/config.h"
@@ -68,6 +69,58 @@ class TestReconnectKeepsTab : public QObject {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDirectory.filePath("user"));
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_settingsDirectory.filePath("system"));
+    }
+
+    void scriptKeysIgnorePhysicalRemaps_data() {
+        QTest::addColumn<bool>("startup");
+        QTest::newRow("desktop") << false;
+        QTest::newRow("startup") << true;
+    }
+
+    void scriptKeysIgnorePhysicalRemaps() {
+        QFETCH(bool, startup);
+        MainWindow window;
+        auto &mapping = core::KeyboardMapping::instance();
+        const auto originalBindings = mapping.allBindings();
+        const auto restore = qScopeGuard([&] { mapping.replaceAllBindings(originalBindings); });
+        mapping.resetToDefaults();
+        mapping.setBinding({Qt::Key_Tab, Qt::NoModifier}, core::MappedAction::Home);
+        mapping.setBinding({Qt::Key_F5, Qt::NoModifier}, core::MappedAction::PF3);
+
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        connect(&host, &QTcpServer::newConnection, &host, [&] {
+            auto *socket = host.nextPendingConnection();
+            socket->write(QByteArray::fromHex("FFFB00FFFD00FFFB19FFFD19FFFD18FFFA1801FFF0"));
+            QByteArray record = QByteArray::fromHex(
+                "000012A0000004000003041100081101011D40002000041102011D4000200004130102");
+            record[1] = static_cast<char>(record.size());
+            socket->write(record + QByteArray::fromHex("FFEF"));
+        });
+        const QString script = QStringLiteral("PRESS TAB\nPRESS F5\n");
+        session::SessionConfig config;
+        config.setHostname("127.0.0.1");
+        config.setPort(host.serverPort());
+        if (startup)
+            config.setStartupScriptSource(script);
+
+        window.autoConnect(config);
+        ui::widgets::Q5250ScreenWidget *display = nullptr;
+        QTRY_VERIFY((display = window.findChild<ui::widgets::Q5250ScreenWidget *>()));
+        QSignalSpy response(display, &ui::widgets::Q5250ScreenWidget::inputReady);
+        QTRY_COMPARE(display->screenBuffer()->fields().size(), 2);
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        if (!startup) {
+            QFile file(directory.filePath("local-keys.5250script"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(script.toUtf8()), script.toUtf8().size());
+            file.close();
+            QVERIFY(QMetaObject::invokeMethod(&window, "onRunScript", Q_ARG(QString, file.fileName())));
+        }
+        QTRY_COMPARE(response.size(), 1);
+        QCOMPARE(response.takeFirst().first().toByteArray(), QByteArray::fromHex("020235"));
     }
 
     void printerTabSwitchesAndClosesAlongsideTerminalTabs() {

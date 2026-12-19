@@ -23,9 +23,8 @@ namespace core {
 
 // Reverse map: 5250 AID byte -> the default Qt key chord that produces it.
 //
-// Desktop script replay synthesizes a QKeyEvent from this chord. Agent and
-// MCP scripts look up the chord in the standard mapping and dispatch its
-// terminal action directly. The chord must map back to the same AID in
+// Script input uses the standard mapping to dispatch the chord's
+// terminal action. The chord must map back to the same AID in
 // KeyboardMapping::resetToDefaults() and KeyboardEncoder (SA21-9247-6 page 2-2).
 // tests/unit/test_aid_key_map.cpp asserts the round-trip identity for
 // every AID byte accepted here.

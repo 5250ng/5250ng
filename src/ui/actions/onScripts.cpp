@@ -48,6 +48,26 @@
 
 static QString scriptsDir() { return core::scriptsDirectory(); }
 
+static void injectScriptKey(ui::widgets::Q5250ScreenWidget *display, int key,
+                            Qt::KeyboardModifiers modifiers, const QString &text) {
+    if (!display)
+        return;
+
+    if (key == 0 && !text.isEmpty()) {
+        QKeyEvent event(QEvent::KeyPress, 0, Qt::NoModifier, text);
+        QApplication::sendEvent(display, &event);
+    } else {
+        display->dispatchScriptAction(core::KeyboardMapping::scriptAction(key, modifiers));
+    }
+}
+
+static void injectScriptAid(ui::widgets::Q5250ScreenWidget *display, uint8_t aid) {
+    int key = 0;
+    Qt::KeyboardModifiers modifiers = Qt::NoModifier;
+    if (core::aidToQtKey(aid, key, modifiers))
+        injectScriptKey(display, key, modifiers, {});
+}
+
 // ---------------------------------------------------------------------------
 // Record
 // ---------------------------------------------------------------------------
@@ -320,20 +340,13 @@ void MainWindow::onRunScript(const QString &path) {
     // Key injection
     *connKeyPress = connect(s->scriptExecutor, &core::scripting::ScriptExecutor::injectKeyPress, this,
         [displayGuard](int key, Qt::KeyboardModifiers mods, const QString &text) {
-            if (displayGuard.isNull()) return;
-            QKeyEvent ev(QEvent::KeyPress, key, mods, text);
-            QApplication::sendEvent(displayGuard.data(), &ev);
+            injectScriptKey(displayGuard, key, mods, text);
         });
 
     // AID key injection
     *connAID = connect(s->scriptExecutor, &core::scripting::ScriptExecutor::injectAIDKey, this,
         [displayGuard](uint8_t aid) {
-            if (displayGuard.isNull()) return;
-            int qtKey = 0;
-            Qt::KeyboardModifiers mods = Qt::NoModifier;
-            if (!core::aidToQtKey(aid, qtKey, mods)) return;
-            QKeyEvent ev(QEvent::KeyPress, qtKey, mods, QString());
-            QApplication::sendEvent(displayGuard.data(), &ev);
+            injectScriptAid(displayGuard, aid);
         });
 
     // Cursor movement
@@ -731,19 +744,12 @@ void MainWindow::runStartupScript(Session *s) {
 
     *connKeyPress = connect(s->scriptExecutor, &core::scripting::ScriptExecutor::injectKeyPress, this,
         [displayGuard](int key, Qt::KeyboardModifiers mods, const QString &text) {
-            if (displayGuard.isNull()) return;
-            QKeyEvent ev(QEvent::KeyPress, key, mods, text);
-            QApplication::sendEvent(displayGuard.data(), &ev);
+            injectScriptKey(displayGuard, key, mods, text);
         });
 
     *connAID = connect(s->scriptExecutor, &core::scripting::ScriptExecutor::injectAIDKey, this,
         [displayGuard](uint8_t aid) {
-            if (displayGuard.isNull()) return;
-            int qtKey = 0;
-            Qt::KeyboardModifiers mods = Qt::NoModifier;
-            if (!core::aidToQtKey(aid, qtKey, mods)) return;
-            QKeyEvent ev(QEvent::KeyPress, qtKey, mods, QString());
-            QApplication::sendEvent(displayGuard.data(), &ev);
+            injectScriptAid(displayGuard, aid);
         });
 
     *connMoveCursor = connect(s->scriptExecutor, &core::scripting::ScriptExecutor::moveCursor, this,

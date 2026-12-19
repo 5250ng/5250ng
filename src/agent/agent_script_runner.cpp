@@ -91,9 +91,7 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
             if (displayGuard)
                 displayGuard->setMcpInjecting(wasInjecting);
         });
-        // ScriptExecutor emits the standard chords for logical terminal keys.
-        static const core::KeyboardMapping standardBindings;
-        const auto action = standardBindings.lookup(key, mods);
+        const auto action = core::KeyboardMapping::scriptAction(key, mods);
         if (!displayGuard->acceptsInput(action)) {
             if (displayGuard->keyboardState() == ui::widgets::KeyboardState::Locked) {
                 displayGuard->setMcpInjecting(wasInjecting);
@@ -104,11 +102,7 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
             return;
         }
         if (action != core::MappedAction::None) {
-            // AIDs are recorded from the terminal response itself.
-            if (action > core::MappedAction::SysReq)
-                emit displayGuard->logicalKeyRecorded(action);
-            if (displayGuard)
-                displayGuard->dispatchMappedAction(action);
+            displayGuard->dispatchScriptAction(action);
         } else if (!text.isEmpty()) {
             const auto &codePage = displayGuard->codePage();
             if (!codePage.canEncodeGraphic(text.front())) {

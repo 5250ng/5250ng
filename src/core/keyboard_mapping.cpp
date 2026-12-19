@@ -168,7 +168,7 @@ void KeyboardMapping::resetToDefaults(Profile profile) {
     m_chordToAction.insert({Qt::Key_PageDown, Qt::NoModifier}, MappedAction::RollUp);
     // AID keys without a dedicated key on PC keyboards. Script/MCP AID
     // replay depends on these chords: core::aidToQtKey() (aid_key_map.h)
-    // synthesizes them when a script presses HELP, PRINT, or CLEAR, so
+    // provides them when a script presses HELP, PRINT, or CLEAR, so
     // they must stay in sync with that reverse map.
     m_chordToAction.insert({Qt::Key_F1, Qt::ControlModifier}, MappedAction::Help);
     m_chordToAction.insert({Qt::Key_Print, Qt::NoModifier}, MappedAction::Print);
@@ -215,6 +215,11 @@ void KeyboardMapping::resetToDefaults(Profile profile) {
         m_chordToAction.insert({KeyChord::RightControl, Qt::NoModifier}, MappedAction::FieldExit);
         m_chordToAction.insert({Qt::Key_Return, Qt::ShiftModifier}, MappedAction::NewLine);
     }
+}
+
+MappedAction KeyboardMapping::scriptAction(int key, Qt::KeyboardModifiers modifiers) {
+    static const KeyboardMapping standardBindings;
+    return standardBindings.lookup(key, modifiers);
 }
 
 MappedAction KeyboardMapping::lookup(int key, Qt::KeyboardModifiers modifiers) const {
