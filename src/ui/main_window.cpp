@@ -787,6 +787,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     m_skipStartupScriptOnce = false;
     connect(session->worker, &tn5250::session::Worker::stateChanged, this,
         [this, session, startupScriptRan](tn5250::client::TN5250Client::ConnectionState state) {
+            session->reconnectPending = false;
             using State = tn5250::client::TN5250Client::ConnectionState;
             if (session->agentPanel) {
                 session->agentPanel->setTerminalConnected(
@@ -935,6 +936,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // status bar and let the startup script run again if the session wants it.
     connect(session->worker, &tn5250::session::Worker::reconnectScheduled, this,
         [this, session, startupScriptRan](int attempt, int maxAttempts, int delaySeconds) {
+            session->reconnectPending = true;
             if (session->config.startupScriptOnReconnect())
                 *startupScriptRan = false;
             const QString text = maxAttempts > 0
@@ -1636,7 +1638,7 @@ void MainWindow::setActiveSession(int index) {
     bool connected = (state == tn5250::client::TN5250Client::ConnectionState::Connected
                    || state == tn5250::client::TN5250Client::ConnectionState::Negotiating);
     m_connected = connected;
-    m_disconnectAction->setEnabled(connected);
+    m_disconnectAction->setEnabled(connected || s->reconnectPending);
     m_reconnectAction->setEnabled(true);
     m_duplicateAction->setEnabled(true);
     m_saveSessionAction->setEnabled(true);

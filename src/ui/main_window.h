@@ -246,6 +246,7 @@ class MainWindow : public MainWindowBase {
         bool pcapRecording = false;
         core::VideoRecorder *videoRecorder = nullptr;
         bool hostAvailable = false;
+        bool reconnectPending = false;
         bool confirmedSystemName = false;
         quint64 connectionGeneration = 0;
         quint64 presentationGeneration = 0;
