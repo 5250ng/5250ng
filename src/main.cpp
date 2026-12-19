@@ -114,6 +114,9 @@ int main(int argc, char *argv[]) {
                                                  : "--headless selects the Qt platform automatically");
         qputenv("QT_QPA_PLATFORM", "offscreen");
         qputenv("QT_QPA_OFFSCREEN_NO_GLX", "1");
+#ifdef Q_OS_WIN
+        qputenv("QT_COMMAND_LINE_PARSER_NO_GUI_MESSAGE_BOXES", "1");
+#endif
     }
 
     // Qt's built-in help and version options exit before creating a window.
@@ -197,7 +200,25 @@ int main(int argc, char *argv[]) {
     QCommandLineOption mcpPortOption(QStringList() << "mcp-server-port", "MCP server port (default: 9250)", "port");
     parser.addOption(mcpPortOption);
 
-    parser.process(app);
+#if defined(Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
+    // Older Qt versions do not support suppressing native parser dialogs.
+    if (offscreen) {
+        if (!parser.parse(app.arguments()))
+            return commandLineError(parser.errorText());
+        if (parser.isSet("version")) {
+            std::fprintf(stdout, "%s %s\n", qPrintable(app.applicationName()),
+                         qPrintable(app.applicationVersion()));
+            return 0;
+        }
+        if (parser.isSet("help") || parser.isSet("help-all")) {
+            std::fputs(qPrintable(parser.helpText()), stdout);
+            return 0;
+        }
+    } else
+#endif
+    {
+        parser.process(app);
+    }
 
     // Set debug level if requested on the command line or turned on from
     // Help > Enable Debug Logging in a previous run
