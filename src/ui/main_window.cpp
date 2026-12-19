@@ -1360,6 +1360,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             if (session->macroRecorder && session->macroRecorder->isRecording())
                 session->macroRecorder->recordKeyPress(0, Qt::NoModifier, {}, action);
         });
+    connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::secretInputRecorded,
+            session->macroRecorder, &core::MacroRecorder::recordSecretInput);
     connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::aidKeyRecorded, this,
         [session](uint8_t aidByte) {
             if (session->macroRecorder && session->macroRecorder->isRecording())

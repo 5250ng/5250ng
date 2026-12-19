@@ -21,6 +21,7 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
+#include <algorithm>
 
 using core::Macro;
 using core::MacroStep;
@@ -75,6 +76,46 @@ class TestMacroChords : public QObject {
         const QStringList lines = script({keyPress(Qt::Key_A, Qt::NoModifier, "a"),
                                           keyPress(Qt::Key_B, Qt::ShiftModifier, "B")});
         QVERIFY(lines.contains("TYPE \"aB\""));
+    }
+
+    void nonDisplayInputIsPromptedWithoutRecordingItsCharacters() {
+        Q5250ScreenWidget widget;
+        auto *screen = widget.screenBuffer();
+        screen->setField(2, 10, 4, false);
+        screen->setField(3, 10, 4, false);
+        for (int col = 10; col < 14; ++col)
+            screen->cell(3, col).attributes.nonDisplay = true;
+
+        core::MacroRecorder recorder;
+        connect(&widget, &Q5250ScreenWidget::keyRecorded, &recorder,
+            [&](int key, Qt::KeyboardModifiers mods, const QString &text) { recorder.recordKeyPress(key, mods, text); });
+        connect(&widget, &Q5250ScreenWidget::secretInputRecorded, &recorder, &core::MacroRecorder::recordSecretInput);
+        connect(&widget, &Q5250ScreenWidget::aidKeyRecorded, &recorder, &core::MacroRecorder::recordAIDKey);
+        recorder.startRecording();
+
+        widget.moveCursor(2, 10);
+        QTest::keyClicks(&widget, "USER");
+        QTest::keyClicks(&widget, "ZQ9");
+        QTest::keyClick(&widget, Qt::Key_Return);
+        QCOMPARE(screen->getFieldData(screen->getField(3, 10)).left(3), QByteArray::fromHex("E9D8F9"));
+
+        const auto stored = recorder.finishRecording("Sign on").toJson();
+        for (const auto &step : stored.value("steps").toArray()) {
+            const auto object = step.toObject();
+            if (object.value("type") == QStringLiteral("secret-input"))
+                QCOMPARE(object.keys(), QStringList{QStringLiteral("type")});
+        }
+        const auto macro = Macro::fromJson(stored);
+        const auto lines = script(macro.steps);
+        QVERIFY(lines.contains("TYPE \"USER\""));
+        const int prompt = lines.indexOf("INPUT PASSWORD \"Non-display field value:\" $RECORDED_SECRET_1");
+        QVERIFY(prompt >= 0);
+        QCOMPARE(lines.at(prompt + 1), QString("TYPE \"$RECORDED_SECRET_1\""));
+        QCOMPARE(lines.at(prompt + 2), QString("PRESS ENTER"));
+        QVERIFY(!lines.join('\n').contains("ZQ9"));
+        QCOMPARE(std::count_if(macro.steps.cbegin(), macro.steps.cend(), [](const MacroStep &step) {
+            return step.type == MacroStep::SecretInput;
+        }), 1);
     }
 
     // Attn and SysReq never reached the recorder

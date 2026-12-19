@@ -43,6 +43,9 @@ QJsonObject MacroStep::toJson() const {
         obj["type"] = "delay";
         obj["ms"] = delayMs;
         break;
+    case SecretInput:
+        obj["type"] = "secret-input";
+        break;
     }
     return obj;
 }
@@ -62,6 +65,8 @@ MacroStep MacroStep::fromJson(const QJsonObject &obj) {
     } else if (type == "delay") {
         step.type = Delay;
         step.delayMs = obj["ms"].toInt();
+    } else if (type == "secret-input") {
+        step.type = SecretInput;
     }
     return step;
 }
@@ -143,18 +148,7 @@ void MacroRecorder::recordKeyPress(int key, Qt::KeyboardModifiers mods, const QS
         return;
     }
 
-    // Insert delay between steps to preserve timing
-    qint64 now = m_timer.elapsed();
-    if (m_lastStepTime > 0) {
-        int gap = static_cast<int>(now - m_lastStepTime);
-        if (gap > 50) {  // Record delays > 50ms for faithful replay
-            MacroStep delay;
-            delay.type = MacroStep::Delay;
-            delay.delayMs = gap;
-            m_steps.append(delay);
-        }
-    }
-    m_lastStepTime = now;
+    recordElapsedDelay();
 
     MacroStep step;
     step.type = MacroStep::KeyPress;
@@ -168,10 +162,37 @@ void MacroRecorder::recordKeyPress(int key, Qt::KeyboardModifiers mods, const QS
 void MacroRecorder::recordAIDKey(uint8_t aidByte) {
     if (!m_recording) return;
 
+    recordElapsedDelay();
+
+    MacroStep step;
+    step.type = MacroStep::AIDKey;
+    step.aidByte = aidByte;
+    m_steps.append(step);
+}
+
+void MacroRecorder::recordSecretInput(const QPoint &fieldStart) {
+    if (!m_recording)
+        return;
+
+    if (!m_steps.isEmpty() && m_steps.last().type == MacroStep::SecretInput
+        && m_lastSecretField == fieldStart) {
+        m_lastStepTime = m_timer.elapsed();
+        return;
+    }
+
+    recordElapsedDelay();
+    MacroStep step;
+    step.type = MacroStep::SecretInput;
+    m_steps.append(step);
+    m_lastSecretField = fieldStart;
+}
+
+void MacroRecorder::recordElapsedDelay() {
+    // Insert delay between steps to preserve timing
     qint64 now = m_timer.elapsed();
     if (m_lastStepTime > 0) {
         int gap = static_cast<int>(now - m_lastStepTime);
-        if (gap > 50) {
+        if (gap > 50) {  // Record delays > 50ms for faithful replay
             MacroStep delay;
             delay.type = MacroStep::Delay;
             delay.delayMs = gap;
@@ -179,11 +200,6 @@ void MacroRecorder::recordAIDKey(uint8_t aidByte) {
         }
     }
     m_lastStepTime = now;
-
-    MacroStep step;
-    step.type = MacroStep::AIDKey;
-    step.aidByte = aidByte;
-    m_steps.append(step);
 }
 
 void MacroRecorder::play(const Macro &macro, int repeatCount) {
@@ -228,6 +244,12 @@ void MacroRecorder::executeNextStep() {
     if (step.type == MacroStep::Delay) {
         // Wait the recorded delay, then execute the next step
         m_playbackTimer.start(step.delayMs);
+        return;
+    }
+
+    // Secret input can only be supplied through the generated script prompt.
+    if (step.type == MacroStep::SecretInput) {
+        stopPlayback();
         return;
     }
 

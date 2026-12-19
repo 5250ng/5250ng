@@ -67,6 +67,7 @@ QString macroToScript(const Macro &macro) {
 
     // Coalesce consecutive KeyPress steps into TYPE lines
     QString pendingString;
+    int secretNumber = 0;
 
     auto flushString = [&]() {
         if (!pendingString.isEmpty()) {
@@ -115,6 +116,14 @@ QString macroToScript(const Macro &macro) {
             } else {
                 lines << QString("PRESS %1").arg(keyword);
             }
+            break;
+        }
+
+        case MacroStep::SecretInput: {
+            flushString();
+            const QString variable = QStringLiteral("$RECORDED_SECRET_%1").arg(++secretNumber);
+            lines << QStringLiteral("INPUT PASSWORD \"Non-display field value:\" %1").arg(variable);
+            lines << QStringLiteral("TYPE \"%1\"").arg(variable);
             break;
         }
 

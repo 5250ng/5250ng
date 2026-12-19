@@ -226,8 +226,14 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
         }
     }
 
-    // Emit key recording signal for macro capture (all terminal-relevant keys)
-    emit keyRecorded(event->key(), event->modifiers(), event->text());
+    // A data chord in a non-display field can reveal the character through
+    // either its text or its key code. Only record a placeholder after the
+    // terminal actually accepts an edit to that field.
+    const QPoint cursor = m_screenBuffer ? m_screenBuffer->cursorPosition() : QPoint();
+    const bool secretDataKey = mapped == core::MappedAction::None && m_screenBuffer
+        && m_screenBuffer->attributes(cursor.y(), cursor.x()).nonDisplay;
+    if (!secretDataKey)
+        emit keyRecorded(event->key(), event->modifiers(), event->text());
 
     if (mapped != core::MappedAction::None) {
         LOG_DEBUG(QString("[Q5250Widget] keyPressEvent: chord key=0x%1 mods=0x%2 -> action=%3")
@@ -976,6 +982,8 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
 
         m_screenBuffer->writeChar(row, col, firstByte);
         m_screenBuffer->markFieldModified(row, col);
+        if (hidden && !fieldMark)
+            emit secretInputRecorded(QPoint(field.startCol, field.startRow));
 
         // Field boundary-aware cursor advancement; a signed numeric
         // field is full before its sign position

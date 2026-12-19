@@ -21,6 +21,7 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QObject>
+#include <QPoint>
 #include <QString>
 #include <QTimer>
 #include <QVector>
@@ -29,8 +30,8 @@
 namespace core {
 
 struct MacroStep {
-    enum Type { KeyPress, AIDKey, Delay };
-    Type type;
+    enum Type { KeyPress, AIDKey, Delay, SecretInput };
+    Type type = KeyPress;
     int key = 0;                // Qt::Key
     Qt::KeyboardModifiers mods; // Modifier keys
     QString text;               // Character text for key press
@@ -69,6 +70,7 @@ class MacroRecorder : public QObject {
     void recordKeyPress(int key, Qt::KeyboardModifiers mods, const QString &text,
                         MappedAction logicalAction = MappedAction::None);
     void recordAIDKey(uint8_t aidByte);
+    void recordSecretInput(const QPoint &fieldStart);
 
     // Async playback with real delays
     void play(const Macro &macro, int repeatCount = 1);
@@ -100,6 +102,8 @@ class MacroRecorder : public QObject {
     void executeNextStep();
 
   private:
+    void recordElapsedDelay();
+    QPoint m_lastSecretField;
     bool m_recording = false;
     bool m_playing = false;
     QVector<MacroStep> m_steps;
