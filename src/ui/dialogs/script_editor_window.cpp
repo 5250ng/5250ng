@@ -19,6 +19,8 @@
 #include "ui/widgets/QScriptEditorWidget/QScriptEditorWidget.h"
 #include <5250script/script_compiler.h>
 #include <QMessageBox>
+#include <QPointer>
+#include <QTimer>
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -462,14 +464,23 @@ void ScriptEditorWindow::onFileChanged(const QString &path) {
     const int index = indexOfPath(path);
     if (index < 0)
         return;
-    // Editors that save by replacing the file drop the watch; re-add it
-    if (QFileInfo::exists(path) && !m_watcher->files().contains(path))
-        m_watcher->addPath(path);
+    // Qt drops the file watch if an external editor removes the path.
+    // Retry while this tab is open if the replacement has not landed yet.
+    const auto watchFile = [this, &path] {
+        if (QFileInfo(path).isFile() && (m_watcher->files().contains(path) || m_watcher->addPath(path)))
+            return true;
+        QTimer::singleShot(250, this, [this, path] { onFileChanged(path); });
+        return false;
+    };
+    if (!watchFile())
+        return;
+
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return;  // deleted or unreadable: keep the open text
-    const QString text = QString::fromUtf8(file.readAll());
-    QScriptEditorWidget *editor = editorAt(index);
+        return;
+    QString text = QString::fromUtf8(file.readAll());
+    file.close();
+    QPointer<QScriptEditorWidget> editor = editorAt(index);
     if (text == editor->text())
         return;
     if (editor->editor()->document()->isModified()) {
@@ -477,8 +488,15 @@ void ScriptEditorWindow::onFileChanged(const QString &path) {
             this, tr("File Changed"),
             tr("%1 was changed outside the editor.\nReload it and lose your changes?")
                 .arg(QFileInfo(path).fileName()));
-        if (answer != qt_ui_style::StyledMessageBox::Yes)
+        const int stillOpen = indexOfPath(path);
+        if (editor.isNull() || stillOpen < 0 || editorAt(stillOpen) != editor)
             return;
+        if (!watchFile() || answer != qt_ui_style::StyledMessageBox::Yes)
+            return;
+        // The file may have changed again while the question was open.
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            return;
+        text = QString::fromUtf8(file.readAll());
     }
     const int line = editor->editor()->textCursor().blockNumber();
     editor->setText(text);

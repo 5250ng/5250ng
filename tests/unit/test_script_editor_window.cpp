@@ -17,6 +17,7 @@
 #include "ui/dialogs/script_editor_dialog.h"
 #include "ui/dialogs/script_editor_window.h"
 #include "ui/widgets/QScriptEditorWidget/QScriptEditorWidget.h"
+#include <QFileSystemWatcher>
 #include <QPushButton>
 #include <QSettings>
 #include <QTabWidget>
@@ -63,6 +64,7 @@ class TestScriptEditorWindow : public QObject {
     void testModifiedMarkerAndSave();
     void testCloseTabChoices();
     void testReloadsExternalChanges();
+    void watchesAgainAfterTheFileIsRecreated();
     void testRunSavesFirstAndIsBlockedByErrors();
     void testNewScriptUsesTemplate();
     void testEditorPreference();
@@ -155,6 +157,28 @@ void TestScriptEditorWindow::testReloadsExternalChanges() {
     QVERIFY(window.saveTab(0));
     QTest::qWait(300);
     QCOMPARE(window.currentEditor()->text(), QString("# mine\nWAIT 2\n"));
+}
+
+void TestScriptEditorWindow::watchesAgainAfterTheFileIsRecreated() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = writeScript(directory, "watched.5250script", "LOG \"old\"\n");
+    ScriptEditorWindow editor;
+    QVERIFY(editor.openFile(path));
+    auto *watcher = editor.findChild<QFileSystemWatcher *>();
+    QVERIFY(watcher);
+    QTRY_VERIFY(watcher->files().contains(path));
+
+    QVERIFY(QFile::remove(path));
+    QTRY_VERIFY(!watcher->files().contains(path));
+    QCOMPARE(editor.currentEditor()->text(), QString("LOG \"old\"\n"));
+
+    writeScript(directory, "watched.5250script", "LOG \"new\"\n");
+    QTRY_COMPARE(editor.currentEditor()->text(), QString("LOG \"new\"\n"));
+    QVERIFY(watcher->files().contains(path));
+
+    writeScript(directory, "watched.5250script", "LOG \"later\"\n");
+    QTRY_COMPARE(editor.currentEditor()->text(), QString("LOG \"later\"\n"));
 }
 
 void TestScriptEditorWindow::testRunSavesFirstAndIsBlockedByErrors() {
