@@ -443,6 +443,10 @@ void Q5250ScreenWidget::activateMenuOption(const QString &number) {
         raiseOperatorError(OperatorError::InputOutputField);
         return;
     }
+    if (field.shiftType == 1) {
+        raiseOperatorError(OperatorError::AlphabeticOnly);
+        return;
+    }
 
     // Replace the whole field's content with the option, then send it
     moveCursor(field.startRow, field.startCol);
@@ -749,7 +753,7 @@ QString Q5250ScreenWidget::operatorErrorDescription() const {
     case OperatorError::InputOutputField:      return tr("this field accepts data from an input device only");
     case OperatorError::Protected:             return tr("cursor in protected area of display");
     case OperatorError::MandatoryEnter:        return tr("a mandatory input field is empty");
-    case OperatorError::AlphabeticOnly:        return tr("digits are invalid in the alphabetic field");
+    case OperatorError::AlphabeticOnly:        return tr("character is invalid in the alphabetic field");
     case OperatorError::NumericOnly:           return tr("character is invalid in the numeric field");
     case OperatorError::SignedDigitsOnly:      return tr("the signed field accepts only digits");
     case OperatorError::SignPosition:          return tr("a digit cannot replace the field sign");
@@ -901,7 +905,10 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
             const bool digit = firstByte >= 0xF0 && firstByte <= 0xF9;
             switch (field.shiftType) {
             case 1:
-                if (digit) {
+                // Use the active code page for letters and IBM's allowed
+                // punctuation, including apostrophes on the 5494.
+                if (!typed.isLetter() && typed != u' ' && typed != u',' &&
+                    typed != u'.' && typed != u'-' && typed != u'\'') {
                     raiseOperatorError(OperatorError::AlphabeticOnly);
                     return;
                 }
