@@ -1316,7 +1316,7 @@ QJsonObject McpToolHandler::handleTypeText(const QJsonObject &args, const Reques
 
     const auto &codePage = widget->codePage();
     for (const QChar character : text) {
-        if (!codePage.canEncodeGraphic(character))
+        if (character.category() != QChar::Other_Control && !codePage.canEncodeGraphic(character))
             return makeResult(QString("Text contains a character that cannot be represented in code page %1.")
                                   .arg(static_cast<int>(codePage.id())), true);
     }
