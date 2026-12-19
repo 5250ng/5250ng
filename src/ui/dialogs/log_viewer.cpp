@@ -27,6 +27,32 @@
 #include <QScrollBar>
 #include <QStandardPaths>
 
+#ifdef Q_OS_WIN
+#include <io.h>
+#include <windows.h>
+#elif defined(Q_OS_UNIX)
+#include <sys/stat.h>
+#endif
+
+static std::optional<std::pair<quint64, quint64>> sessionLogFileId(const QFile &file) {
+    const int fd = file.handle();
+    if (fd < 0)
+        return std::nullopt;
+#ifdef Q_OS_WIN
+    const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (handle != INVALID_HANDLE_VALUE && GetFileInformationByHandle(handle, &info)) {
+        const auto index = (quint64(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+        return std::pair<quint64, quint64>{info.dwVolumeSerialNumber, index};
+    }
+#elif defined(Q_OS_UNIX)
+    struct stat status {};
+    if (::fstat(fd, &status) == 0)
+        return std::pair<quint64, quint64>{status.st_dev, status.st_ino};
+#endif
+    return std::nullopt;
+}
+
 LogViewerDialog::LogViewerDialog(QWidget *parent)
     : qt_ui_style::BaseFramelessWindow(parent), m_text(new QPlainTextEdit(this)) {
     // Help > View Logs; Session > View Session Logs shows the tab's own log
@@ -59,14 +85,6 @@ LogViewerDialog::LogViewerDialog(const QString &filePath, const QString &title, 
     pathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     contentLayout()->insertWidget(0, pathLabel, 0);
 
-    QFile file(filePath);
-    if (file.size() > kMaxInitialBytes && file.open(QIODevice::ReadOnly)) {
-        m_fileOffset = file.size() - kMaxInitialBytes;
-        // Start at the next line, unless the offset is already at one
-        char before = 0;
-        m_skipToNewline = !(file.seek(m_fileOffset - 1) && file.getChar(&before) && before == '\n');
-        file.close();
-    }
     readNewFileData();
     m_text->moveCursor(QTextCursor::End);
 
@@ -166,14 +184,28 @@ void LogViewerDialog::appendFollowing(const QString &text) {
 
 void LogViewerDialog::readNewFileData() {
     QFile file(m_filePath);
-    if (!file.open(QIODevice::ReadOnly))
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (!QFile::exists(m_filePath))
+            m_reloadFile = true;
         return;
-    if (file.size() < m_fileOffset) {
-        // Truncated or replaced: start over from its beginning
+    }
+    const auto fileId = sessionLogFileId(file);
+    const bool replaced = m_fileId && fileId && fileId != m_fileId;
+    const auto size = file.size();
+    if (m_reloadFile || replaced || size < m_fileOffset) {
         m_text->clear();
-        m_fileOffset = 0;
         m_partialLine.clear();
+        m_fileOffset = qMax<qint64>(0, size - kMaxInitialBytes);
         m_skipToNewline = false;
+        if (m_fileOffset > 0) {
+            // Start at the next line, unless the offset is already at one.
+            char before = 0;
+            m_skipToNewline = !(file.seek(m_fileOffset - 1) && file.getChar(&before) && before == '\n');
+        }
+        m_reloadFile = false;
+        m_fileId = fileId;
+    } else if (fileId) {
+        m_fileId = fileId;
     }
     if (!file.seek(m_fileOffset))
         return;

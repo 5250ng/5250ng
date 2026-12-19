@@ -17,6 +17,7 @@
 #include "core/session_logger.h"
 #include "ui/dialogs/log_viewer.h"
 #include "ui/session_log_view.h"
+#include <QSaveFile>
 #include <QApplication>
 #include <QFile>
 #include <QLabel>
@@ -97,6 +98,34 @@ class TestSessionLogView : public QObject {
         QVERIFY(logger.stop());
         QCOMPARE(failure.size(), 1);
 #endif
+    }
+
+    void followsAnAtomicReplacementWithTheSameSize() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("session.log");
+        QFile original(path);
+        QVERIFY(original.open(QIODevice::WriteOnly));
+        QCOMPARE(original.write("old log\n"), 8);
+        original.close();
+
+        LogViewerDialog viewer(path, "Session Log");
+        auto *text = viewer.findChild<QPlainTextEdit *>();
+        QVERIFY(text);
+        QCOMPARE(text->toPlainText(), QString("old log"));
+
+        QSaveFile replacement(path);
+        QVERIFY(replacement.open(QIODevice::WriteOnly));
+        QCOMPARE(replacement.write("new log\n"), 8);
+        QVERIFY(replacement.commit());
+        QVERIFY(QMetaObject::invokeMethod(&viewer, "readNewFileData"));
+        QCOMPARE(text->toPlainText(), QString("new log"));
+
+        QVERIFY(original.open(QIODevice::Append));
+        QCOMPARE(original.write("appended\n"), 9);
+        original.close();
+        QVERIFY(QMetaObject::invokeMethod(&viewer, "readNewFileData"));
+        QCOMPARE(text->toPlainText(), QString("new log\nappended"));
     }
 
     void showsTheTabsLogAndFollowsIt() {

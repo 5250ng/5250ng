@@ -25,6 +25,8 @@
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <optional>
+#include <utility>
 
 class LogViewerDialog : public qt_ui_style::BaseFramelessWindow {
     Q_OBJECT
@@ -71,6 +73,8 @@ class LogViewerDialog : public qt_ui_style::BaseFramelessWindow {
 
     // Session log file mode
     QString m_filePath;
+    std::optional<std::pair<quint64, quint64>> m_fileId;
+    bool m_reloadFile = true;
     qint64 m_fileOffset = 0;
     QByteArray m_partialLine;   // bytes after the last newline read so far
     bool m_skipToNewline = false; // the first read starts mid-line
