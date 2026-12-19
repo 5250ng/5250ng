@@ -56,6 +56,24 @@ class TestConnectDialogSessionVariables : public QObject {
         QCOMPARE(dialog.getSessionConfig().terminalThemeId(), themes.defaultThemeId());
     }
 
+    void newSessionClearsLoadedCredentials() {
+        ConnectDialog dialog;
+        session::SessionConfig profile;
+        profile.setHostname(QStringLiteral("profile-host.test"));
+        profile.setUsername(QStringLiteral("profile-user"));
+        profile.setPassword(QStringLiteral("profile-password"));
+        dialog.setSessionConfig(profile);
+        QCOMPARE(dialog.getSessionConfig().username(), profile.username());
+        QCOMPARE(dialog.getSessionConfig().password(), profile.password());
+
+        QVERIFY(QMetaObject::invokeMethod(&dialog, "onSessionComboChanged",
+                                         Q_ARG(QString, QStringLiteral("(New Session)"))));
+        const auto config = dialog.getSessionConfig();
+        QCOMPARE(config.hostname(), profile.hostname());
+        QVERIFY(config.username().isEmpty());
+        QVERIFY(config.password().isEmpty());
+    }
+
     void blankFieldsAreNotSaved() {
         session::SessionConfig config;
         config.setName(QStringLiteral("vars"));
