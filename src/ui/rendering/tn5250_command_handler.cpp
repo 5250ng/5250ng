@@ -287,6 +287,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
 
         const Gddm5292Decoder::Result graphics = m_gddmDecoder.process(graphicsData);
         if (graphics.handled) {
+            m_displayWidget->setGddmGraphicsMode(m_gddmDecoder.graphicsMode());
             m_displayWidget->setGddmGraphicsPlane(m_gddmDecoder.graphicsPlane(),
                                                   m_gddmDecoder.displayEnabled());
             bool includeModifiedFields = false;
@@ -869,8 +870,10 @@ void TN5250CommandHandler::setReplayMode(const QSize &geometryOverride) {
     m_pcCommandPolicy = session::PcCommandPolicy::Deny;
 }
 
-void TN5250CommandHandler::resetReplayState() {
+void TN5250CommandHandler::resetStreamState() {
     m_gddmDecoder = Gddm5292Decoder();
+    if (m_displayWidget)
+        m_displayWidget->setGddmGraphicsMode(false);
     m_pendingCC2 = 0;
     m_errorCodeAfterCC2 = false;
     m_errorCodeSetCursor = false;

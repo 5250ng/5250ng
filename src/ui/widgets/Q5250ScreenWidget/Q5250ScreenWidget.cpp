@@ -212,6 +212,7 @@ void Q5250ScreenWidget::resetReplayScreen(int rows, int cols) {
     m_blinkTextState = true;
     setCursorBlinkRate(250);
 
+    setGddmGraphicsMode(false);
     setGddmGraphicsPlane({}, false);
     setScreenSize(rows, cols);
     m_screenBuffer->setCursorVisible(true);
@@ -489,6 +490,15 @@ bool Q5250ScreenWidget::exportCompositeScreen(const QString &path) {
 void Q5250ScreenWidget::setGddmGraphicsPlane(const QImage &plane, bool visible) {
     m_gddmGraphicsPlane = plane;
     m_gddmGraphicsVisible = visible;
+    update();
+}
+
+void Q5250ScreenWidget::setGddmGraphicsMode(bool active) {
+    if (m_gddmGraphicsMode == active)
+        return;
+
+    m_gddmGraphicsMode = active;
+    notifyTerminalStateChanged();
     update();
 }
 

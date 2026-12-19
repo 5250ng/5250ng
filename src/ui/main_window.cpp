@@ -832,7 +832,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 if (state == State::Connecting || state == State::Disconnected || state == State::Error) {
                     ++session->connectionGeneration;
                     if (session->commandHandler)
-                        session->commandHandler->cancelPendingRead();
+                        session->commandHandler->resetStreamState();
                     session->hostAvailable = false;
                     session->confirmedSystemName = false;
                     session->systemNameLabel->clear();
@@ -850,6 +850,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                         // cannot put an old row back into the cleared screen.
                         session->displayWidget->setKeyboardState(ui::widgets::KeyboardState::Unlocked);
                         session->displayWidget->screenBuffer()->clear();
+                        session->displayWidget->setGddmGraphicsPlane({}, false);
                         session->displayWidget->invalidateLiveHistorySnapshot();
                         session->displayWidget->updateScreen();
                     }
@@ -1036,7 +1037,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 session->parser, receiveRecord);
         connect(controls, &ui::widgets::QReplayControls::resetRequested, this, [session] {
             session->parser->reset();
-            session->commandHandler->resetReplayState();
+            session->commandHandler->resetStreamState();
             session->systemNameLabel->clear();
             session->displayWidget->resetReplayScreen(session->config.screenRows(), session->config.screenCols());
         });
