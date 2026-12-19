@@ -185,6 +185,31 @@ class TestStartField : public QObject {
         QCOMPARE(screen->displayedCharacter(0, 2), uint8_t(0x40));
     }
 
+    void readImmediateSendsZeroAidAndLeavesPendingRead() {
+        using namespace tn5250::protocol;
+        ui::widgets::Q5250ScreenWidget widget;
+        tn5250::client::DecoderAdapter decoder;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.connectDecoder(&decoder);
+        decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET,
+            QByteArray::fromHex("041100001102051D4000200003C240401101011D4000200003C1404004420000")));
+        widget.moveCursor(0, 0);
+        QByteArray response;
+        handler.setSendToHostCallback([&](const QByteArray &bytes) { response = bytes; });
+
+        const QByteArray read = gdsRecord(GDS_OPCODE_PUT_GET, QByteArray::fromHex("0472"));
+        decoder.parseData(read);
+        QCOMPARE(response, QByteArray::fromHex("010100"));
+
+        widget.screenBuffer()->markFieldModified(0, 1);
+        response.clear();
+        decoder.parseData(read);
+        QCOMPARE(response, QByteArray::fromHex("010100C14040C24040"));
+        QCOMPARE(widget.readType(), uint8_t(0x42));
+        QVERIFY(widget.screenBuffer()->getField(0, 1).modified);
+    }
+
     void saveRestoreKeepsOutputFieldsAndHiddenData() {
         using namespace tn5250::protocol;
         ui::widgets::Q5250ScreenWidget widget;
