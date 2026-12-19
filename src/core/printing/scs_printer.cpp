@@ -145,6 +145,7 @@ void ScsPrinter::decode(Result &result) const {
     QString line;
     QBitArray underline(maxLineColumns);
     qsizetype column = 0;
+    qsizetype wordStart = 0;
     qsizetype lineCount = 0;
     qsizetype pageRow = 0;
     qsizetype lineWidth = maxLineColumns;
@@ -200,6 +201,7 @@ void ScsPrinter::decode(Result &result) const {
         output.append(separator);
         if (!keepColumn)
             column = 0;
+        wordStart = column;
         if (separator == QLatin1Char('\f')) {
             pageRow = 0;
             verticalPosition = 0;
@@ -223,6 +225,8 @@ void ScsPrinter::decode(Result &result) const {
             underline.clearBit(column);
         }
         ++column;
+        if (character.isSpace() || character == QLatin1Char('_'))
+            wordStart = column;
     };
 
     auto byte = [&](qsizetype index) { return static_cast<uint8_t>(m_data[index]); };
@@ -263,10 +267,16 @@ void ScsPrinter::decode(Result &result) const {
             case 0x00: // Null
             case 0x09: // Superscript. The text renderer keeps the base character.
             case 0x0a: // Repeat (no operation on 3812).
-            case 0x23: // Word underscore.
             case 0x2a: // Switch (no operation on 3812).
             case 0x2f: // Bell.
                 break;
+            case 0x23: { // Word Underscore.
+                const qsizetype end = qMin(column, line.size());
+                for (qsizetype pos = wordStart; pos < end; ++pos)
+                    underline.setBit(pos);
+                wordStart = column;
+                break;
+            }
             case 0x05: { // Horizontal tab.
                 if (customTabStops) {
                     const auto next = std::upper_bound(tabStops.cbegin(), tabStops.cend(), column);
@@ -275,6 +285,7 @@ void ScsPrinter::decode(Result &result) const {
                     column = ((column / 8) + 1) * 8;
                 }
                 column = qMin(column, lineWidth);
+                wordStart = column;
                 break;
             }
             case 0x06: // Required new line.
@@ -289,6 +300,7 @@ void ScsPrinter::decode(Result &result) const {
                 break;
             case 0x0d: // Carrier return.
                 column = 0;
+                wordStart = column;
                 break;
             case 0x0e: // Shift out.
             case 0x0f: // Shift in.
@@ -300,6 +312,7 @@ void ScsPrinter::decode(Result &result) const {
             case 0x1a: // Unit backspace.
             case 0x36: // Numeric backspace.
                 if (column > 0) --column;
+                wordStart = column;
                 break;
             case 0x25: // Line feed.
                 nextLine(QLatin1Char('\n'), true);
@@ -394,6 +407,7 @@ void ScsPrinter::decode(Result &result) const {
                 } else {
                     *error = QStringLiteral("Unsupported SCS print position.");
                 }
+                wordStart = column;
                 break;
             }
             case 0x03: // ASCII transparency carries printer command bytes.

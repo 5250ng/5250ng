@@ -96,6 +96,26 @@ class TestPrinterSession : public QObject {
         QCOMPARE(result.underlines.first().length, 2);
     }
 
+    void scsWordUnderscoreStopsAtWordDelimiters() {
+        ScsPrinter printer(core::CodePage::ID::CP037);
+        // Space, an underscore graphic, a print-position control and BS
+        // each delimit the word even when two words touch on paper.
+        QVERIFY(printer.receive(printRecord(QByteArray::fromHex(
+            "C1C240C3C42315C16DC2C32315C1C234C800C3C42315C1C216C323"))).error.isEmpty());
+        const auto result = printer.receive(printRecord({}));
+        QVERIFY(result.complete);
+        QCOMPARE(result.text, QStringLiteral("AB CD\nA_BC\nABCD\nAC"));
+        QCOMPARE(result.underlines.size(), 4);
+        QCOMPARE(result.underlines[0].start, 3);
+        QCOMPARE(result.underlines[0].length, 2);
+        QCOMPARE(result.underlines[1].start, 8);
+        QCOMPARE(result.underlines[1].length, 2);
+        QCOMPARE(result.underlines[2].start, 13);
+        QCOMPARE(result.underlines[2].length, 2);
+        QCOMPARE(result.underlines[3].start, 17);
+        QCOMPARE(result.underlines[3].length, 1);
+    }
+
     void malformedRecordDiscardsAnInterruptedJob() {
         ScsPrinter printer(core::CodePage::ID::CP037);
         const auto malformed = QByteArray::fromHex("000612a20101");
