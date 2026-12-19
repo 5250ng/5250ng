@@ -32,6 +32,7 @@ class TestMenuHotspots : public QObject {
     Q_OBJECT
 
   private slots:
+    void testFunctionKeyUsesTheWholeLabel();
     void testTwoColumnMenuHasOneHotspotPerOption();
     void testIbmiMenuWithCommandColumn();
     void testOptionGoesIntoSelectionField();
@@ -60,6 +61,31 @@ QVector<Hotspot> TestMenuHotspots::menuItems(const QStringList &lines, int cols)
     for (const Hotspot &h : detector.detect(text, lines.size(), cols))
         if (h.type == Hotspot::MenuItem) items.append(h);
     return items;
+}
+
+void TestMenuHotspots::testFunctionKeyUsesTheWholeLabel() {
+    const QString line = QStringLiteral("F5=Refresh display    F12=Cancel Request F24:Last screen!");
+    const QVector<QChar> text(line.begin(), line.end());
+    HotspotDetector detector;
+    detector.setEnabled(true);
+    const auto spots = detector.detect(text, 1, line.size());
+    QCOMPARE(spots.size(), 3);
+    QCOMPARE(spots[0].label, QStringLiteral("F5=Refresh display"));
+    QCOMPARE(spots[1].label, QStringLiteral("F12=Cancel Request"));
+    QCOMPARE(spots[2].label, QStringLiteral("F24:Last screen!"));
+    QCOMPARE(HotspotDetector::hotspotAt(spots, 0, line.indexOf("Request")), &spots[1]);
+    QCOMPARE(HotspotDetector::hotspotAt(spots, 0, line.size() - 1), &spots[2]);
+    QVERIFY(!HotspotDetector::hotspotAt(spots, 0, spots[0].endCol + 1));
+    QVERIFY(!HotspotDetector::hotspotAt(spots, 0, spots[1].endCol + 1));
+
+    const QString pfLine = QStringLiteral("PF3=Exit") + QString(3, QChar::Null)
+        + QStringLiteral("PF12=Cancel Request") + QString(4, QChar::Null);
+    const auto pf = detector.detect(QVector<QChar>(pfLine.begin(), pfLine.end()), 1, pfLine.size());
+    QCOMPARE(pf.size(), 2);
+    QCOMPARE(pf[0].label, QStringLiteral("PF3=Exit"));
+    QCOMPARE(pf[1].label, QStringLiteral("PF12=Cancel Request"));
+    QCOMPARE(pf[1].aidByte, uint8_t(0x3C));
+    QVERIFY(!HotspotDetector::hotspotAt(pf, 0, pfLine.size() - 1));
 }
 
 void TestMenuHotspots::testTwoColumnMenuHasOneHotspotPerOption() {
