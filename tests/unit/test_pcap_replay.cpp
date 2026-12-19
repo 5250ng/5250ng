@@ -134,6 +134,7 @@ QByteArray buildFrame(const TcpParams &p) {
 struct CapturePacket {
     qint64 tsUsec = 0;
     QByteArray frame;
+    quint32 interfaceId = 0;
 };
 
 // Classic pcap container, little-endian, microsecond resolution, Ethernet
@@ -180,7 +181,8 @@ QByteArray buildBigEndianPcap(const QVector<CapturePacket> &packets) {
 
 // pcapng container: SHB + one Ethernet IDB + one EPB per packet
 // tsresol >= 0 adds an if_tsresol option; tsUsec then holds raw ticks
-QByteArray buildPcapNg(const QVector<CapturePacket> &packets, int tsresol = -1) {
+QByteArray buildPcapNg(const QVector<CapturePacket> &packets, int tsresol = -1,
+                       const QVector<qint64> &offsets = {0}) {
     QByteArray out;
 
     QByteArray shb;
@@ -193,25 +195,33 @@ QByteArray buildPcapNg(const QVector<CapturePacket> &packets, int tsresol = -1) 
     out.append(shb);
     appendLE32(out, quint32(shb.size() + 12));
 
-    QByteArray idb;
-    idb.append(char(1)); idb.append(char(0)); // LINKTYPE_ETHERNET
-    idb.append(char(0)); idb.append(char(0)); // reserved
-    appendLE32(idb, 65535);                   // snaplen
-    if (tsresol >= 0) {
-        idb.append(char(9)); idb.append(char(0)); // if_tsresol
-        idb.append(char(1)); idb.append(char(0)); // length 1
-        idb.append(char(tsresol));
-        idb.append(QByteArray(3, char(0)));       // padding
-        appendLE32(idb, 0);                       // opt_endofopt
+    for (const qint64 offset : offsets) {
+        QByteArray idb;
+        idb.append(char(1)); idb.append(char(0)); // LINKTYPE_ETHERNET
+        idb.append(char(0)); idb.append(char(0)); // reserved
+        appendLE32(idb, 65535);                   // snaplen
+        if (tsresol >= 0) {
+            idb.append(char(9)); idb.append(char(0)); // if_tsresol
+            idb.append(char(1)); idb.append(char(0)); // length 1
+            idb.append(char(tsresol));
+            idb.append(QByteArray(3, char(0)));       // padding
+        }
+        if (offset != 0) {
+            idb.append(QByteArray::fromHex("0e000800")); // if_tsoffset, length 8
+            appendLE32(idb, quint32(quint64(offset) & 0xFFFFFFFF));
+            appendLE32(idb, quint32(quint64(offset) >> 32));
+        }
+        if (tsresol >= 0 || offset != 0)
+            appendLE32(idb, 0); // opt_endofopt
+        appendLE32(out, 1);
+        appendLE32(out, quint32(idb.size() + 12));
+        out.append(idb);
+        appendLE32(out, quint32(idb.size() + 12));
     }
-    appendLE32(out, 1);
-    appendLE32(out, quint32(idb.size() + 12));
-    out.append(idb);
-    appendLE32(out, quint32(idb.size() + 12));
 
     for (const CapturePacket &p : packets) {
         QByteArray epb;
-        appendLE32(epb, 0); // interface id
+        appendLE32(epb, p.interfaceId);
         quint64 ts = quint64(p.tsUsec);
         appendLE32(epb, quint32(ts >> 32));
         appendLE32(epb, quint32(ts & 0xFFFFFFFF));
@@ -402,6 +412,44 @@ class TestPcapReplay : public QObject {
         QCOMPARE(session.records.size(), 2);
         QCOMPARE(session.records[0].data, first);
         QCOMPARE(session.records[1].data, second);
+    }
+
+    void pcapNgAppliesSignedPerInterfaceTimestampOffsets() {
+        ConversationBuilder conv;
+        conv.handshake();
+        conv.serverSends(telnetNegotiation());
+        const auto first = gdsRecord(QByteArray::fromHex("044004110000C1"));
+        const auto second = gdsRecord(QByteArray::fromHex("044004110000C2"));
+        conv.serverSends(withEor(first), 0);
+        conv.serverSends(withEor(second));
+        conv.packets.last().interfaceId = 1;
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildPcapNg(conv.packets, -1, {-4, 6}), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 2);
+        QCOMPARE(session.records[0].data, first);
+        QCOMPARE(session.records[1].data, second);
+        QCOMPARE(session.records[1].timestampUsec - session.records[0].timestampUsec, qint64(10000000));
+    }
+
+    void pcapNgCancelsLargeUnsignedTicksAgainstNegativeOffset() {
+        ConversationBuilder conv;
+        conv.handshake();
+        conv.serverSends(telnetNegotiation());
+        const auto record = gdsRecord(QByteArray::fromHex("044004110000C1"));
+        conv.serverSends(withEor(record));
+        const qint64 offset = std::numeric_limits<qint64>::min();
+        // buildPcapNg serializes the 64 bits as an unsigned tick count.
+        conv.packets.last().tsUsec = offset + 4;
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildPcapNg(conv.packets, 0, {offset}), &session, &error),
+                 qPrintable(error));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records[0].timestampUsec, qint64(4000000));
     }
 
     void testPcapNgSession() {
