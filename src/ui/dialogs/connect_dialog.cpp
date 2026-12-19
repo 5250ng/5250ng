@@ -709,9 +709,9 @@ void ConnectDialog::updateUI() {
 
     // Terminal theme
     int themeIdx = m_themeCombo->findData(m_currentConfig.terminalThemeId());
-    if (themeIdx >= 0) {
-        m_themeCombo->setCurrentIndex(themeIdx);
-    }
+    if (themeIdx < 0)
+        themeIdx = m_themeCombo->findData(ui::themes::TerminalThemeManager::defaultThemeId());
+    m_themeCombo->setCurrentIndex(themeIdx);
 
     // Startup script. A linked script picks up edits made to its file since
     // the session was saved; a missing or broken file keeps the saved copy.

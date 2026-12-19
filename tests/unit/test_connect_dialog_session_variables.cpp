@@ -16,6 +16,7 @@
 
 #include "session/config.h"
 #include "ui/dialogs/connect_dialog.h"
+#include "ui/themes/terminal_theme_manager.h"
 #include <QApplication>
 #include <QLineEdit>
 #include <QStandardPaths>
@@ -32,6 +33,28 @@ class TestConnectDialogSessionVariables : public QObject {
 
   private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+
+    void missingThemeUsesTheDefaultAfterASavedSelection() {
+        auto &themes = ui::themes::TerminalThemeManager::instance();
+        ui::themes::TerminalTheme defaultTheme;
+        defaultTheme.id = themes.defaultThemeId();
+        defaultTheme.displayName = QStringLiteral("Default terminal theme");
+        themes.registerTheme(defaultTheme);
+        ui::themes::TerminalTheme otherTheme;
+        otherTheme.id = QStringLiteral("theme-selection-fixture");
+        otherTheme.displayName = QStringLiteral("Other terminal theme");
+        themes.registerTheme(otherTheme);
+
+        ConnectDialog dialog;
+        session::SessionConfig profile;
+        profile.setTerminalThemeId(otherTheme.id);
+        dialog.setSessionConfig(profile);
+        QCOMPARE(dialog.getSessionConfig().terminalThemeId(), profile.terminalThemeId());
+
+        profile.setTerminalThemeId(QStringLiteral("unavailable-theme-for-test"));
+        dialog.setSessionConfig(profile);
+        QCOMPARE(dialog.getSessionConfig().terminalThemeId(), themes.defaultThemeId());
+    }
 
     void blankFieldsAreNotSaved() {
         session::SessionConfig config;
