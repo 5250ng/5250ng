@@ -63,6 +63,40 @@ class TestMatchReplaceRebuild : public QObject {
         QCOMPARE(rebuilds.count(), 1);
     }
 
+    void excessiveExpansionBlanksOnlyTheAffectedRow() {
+        core::MatchReplaceEngine engine;
+        engine.setEnabled(true);
+        QVector<core::MatchReplaceRule> rules(12);
+        for (auto &rule : rules) {
+            rule.pattern = "A";
+            rule.replacement = "AAA";
+        }
+        rules.append({"B", "Y", false, false, true});
+        engine.setRules(rules);
+        engine.rebuildOverlay({QString(132, QChar('A')), QString("B")}, 2, 132);
+        for (int col = 0; col < 132; ++col) {
+            QVERIFY(engine.hasOverlay(0, col));
+            QCOMPARE(engine.overlayChar(0, col), QChar(' '));
+        }
+        QCOMPARE(engine.overlayChar(1, 0), QChar('Y'));
+        engine.setRules({{"A", "B", false, false, true}});
+        engine.rebuildOverlay({QString("A")}, 1, 132);
+        QCOMPARE(engine.overlayChar(0, 0), QChar('B'));
+    }
+
+    void regexExpansionUsesCapturesAndKeepsBoundedIntermediateRows() {
+        core::MatchReplaceEngine engine;
+        engine.setEnabled(true);
+        engine.setRules({{"(A)", "\\1\\1\\1", true, false, true},
+                         {"AAA", "B", false, false, true}});
+        engine.rebuildOverlay({QString(132, QChar('A'))}, 1, 132);
+        for (int col = 0; col < 132; ++col)
+            QCOMPARE(engine.overlayChar(0, col), QChar('B'));
+        engine.setRules({{"(A)", QString("\\1").repeated(200), true, false, true}});
+        engine.rebuildOverlay({QString(132, QChar('A'))}, 1, 132);
+        QCOMPARE(engine.overlayChar(0, 131), QChar(' '));
+    }
+
     // Rules compiled in setRules() follow later setRules() calls
     void newRulesApplyAfterSetRules() {
         Q5250ScreenWidget widget;
