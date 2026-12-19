@@ -24,6 +24,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -268,7 +269,8 @@ void MainWindow::configurePcapVideo(const QString &path, QVector<core::pcap::Rep
         const QString suffix = formats->currentData().toString();
         QString selected = QFileDialog::getSaveFileName(
             dialog, tr("Save Rendered Video"), destination->text(),
-            tr("Video files (*.%1)").arg(suffix));
+            tr("Video files (*.%1)").arg(suffix), nullptr,
+            QFileDialog::DontUseNativeDialog | QFileDialog::DontConfirmOverwrite);
         if (!selected.isEmpty()) {
             if (QFileInfo(selected).suffix().isEmpty())
                 selected += "." + suffix;
@@ -312,7 +314,22 @@ void MainWindow::configurePcapVideo(const QString &path, QVector<core::pcap::Rep
         render->setEnabled(!text.trimmed().isEmpty());
     });
     form->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, [dialog, destination] {
+        const QFileInfo target(destination->text());
+        if (target.isFile() || target.isSymLink()) {
+            const QString canonical = target.canonicalFilePath();
+            const QString finalPath = canonical.isEmpty() ? target.absoluteFilePath() : canonical;
+            QMessageBox confirm(QMessageBox::Question, tr("Replace Video"),
+                                tr("A file already exists at %1. Replace it?")
+                                    .arg(QDir::toNativeSeparators(finalPath)),
+                                QMessageBox::Yes | QMessageBox::No, dialog);
+            confirm.setTextFormat(Qt::PlainText);
+            confirm.setDefaultButton(QMessageBox::No);
+            if (confirm.exec() != QMessageBox::Yes)
+                return;
+        }
+        dialog->accept();
+    });
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     connect(dialog, &QDialog::finished, this,
             [this, dialog, captures = std::move(captures), path,
