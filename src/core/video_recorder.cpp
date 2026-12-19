@@ -26,6 +26,7 @@ namespace {
 
 constexpr int framesPerSecond = 15;
 constexpr qint64 maxQueuedFrames = framesPerSecond * 3;
+constexpr qint64 maxQueuedImageBytes = 128 * 1024 * 1024;
 
 } // namespace
 
@@ -35,10 +36,7 @@ VideoRecorder::VideoRecorder(QObject *parent) : QObject(parent) {
     connect(&m_timer, &QTimer::timeout, this, &VideoRecorder::sample);
     m_screenChange.setSingleShot(true);
     connect(&m_screenChange, &QTimer::timeout, this, &VideoRecorder::sample);
-    connect(&m_encoder, &QProcess::bytesWritten, this, [this] {
-        if (m_elapsed.isValid())
-            pump(m_elapsed.elapsed() * framesPerSecond / 1000 + 1);
-    }, Qt::QueuedConnection);
+    connect(&m_encoder, &QProcess::bytesWritten, this, &VideoRecorder::pump, Qt::QueuedConnection);
     connect(&m_encoder, &QProcess::readyReadStandardError, this, [this] {
         m_encoderError += m_encoder.readAllStandardError();
         if (m_encoderError.size() > 4096)
@@ -108,7 +106,8 @@ void VideoRecorder::screenChanged() {
 void VideoRecorder::sample() {
     if (!active() || m_stopping)
         return;
-    if (m_elapsed.elapsed() * framesPerSecond / 1000 - m_frames > maxQueuedFrames) {
+    const qint64 dueFrames = m_elapsed.elapsed() * framesPerSecond / 1000 + 1;
+    if (dueFrames - 1 - m_frames > maxQueuedFrames) {
         fail(QStringLiteral("The video encoder could not keep up with the recording."));
         return;
     }
@@ -117,28 +116,52 @@ void VideoRecorder::sample() {
         fail(QStringLiteral("Could not render a frame at the recording resolution."));
         return;
     }
-    // Fill any elapsed frame intervals with the previous image. This keeps
-    // idle time and avoids shifting a later screen change into the past.
-    const qint64 dueFrames = m_elapsed.elapsed() * framesPerSecond / 1000 + 1;
-    pump(dueFrames - 1);
-    if (active()) {
-        m_frame = frame;
-        pump(dueFrames);
-    }
+    // Reserve completed intervals for the previous image before scheduling
+    // the current one. Encoder progress cannot change these assignments.
+    if (!m_frame.isNull() && !queueFrame(m_frame, dueFrames - 1))
+        return;
+    if (!queueFrame(frame, dueFrames))
+        return;
+    m_frame = frame;
+    pump();
 }
 
-void VideoRecorder::pump(qint64 dueFrames) {
-    if (!active() || m_stopping || m_frame.isNull())
+bool VideoRecorder::queueFrame(const QImage &frame, qint64 endFrame) {
+    if (endFrame <= m_scheduledFrames)
+        return true;
+    if (!m_pendingFrames.empty() && m_pendingFrames.back().image == frame) {
+        m_pendingFrames.back().endFrame = endFrame;
+    } else {
+        const qint64 imageBytes = frame.sizeInBytes();
+        if (!m_pendingFrames.empty() && m_pendingImageBytes + imageBytes > maxQueuedImageBytes) {
+            fail(QStringLiteral("The video encoder could not keep up with the recording."));
+            return false;
+        }
+        m_pendingFrames.push_back({frame, endFrame});
+        m_pendingImageBytes += imageBytes;
+    }
+    m_lastScheduledFrame = m_pendingFrames.back().image;
+    m_scheduledFrames = endFrame;
+    return true;
+}
+
+void VideoRecorder::pump() {
+    if (!active() || m_stopping)
         return;
-    const qint64 frameBytes = m_frame.sizeInBytes();
-    while (m_frames < dueFrames && m_encoder.bytesToWrite() < frameBytes) {
-        const auto *pixels = reinterpret_cast<const char *>(m_frame.constBits());
+    while (!m_pendingFrames.empty()) {
+        const auto &run = m_pendingFrames.front();
+        const qint64 frameBytes = run.image.sizeInBytes();
+        if (m_encoder.bytesToWrite() >= frameBytes)
+            return;
+        const auto *pixels = reinterpret_cast<const char *>(run.image.constBits());
         if (m_encoder.write(pixels, frameBytes) != frameBytes) {
             fail(m_encoder.errorString());
             return;
         }
-        ++m_frames;
-        m_lastQueuedFrame = m_frame;
+        if (++m_frames == run.endFrame) {
+            m_pendingImageBytes -= frameBytes;
+            m_pendingFrames.pop_front();
+        }
     }
 }
 
@@ -156,28 +179,32 @@ QJsonObject VideoRecorder::stop() {
     }
 
     QDeadlineTimer deadline(8000);
-    const auto drainTo = [this, &deadline](qint64 target) {
-        while (active() && m_frames < target) {
-            pump(target);
-            if (m_frames >= target || !active())
+    const auto drain = [this, &deadline] {
+        while (active() && !m_pendingFrames.empty()) {
+            pump();
+            if (!active() || m_pendingFrames.empty())
                 break;
             const auto timeLeft = deadline.remainingTime();
             if (timeLeft <= 0 || !m_encoder.waitForBytesWritten(static_cast<int>(timeLeft)))
                 break;
         }
-        return active() && m_frames >= target;
+        return active() && m_pendingFrames.empty();
     };
     const qint64 dueFrames = m_durationMs * framesPerSecond / 1000 + 1;
-    if (drainTo(dueFrames - 1)) {
-        const bool changed = finalFrame != m_lastQueuedFrame;
-        m_frame = finalFrame;
-        if (!drainTo(qMax(dueFrames, m_frames + (changed ? 1 : 0))) && active())
-            fail(QStringLiteral("Timed out handing the final frames to FFmpeg."));
-    } else if (active()) {
-        fail(QStringLiteral("Timed out handing queued frames to FFmpeg."));
-    }
-    if (!active())
+    // At large resolutions only one image may fit in the backlog budget.
+    // Drain scheduled runs before filling any remaining intervals or queuing
+    // the final image. All writes still share the same deadline.
+    if (!drain() || !queueFrame(m_frame, dueFrames - 1) || !drain()) {
+        if (active())
+            fail(QStringLiteral("Timed out handing queued frames to FFmpeg."));
         return {{"error", m_error}};
+    }
+    const bool changed = finalFrame != m_lastScheduledFrame;
+    if (!queueFrame(finalFrame, qMax(dueFrames, m_scheduledFrames + (changed ? 1 : 0))) || !drain()) {
+        if (active())
+            fail(QStringLiteral("Timed out handing the final frames to FFmpeg."));
+        return {{"error", m_error}};
+    }
     m_stopping = true;
     m_encoder.closeWriteChannel();
     if (m_encoder.state() != QProcess::NotRunning && !m_encoder.waitForFinished(static_cast<int>(deadline.remainingTime()))) {
@@ -227,7 +254,10 @@ void VideoRecorder::cleanup() {
     m_timer.stop();
     m_render = {};
     m_frame = {};
-    m_lastQueuedFrame = {};
+    m_lastScheduledFrame = {};
+    m_pendingFrames.clear();
+    m_pendingImageBytes = 0;
+    m_scheduledFrames = 0;
     m_screenChange.stop();
     m_elapsed.invalidate();
     m_output.reset();

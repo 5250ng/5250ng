@@ -23,6 +23,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QTimer>
+#include <deque>
 #include <functional>
 #include <memory>
 
@@ -49,7 +50,8 @@ class VideoRecorder : public QObject {
 
   private:
     void sample();
-    void pump(qint64 dueFrames);
+    bool queueFrame(const QImage &frame, qint64 endFrame);
+    void pump();
     void finish(int exitCode, QProcess::ExitStatus exitStatus);
     void fail(const QString &message);
     void cleanup();
@@ -65,7 +67,14 @@ class VideoRecorder : public QObject {
     QByteArray m_encoderError;
     RenderFrame m_render;
     QImage m_frame;
-    QImage m_lastQueuedFrame;
+    QImage m_lastScheduledFrame;
+    struct FrameRun {
+        QImage image;
+        qint64 endFrame;
+    };
+    std::deque<FrameRun> m_pendingFrames;
+    qint64 m_pendingImageBytes = 0;
+    qint64 m_scheduledFrames = 0;
     QSize m_size;
     qint64 m_frames = 0;
     qint64 m_durationMs = 0;
