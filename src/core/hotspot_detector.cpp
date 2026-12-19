@@ -36,11 +36,15 @@ QVector<Hotspot> HotspotDetector::detect(const QVector<QChar> &screenText, int r
 }
 
 void HotspotDetector::detectFunctionKeys(const QString &line, int row, QVector<Hotspot> &out) const {
-    // Match patterns like "F3=Exit", "F12=Cancel", "F1=Help"
-    static const QRegularExpression rx(R"(F(\d{1,2})\s*[=:]\s*(\S[^\s]*(?:\s\S+)*?)\b)",
-                                       QRegularExpression::CaseInsensitiveOption);
+    QString text = line;
+    text.replace(QChar::Null, QLatin1Char(' '));
+    // A single space joins words in a label. Column padding or the next
+    // function-key prefix ends it, even when keys are separated by one space.
+    static const QRegularExpression rx(
+        R"(\bP?F(\d{1,2})\s*[=:]\s*(?!P?F\d{1,2}\s*[=:])\S+(?:\s(?!P?F\d{1,2}\s*[=:])\S+)*)",
+        QRegularExpression::CaseInsensitiveOption);
 
-    auto it = rx.globalMatch(line);
+    auto it = rx.globalMatch(text);
     while (it.hasNext()) {
         auto m = it.next();
         int fkey = m.captured(1).toInt();
