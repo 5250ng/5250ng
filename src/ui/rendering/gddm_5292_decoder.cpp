@@ -9,6 +9,7 @@
 #include "gddm_5292_decoder.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 
@@ -824,9 +825,15 @@ Gddm5292Decoder::Result Gddm5292Decoder::process(const QByteArray &data) {
                      "background color index must be in 0..7");
                 return result;
             }
+            // Apply the active line pattern from the start of each row.
+            std::array<bool, kWidth> covered;
+            for (int x = 0; x < kWidth; ++x)
+                covered[x] = m_style.covers(x, m_styleOffset.segment, m_styleOffset.overrideLength);
             for (int y = 0; y < kHeight; ++y) {
-                for (int x = 0; x < kWidth; ++x)
-                    writePel(x, y, color);
+                for (int x = 0; x < kWidth; ++x) {
+                    if (covered[x])
+                        writePel(x, y, color);
+                }
             }
             result.changed = true;
             break;
