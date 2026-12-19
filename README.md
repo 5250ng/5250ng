@@ -296,7 +296,11 @@ You can also create your own themes by adding JSON files to the themes directory
 <details>
 <summary><strong>Macro Recording & Playback</strong></summary>
 
-Record keystroke sequences with timing, assign hotkeys, and replay them. Macros are saved as JSON and can be imported/exported between installations.
+Use **Scripts → Record** to start and stop recording a sequence of
+keystrokes and delays. When you stop recording, save it as an editable
+`.5250script` file in the script library. Choose **Scripts → Scripts**, select the
+recording, and choose **Run** to play it back. To move a recording to another
+installation, copy the `.5250script` file and use **Scripts → Import Script…** there.
 
 </details>
 
