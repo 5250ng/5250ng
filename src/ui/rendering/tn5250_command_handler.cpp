@@ -97,8 +97,7 @@ TN5250CommandHandler::TN5250CommandHandler(QObject *parent)
 
 void TN5250CommandHandler::setDisplayWidget(ui::widgets::Q5250ScreenWidget *widget) {
     m_displayWidget = widget;
-    delete m_renderer;
-    m_renderer = widget ? new TN5250StreamRenderer(widget) : nullptr;
+    m_renderer = widget ? std::make_unique<TN5250StreamRenderer>(widget) : nullptr;
 }
 
 void TN5250CommandHandler::setSendToHostCallback(SendToHostFn fn) {

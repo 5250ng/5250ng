@@ -31,6 +31,7 @@
 #include <QString>
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 namespace ui::rendering {
 
@@ -122,7 +123,7 @@ class TN5250CommandHandler : public QObject {
 
   private:
     ui::widgets::Q5250ScreenWidget *m_displayWidget = nullptr;
-    TN5250StreamRenderer *m_renderer = nullptr;
+    std::unique_ptr<TN5250StreamRenderer> m_renderer;
     Gddm5292Decoder m_gddmDecoder;
     SendToHostFn m_sendToHost;
     SendGDSFn m_sendGDS;
