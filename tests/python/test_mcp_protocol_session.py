@@ -1,9 +1,12 @@
 from contextlib import redirect_stderr, redirect_stdout
+import http.server
 import io
 import json
 import os
 import runpy
 import sys
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -47,6 +50,55 @@ class McpProtocolSessionTest(unittest.TestCase):
             for request in (initialized, ping, terminate):
                 self.assertEqual(request.kwargs["headers"]["Mcp-Session-Id"], "mcp-test-session")
                 self.assertEqual(request.kwargs["headers"]["MCP-Protocol-Version"], "2025-06-18")
+
+    def test_http_timeout_applies_to_requests_and_cleanup(self):
+        client = Client5250(timeout=24)
+        with patch("tools.mcp_client.http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.side_effect = [
+                response(200, {"result": {"protocolVersion": "2025-03-26"}}, "timeout-session"),
+                response(202),
+                TimeoutError(),
+                TimeoutError(),
+                TimeoutError(),
+            ]
+            client.initialize()
+            with self.assertRaisesRegex(McpError, r"POST timed out after 24 seconds"):
+                client.ping()
+            with self.assertRaisesRegex(McpError, r"POST timed out after 15 seconds"):
+                client.close_session("terminal")
+            with self.assertRaisesRegex(McpError, r"DELETE timed out after 2 seconds"):
+                client.close()
+            self.assertEqual([call.kwargs["timeout"] for call in factory.call_args_list],
+                             [24, 24, 24, 15, 2])
+            self.assertEqual(connection.close.call_count, 5)
+
+    def test_http_timeout_interrupts_a_trickling_response(self):
+        class Peer(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "200")
+                self.end_headers()
+                for _ in range(200):
+                    try:
+                        self.wfile.write(b"x")
+                    except OSError:
+                        break
+                    time.sleep(0.01)
+
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Peer) as server:
+            listener = threading.Thread(target=server.serve_forever)
+            listener.start()
+            try:
+                client = Client5250("127.0.0.1", server.server_port, timeout=0.25)
+                with self.assertRaisesRegex(McpError, r"POST timed out"):
+                    client.ping()
+            finally:
+                server.shutdown()
+                listener.join()
 
     def test_expired_session_is_reported_and_can_be_reinitialized(self):
         client = Client5250()

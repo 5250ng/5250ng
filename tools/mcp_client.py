@@ -24,11 +24,19 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
+import socket
+import threading
+import time
 from typing import Any
 
 
 DEFAULT_MCP_PORT = 9250
+# A valid wait_for_text request can take up to 120 seconds on the server.
+DEFAULT_HTTP_TIMEOUT = 150.0
+PROTOCOL_CLOSE_TIMEOUT = 2.0
+TERMINAL_CLOSE_TIMEOUT = 15.0
 MCP_TOKEN_ENV = "MCP_5250NG_TOKEN"
 
 
@@ -45,13 +53,19 @@ class Client5250:
 
     Most tool methods return text and raise :class:`McpError` on failure.
     `create_session_and_wait` returns the structured connection outcome.
+    `timeout` sets the HTTP timeout in seconds. Closing either type of
+    session uses a shorter timeout.
     """
 
     def __init__(
-        self, host: str = "localhost", port: int = DEFAULT_MCP_PORT, *, token: str | None = None
+        self, host: str = "localhost", port: int = DEFAULT_MCP_PORT, *,
+        token: str | None = None, timeout: float = DEFAULT_HTTP_TIMEOUT,
     ):
         self._host = host
         self._port = port
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("HTTP timeout must be a positive, finite number of seconds")
+        self._timeout = timeout
         self._token = os.getenv(MCP_TOKEN_ENV) if token is None else token
         if self._token and any(not 33 <= ord(char) <= 126 for char in self._token):
             raise McpError("Invalid MCP access token format")
@@ -68,7 +82,9 @@ class Client5250:
         self._request_id += 1
         return self._request_id
 
-    def _exchange(self, method: str, body: bytes | None = None) -> tuple[bytes, str | None]:
+    def _exchange(
+        self, method: str, body: bytes | None = None, *, timeout: float | None = None,
+    ) -> tuple[bytes, str | None]:
         headers = {"Accept": "application/json, text/event-stream"}
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
@@ -79,14 +95,45 @@ class Client5250:
         if self._protocol_version:
             headers["MCP-Protocol-Version"] = self._protocol_version
 
-        conn = http.client.HTTPConnection(self._host, self._port)
+        seconds = self._timeout if timeout is None else min(self._timeout, timeout)
+        deadline = time.monotonic() + seconds
+        conn = http.client.HTTPConnection(self._host, self._port, timeout=seconds)
+        timer = None
+        expired = threading.Event()
+
+        def interrupt(sock: socket.socket) -> None:
+            expired.set()
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # The response may already have closed the socket.
+
         try:
+            conn.connect()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            # Keep the original socket: HTTPConnection may detach it once
+            # response headers indicate the peer will close the connection.
+            sock = conn.sock
+            sock.settimeout(remaining)
+            timer = threading.Timer(remaining, interrupt, (sock,))
+            timer.daemon = True
+            timer.start()
             conn.request(method, self._endpoint, body=body, headers=headers)
             response = conn.getresponse()
             status, reason = response.status, response.reason
             data = response.read()
             session_id = response.getheader("Mcp-Session-Id")
+            if expired.is_set() or time.monotonic() >= deadline:
+                raise TimeoutError
+        except (OSError, http.client.HTTPException) as error:
+            if not isinstance(error, TimeoutError) and not expired.is_set():
+                raise
+            raise McpError(f"MCP HTTP {method} timed out after {seconds:g} seconds") from error
         finally:
+            if timer is not None:
+                timer.cancel()
             conn.close()
 
         if status >= 400:
@@ -105,7 +152,8 @@ class Client5250:
         return data, session_id
 
     def _rpc(
-        self, method: str, params: dict[str, Any] | None = None, *, notification: bool = False
+        self, method: str, params: dict[str, Any] | None = None, *,
+        notification: bool = False, timeout: float | None = None,
     ) -> Any:
         """Send a JSON-RPC 2.0 request and return the ``result`` field."""
         payload = {
@@ -117,7 +165,7 @@ class Client5250:
         if params is not None:
             payload["params"] = params
 
-        data, session_id = self._exchange("POST", json.dumps(payload).encode())
+        data, session_id = self._exchange("POST", json.dumps(payload).encode(), timeout=timeout)
         if not data:
             return None
 
@@ -137,15 +185,15 @@ class Client5250:
             self._session_id = session_id
         return result.get("result")
 
-    def _call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> str:
+    def _call_tool(
+        self, name: str, arguments: dict[str, Any] | None = None, *, timeout: float | None = None,
+    ) -> str:
         """Call an MCP tool and return its text content.
 
         Raises :class:`McpError` if the tool signals an error.
         """
-        result = self._rpc("tools/call", {
-            "name": name,
-            "arguments": arguments or {},
-        })
+        params = {"name": name, "arguments": arguments or {}}
+        result = self._rpc("tools/call", params, timeout=timeout)
         if not isinstance(result, dict):
             raise McpError("Expected a tool result in the MCP response")
         content_list = result.get("content", [])
@@ -190,7 +238,7 @@ class Client5250:
         """Terminate the MCP protocol session. Terminal tabs stay open."""
         if self._session_id:
             try:
-                self._exchange("DELETE")
+                self._exchange("DELETE", timeout=PROTOCOL_CLOSE_TIMEOUT)
             except McpError as error:
                 if error.code != 404:
                     raise
@@ -266,7 +314,7 @@ class Client5250:
 
     def close_session(self, session_id: str) -> str:
         """Close a TN5250 session."""
-        return self._call_tool("close_session", {"session_id": session_id})
+        return self._call_tool("close_session", {"session_id": session_id}, timeout=TERMINAL_CLOSE_TIMEOUT)
 
     def list_sessions(self) -> str:
         """List all active MCP-managed sessions.
