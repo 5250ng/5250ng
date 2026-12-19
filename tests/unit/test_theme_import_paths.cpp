@@ -69,6 +69,57 @@ class TestThemeImportPaths : public QObject {
         QFile::remove(image.absoluteFilePath());
     }
 
+    void deletingImportedThemeReleasesImageAndId() {
+        auto &manager = TerminalThemeManager::instance();
+        const auto json = themeJson("reusable-background", pngData(), {});
+        const QString id = importFile(json);
+        QVERIFY(!id.isEmpty());
+        TerminalTheme edited = manager.theme(id);
+        const QString path = edited.backgroundImagePath;
+        QVERIFY(QFile::exists(path));
+        edited.backgroundImageData.clear(); // Session Settings saves the image path.
+        QVERIFY(manager.saveUserTheme(edited));
+        QVERIFY(manager.deleteUserTheme(id));
+        QVERIFY(!QFile::exists(path));
+        const QString reimported = importFile(json);
+        QCOMPARE(reimported, id);
+        QVERIFY(manager.deleteUserTheme(reimported));
+    }
+
+    void sharedImportedImageSurvivesUntilLastReference() {
+        auto &manager = TerminalThemeManager::instance();
+        const QString id = importFile(themeJson("shared-background", pngData(), {}));
+        QVERIFY(!id.isEmpty());
+        const QString path = manager.theme(id).backgroundImagePath;
+        TerminalTheme other;
+        other.id = QStringLiteral("shared-background-user");
+        other.backgroundMode = TerminalTheme::Image;
+        other.backgroundImagePath = path;
+        QVERIFY(manager.saveUserTheme(other));
+        QVERIFY(manager.deleteUserTheme(id));
+        QVERIFY(QFile::exists(path));
+        QVERIFY(manager.deleteUserTheme(other.id));
+        QVERIFY(!QFile::exists(path));
+    }
+
+    void deletingThemeKeepsOrdinaryLocalImage() {
+        auto &manager = TerminalThemeManager::instance();
+        QVERIFY(QDir().mkpath(m_imagesDir));
+        const QString path = QDir(m_imagesDir).filePath("local-background.png");
+        const auto remove = qScopeGuard([&] { QFile::remove(path); });
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(pngData()) > 0);
+        file.close();
+        TerminalTheme theme;
+        theme.id = "local-background";
+        theme.backgroundMode = TerminalTheme::Image;
+        theme.backgroundImagePath = path;
+        QVERIFY(manager.saveUserTheme(theme));
+        QVERIFY(manager.deleteUserTheme(theme.id));
+        QVERIFY(QFile::exists(path));
+    }
+
     void idWithNothingUsableGetsGeneratedName() {
         const QString id = importFile(themeJson(QString::fromUtf8("\xe4\xb8\xbb\xe9\xa2\x98"),
                                                 QByteArray(), QString()));
@@ -351,8 +402,8 @@ class TestThemeImportPaths : public QObject {
         QVERIFY(firstTheme.backgroundImagePath != secondTheme.backgroundImagePath);
         QVERIFY(manager.deleteUserTheme(first.id));
         QVERIFY(manager.deleteUserTheme(second.id));
-        QVERIFY(QFile::remove(firstTheme.backgroundImagePath));
-        QVERIFY(QFile::remove(secondTheme.backgroundImagePath));
+        QVERIFY(!QFile::exists(firstTheme.backgroundImagePath));
+        QVERIFY(!QFile::exists(secondTheme.backgroundImagePath));
     }
 
     void exportRejectsInvalidEmbeddedImageWithoutReplacingFile() {
