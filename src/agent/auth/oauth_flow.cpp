@@ -58,15 +58,21 @@ void OAuthFlow::start(int timeoutMs) {
     m_redirectUri = QStringLiteral("http://127.0.0.1:%1/callback").arg(port);
 
     QUrl authUrl(m_config.authorizationEndpoint);
-    QUrlQuery query;
-    query.addQueryItem("response_type", "code");
-    query.addQueryItem("client_id", m_config.clientId);
-    query.addQueryItem("redirect_uri", m_redirectUri);
-    query.addQueryItem("code_challenge", QString::fromLatin1(computeCodeChallenge(m_codeVerifier)));
-    query.addQueryItem("code_challenge_method", "S256");
-    query.addQueryItem("state", QString::fromLatin1(m_state));
+    QUrlQuery generated;
+    generated.addQueryItem("response_type", "code");
+    generated.addQueryItem("client_id", m_config.clientId);
+    generated.addQueryItem("redirect_uri", m_redirectUri);
+    generated.addQueryItem("code_challenge", QString::fromLatin1(computeCodeChallenge(m_codeVerifier)));
+    generated.addQueryItem("code_challenge_method", "S256");
+    generated.addQueryItem("state", QString::fromLatin1(m_state));
     if (!m_config.scope.isEmpty()) {
-        query.addQueryItem("scope", m_config.scope);
+        generated.addQueryItem("scope", m_config.scope);
+    }
+    QUrlQuery query(authUrl);
+    for (const auto &[name, value] : generated.queryItems()) {
+        // Request parameters determined by this flow must appear exactly once.
+        query.removeAllQueryItems(name);
+        query.addQueryItem(name, value);
     }
     authUrl.setQuery(query);
 
