@@ -19,6 +19,7 @@
 #include "client.h"
 #include "logger/logger.h"
 #include "tn5250/protocol_constants.h"
+#include "tn5250/telnet/record_nop.h"
 #include <QChar>
 
 namespace tn5250::client {
@@ -36,6 +37,7 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
     const auto rejectOversizedInput = [this, printer] {
         m_telnetReader.reset();
         m_recordBuffer.clear();
+        m_recordNops.clear();
         m_handshakeBuffer.clear();
         disconnectFromHost();
         emit errorOccurred(QStringLiteral("The %1 receive buffer exceeded the %2 MiB limit before the Telnet block ended.")
@@ -79,6 +81,13 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
                 return;
             }
             break;
+        case Kind::AmbiguousNop:
+            m_recordNops.push_back(m_recordBuffer.size());
+            if (!appendData(static_cast<uint8_t>(TelnetCommand::IAC)) || !appendData(token->byte)) {
+                rejectOversizedInput();
+                return;
+            }
+            break;
         case Kind::Negotiation:
             if (token->byte != static_cast<uint8_t>(TelnetCommand::SB)) {
                 const char command[] = {char(0xFF), char(token->byte), char(token->option)};
@@ -115,7 +124,8 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
                     processed.clear();
                 }
                 flushRecord();
-            } else if (command != TelnetCommand::EOR && command != TelnetCommand::SE) {
+            } else if (command != TelnetCommand::EOR && command != TelnetCommand::SE
+                       && command != TelnetCommand::NOP) {
                 logger::Logger::instance()->warning(
                     QString("[TN5250->Client]: Unknown or unhandled Telnet standalone command 0x%1")
                         .arg(QString::number(token->byte, 16).toUpper()));
@@ -152,6 +162,8 @@ void TN5250Client::flushRecord() {
     if (m_recordBuffer.isEmpty()) {
         return;
     }
+    protocol::discardInterleavedNops(m_recordBuffer, m_recordNops);
+    m_recordNops.clear();
     const QByteArray record = isPrinterTerminal() ? m_recordBuffer : telnet::repairGdsRecordLength(m_recordBuffer);
     if (record != m_recordBuffer) {
         logger::Logger::instance()->warning(

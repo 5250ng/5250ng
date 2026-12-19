@@ -32,6 +32,7 @@ class TestTelnetSubnegotiation : public QObject {
   private slots:
     void testEscapedIacInsideSubnegotiationStaysInSbBuffer();
     void testEscapedIacOutsideSubnegotiationFlowsAsAppData();
+    void testInterleavedNopDoesNotReachAppData();
     void testIbmrseedSeedWithEscapedControlBytes();
     void testIbmrseedPlainSeedStillParsed();
     void testUnescapedIacBeforeDataByteIsData();
@@ -95,6 +96,20 @@ void TestTelnetSubnegotiation::testEscapedIacOutsideSubnegotiationFlowsAsAppData
         received.append(args.at(0).toByteArray());
     }
     QCOMPARE(received, QByteArray::fromHex("58FF59")); // X 0xFF Y
+}
+
+void TestTelnetSubnegotiation::testInterleavedNopDoesNotReachAppData() {
+    TN5250Client client;
+    client.m_handshakeComplete = true;
+    client.m_eorNegotiated = true;
+    QSignalSpy spy(&client, &TN5250Client::dataReceived);
+
+    client.processTelnetData(QByteArray::fromHex("000C12A0000004000003C1FF"));
+    QCOMPARE(spy.size(), 0);
+    client.processTelnetData(QByteArray::fromHex("F1C2FFEF000C12A0000004000003FFF1FFEF"));
+    QCOMPARE(spy.size(), 2);
+    QCOMPARE(spy.takeFirst().first().toByteArray(), QByteArray::fromHex("000C12A0000004000003C1C2"));
+    QCOMPARE(spy.takeFirst().first().toByteArray(), QByteArray::fromHex("000C12A0000004000003FFF1"));
 }
 
 // Regression tests for issue #139: the NEW_ENVIRON SEND parser must

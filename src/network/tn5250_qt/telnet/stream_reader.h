@@ -25,7 +25,7 @@ namespace telnet {
 // Incremental Telnet framing without negotiation replies or socket state.
 class StreamReader {
   public:
-    enum class Kind { Data, UnescapedIac, Command, Negotiation, Subnegotiation };
+    enum class Kind { Data, UnescapedIac, AmbiguousNop, Command, Negotiation, Subnegotiation };
 
     struct Token {
         Kind kind;
@@ -35,7 +35,8 @@ class StreamReader {
     };
 
     void append(const QByteArray &data);
-    // Inside an EOR-framed record only IAC IAC and IAC EOR are special.
+    // A bare IAC NOP inside an EOR-framed record is reported separately so
+    // the consumer can decide whether its GDS length accounts for the bytes.
     std::optional<Token> next(bool midRecord);
     void reset();
     QByteArray pendingWireBytes() const;
