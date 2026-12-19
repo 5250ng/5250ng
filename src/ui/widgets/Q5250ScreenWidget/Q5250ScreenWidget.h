@@ -425,6 +425,7 @@ class Q5250ScreenWidget : public QWidget {
         MandatoryEnterExit = 21,
         InvalidHex = 23,
         DigitsOnly = 24,
+        FieldMinusUnits = 26,
         CursorSelectNeedsExit = 36,
         CursorSelectUnavailable = 37
     };

@@ -764,6 +764,7 @@ QString Q5250ScreenWidget::operatorErrorDescription() const {
     case OperatorError::MandatoryEnterExit:    return tr("the field requires input before exit");
     case OperatorError::InvalidHex:            return tr("invalid hexadecimal input");
     case OperatorError::DigitsOnly:            return tr("the field accepts only digits");
+    case OperatorError::FieldMinusUnits:       return tr("Field Minus requires a digit in the last position");
     case OperatorError::CursorSelectNeedsExit: return tr("exit the input field before Cursor Select");
     case OperatorError::CursorSelectUnavailable: return tr("Cursor Select is unavailable at this position");
     }
@@ -1776,6 +1777,9 @@ void Q5250ScreenWidget::handleFieldMinus() {
         if (lastCh >= 0xF0 && lastCh <= 0xF9) {
             // Change F-zone to D-zone (positive → negative)
             m_screenBuffer->writeChar(lastR, lastC, lastCh - 0x20);
+        } else if (field.shiftType == 3) {
+            raiseOperatorError(OperatorError::FieldMinusUnits);
+            return;
         }
     }
 
