@@ -157,6 +157,32 @@ class McpProtocolSessionTest(unittest.TestCase):
             })
             self.assertEqual(close_protocol.args, ("DELETE", "/mcp"))
 
+    def test_cli_fails_when_requested_login_is_rejected(self):
+        with patch("http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.side_effect = [
+                response(200, {"result": {"protocolVersion": "2025-03-26",
+                                          "serverInfo": {"name": "5250ng", "version": "test"}}},
+                         "login-session"),
+                response(202),
+                response(200, {"result": {"isError": False, "content": [
+                    {"text": "session_id: fixture-terminal"},
+                ]}}),
+                response(200, {"result": {"isError": True, "content": [
+                    {"text": "Host rejected sign-on"},
+                ]}}),
+                response(200, {"result": {"isError": False, "content": []}}),
+                response(202),
+            ]
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch.object(sys, "argv", ["mcp_client.py", "--profile", "Test", "--login"]):
+                with redirect_stdout(stdout), redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as exit_status:
+                        runpy.run_path("tools/mcp_client.py", run_name="__main__")
+            self.assertEqual(exit_status.exception.code, 1)
+            self.assertIn("Host rejected sign-on", stderr.getvalue())
+            self.assertNotIn("Done.", stdout.getvalue())
+
     def test_environment_token_is_used_on_every_request(self):
         with patch.dict(os.environ, {"MCP_5250NG_TOKEN": "synthetic-env-token"}):
             client = Client5250()
