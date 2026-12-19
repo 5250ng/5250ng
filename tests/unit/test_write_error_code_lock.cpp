@@ -90,6 +90,36 @@ class TestWriteErrorCodeLock : public QObject {
         QCOMPARE(m_widget->keyboardState(), KeyboardState::Unlocked);
     }
 
+    void moveCursorPreservesWriteAndInsertCursorAddresses() {
+        tn5250::client::DecoderAdapter decoder;
+        m_handler->connectDecoder(&decoder);
+        const auto writeDisplay = [&](const char *bytes) {
+            QByteArray record = QByteArray::fromHex("000012a0000004000002");
+            record.append(QByteArray::fromHex(bytes));
+            record[0] = static_cast<char>(record.size() >> 8);
+            record[1] = static_cast<char>(record.size());
+            decoder.parseData(record);
+        };
+        auto *screen = m_widget->screenBuffer();
+        writeDisplay("0411000013050a");
+        QCOMPARE(screen->cursorPosition(), QPoint(9, 4));
+        writeDisplay("04110008110202140304c1c2");
+        QCOMPARE(screen->character(1, 1), uint8_t(0xC1));
+        QCOMPARE(screen->character(1, 2), uint8_t(0xC2));
+        QCOMPARE(screen->character(2, 3), uint8_t(0x40));
+        QCOMPARE(screen->cursorPosition(), QPoint(3, 2));
+        QCOMPARE(m_widget->icRow(), 4);
+        QCOMPARE(m_widget->icCol(), 9);
+        QCOMPARE(m_widget->keyboardState(), KeyboardState::Unlocked);
+
+        writeDisplay("04110048140405130607");
+        QCOMPARE(screen->cursorPosition(), QPoint(6, 5));
+        writeDisplay("041100081306081404051400ff");
+        QCOMPARE(screen->cursorPosition(), QPoint(4, 3));
+        QCOMPARE(m_widget->icRow(), 5);
+        QCOMPARE(m_widget->icCol(), 7);
+    }
+
     void writeWithoutAddressContinuesWithinRecord() {
         tn5250::client::DecoderAdapter decoder;
         m_handler->connectDecoder(&decoder);

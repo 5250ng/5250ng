@@ -269,6 +269,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
         return;
     }
 
+    bool cursorOverride = false;
     if (!data.isEmpty()) {
         m_displayWidget->hideOperatorErrorLine();
         // The application log is available over MCP. Display bytes can
@@ -282,7 +283,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
             const int beginGraphics = findGddmStart(data);
             if (beginGraphics > 0) {
                 if (m_renderer)
-                    m_renderer->render(data.left(beginGraphics));
+                    cursorOverride = m_renderer->render(data.left(beginGraphics));
                 graphicsData = data.mid(beginGraphics);
             }
         }
@@ -342,7 +343,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
                     .arg(aid, 2, 16, QChar('0'))
                     .arg(graphics.pacingSuppressed ? " suppressed=1" : ""));
         } else if (m_renderer) {
-            m_renderer->render(data);
+            cursorOverride = m_renderer->render(data);
         }
     }
 
@@ -350,7 +351,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
     // (or immediately if WTD had no display orders — the CC2 unlock
     //  must still fire to avoid leaving the keyboard permanently locked)
     if (m_pendingCC2) {
-        processDeferredCC2(m_pendingCC2);
+        processDeferredCC2(m_pendingCC2, cursorOverride);
         m_pendingCC2 = 0;
     }
     m_errorCodeAfterCC2 = false;
@@ -472,7 +473,7 @@ void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2)
     m_pendingCC2 = cc2;
 }
 
-void TN5250CommandHandler::processDeferredCC2(uint8_t cc2) {
+void TN5250CommandHandler::processDeferredCC2(uint8_t cc2, bool cursorOverride) {
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
         return;
     }
@@ -517,8 +518,8 @@ void TN5250CommandHandler::processDeferredCC2(uint8_t cc2) {
         }
         int icRow = m_displayWidget->icRow();
         int icCol = m_displayWidget->icCol();
-        // Move cursor to IC address unless CC2 bit 6 (0x40) says leave it
-        if (!(cc2 & 0x40) && !(errorLocksAfter && m_errorCodeSetCursor)) {
+        // An MC takes precedence over CC2 cursor placement for this write.
+        if (!cursorOverride && !(cc2 & 0x40) && !(errorLocksAfter && m_errorCodeSetCursor)) {
             bool cursorPlaced = false;
             if (m_displayWidget->hasICAddress()) {
                 screen->setCursorPosition(icRow, icCol);

@@ -36,8 +36,9 @@ class TN5250StreamRenderer {
     /**
      * Render display orders and EBCDIC data into the screen buffer.
      * @param data Display orders and EBCDIC data bytes (already stripped of GDS/ESC framing).
+     * @return Whether an MC order determines cursor placement for this write.
      */
-    void render(const QByteArray &data);
+    bool render(const QByteArray &data);
     void resolveDisplayAttributes();
     void beginRecord() { m_recordWriteState.emplace(WriteState{}); }
     void endRecord() { m_recordWriteState.reset(); }

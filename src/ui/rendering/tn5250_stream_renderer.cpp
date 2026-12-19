@@ -55,9 +55,9 @@ void TN5250StreamRenderer::resetRecordWriteAddress() {
         beginRecord();
 }
 
-void TN5250StreamRenderer::render(const QByteArray &data) {
+bool TN5250StreamRenderer::render(const QByteArray &data) {
     if (!m_widget || !m_widget->screenBuffer()) {
-        return;
+        return false;
     }
 
     LOG_DEBUG(QString("[StreamRenderer] render: %1 bytes of display data").arg(data.size()));
@@ -72,6 +72,8 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
     int i = 0;
     int totalCells = screen->rows() * screen->cols();
     bool guiChanged = false;
+    bool cursorOverride = false;
+    std::optional<QPoint> cursorMove;
 
     while (i < data.size()) {
         uint8_t byte = static_cast<uint8_t>(data[i]);
@@ -286,6 +288,8 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
             if (icRow < 0) icRow = 0;
             if (icCol < 0) icCol = 0;
             LOG_DEBUG(QString("[StreamRenderer] IC: row=%1 col=%2").arg(icRow).arg(icCol));
+            if (icRow < screen->rows() && icCol < screen->cols())
+                cursorMove.reset();
             screen->setCursorPosition(icRow, icCol);
             if (m_widget) {
                 m_widget->setICAddress(icRow, icCol);
@@ -299,13 +303,12 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
                 i = data.size();
                 break;
             }
-            int mcRow = static_cast<uint8_t>(data[i + 1]) - 1;
-            int mcCol = static_cast<uint8_t>(data[i + 2]) - 1;
-            if (mcRow < 0) mcRow = 0;
-            if (mcCol < 0) mcCol = 0;
-            LOG_DEBUG(QString("[StreamRenderer] MC: row=%1 col=%2").arg(mcRow).arg(mcCol));
-            currentRow = mcRow;
-            currentCol = mcCol;
+            const int mcRow = static_cast<uint8_t>(data[i + 1]) - 1;
+            const int mcCol = static_cast<uint8_t>(data[i + 2]) - 1;
+            if (mcRow >= 0 && mcRow < screen->rows() && mcCol >= 0 && mcCol < screen->cols()) {
+                cursorMove = QPoint(mcCol, mcRow);
+                cursorOverride = true;
+            }
             i += 3;
             break;
         }
@@ -435,8 +438,11 @@ void TN5250StreamRenderer::render(const QByteArray &data) {
     if (m_recordWriteState)
         *m_recordWriteState = write;
     resolveDisplayAttributes();
+    if (cursorMove)
+        screen->setCursorPosition(*cursorMove);
     if (guiChanged)
         emit screen->screenChanged();
+    return cursorOverride;
 }
 
 void TN5250StreamRenderer::resolveDisplayAttributes() {
