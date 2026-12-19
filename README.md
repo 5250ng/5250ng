@@ -301,13 +301,6 @@ Record keystroke sequences with timing, assign hotkeys, and replay them. Macros 
 </details>
 
 <details>
-<summary><strong>IFS File Transfer</strong></summary>
-
-Browse, upload, and download files from the IBM i Integrated File System (IFS). Supports directory listing, file operations, and progress tracking.
-
-</details>
-
-<details>
 <summary><strong>Multi-Session Tabs</strong></summary>
 
 Open multiple connections in tabs. Each session has its own settings, theme, and connection profile. Sessions can be duplicated, renamed, and persist across restarts.
