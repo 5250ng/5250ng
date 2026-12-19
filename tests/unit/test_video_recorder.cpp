@@ -16,6 +16,8 @@
 
 #include "core/video_recorder.h"
 
+#include <QFile>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
@@ -26,6 +28,7 @@ class TestVideoRecorder : public QObject {
   private slots:
     void recordsAndDecodes_data();
     void recordsAndDecodes();
+    void preservesScreenTimingWhenEncoderStalls();
 };
 
 void TestVideoRecorder::recordsAndDecodes_data() {
@@ -84,6 +87,68 @@ void TestVideoRecorder::recordsAndDecodes() {
     QCOMPARE(output.size(), frames * frameBytes);
     QVERIFY(static_cast<quint8>(output[0]) > 200); // red channel of the first frame
     QVERIFY(static_cast<quint8>(output[output.size() - frameBytes + 1]) > 200); // final green frame
+}
+
+void TestVideoRecorder::preservesScreenTimingWhenEncoderStalls() {
+#ifndef Q_OS_UNIX
+    QSKIP("The encoder fixture uses a Unix executable script.");
+#else
+    const QString python = QStandardPaths::findExecutable("python3");
+    if (python.isEmpty())
+        QSKIP("The encoder fixture requires Python 3.");
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QFile encoder(directory.filePath("ffmpeg"));
+    QVERIFY(encoder.open(QIODevice::WriteOnly));
+    QVERIFY(encoder.write("#!" + python.toUtf8() + R"(
+import sys
+import time
+time.sleep(0.7)
+with open(sys.argv[-1], 'wb') as output:
+    while frame := sys.stdin.buffer.read(320 * 200 * 4):
+        output.write(frame[:1])
+)") > 0);
+    encoder.close();
+    QVERIFY(encoder.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    const QByteArray originalPath = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([&] { qputenv("PATH", originalPath); });
+    qputenv("PATH", directory.path().toLocal8Bit() + ':' + originalPath);
+
+    const QString path = directory.filePath("timing.mp4");
+    const QSize size(320, 200);
+    char color = 'A';
+    core::VideoRecorder recorder;
+    const auto started = recorder.start(path, core::VideoRecorder::Format::Mp4, size, [&] {
+        QImage frame(size, QImage::Format_RGBA8888);
+        frame.fill(QColor(color, 0, 0));
+        return frame;
+    });
+    QVERIFY2(started.value("recording").toBool(), qPrintable(started.value("error").toString()));
+
+    QTest::qWait(320);
+    const int firstChangeMs = recorder.status().value("duration_ms").toInt();
+    color = 'B';
+    recorder.screenChanged();
+    QTest::qWait(220);
+    const int secondChangeMs = recorder.status().value("duration_ms").toInt();
+    color = 'C';
+    recorder.screenChanged();
+    QTest::qWait(60); // Stop while the fake encoder is still blocked.
+
+    const auto stopped = recorder.stop();
+    QVERIFY2(!stopped.contains("error"), qPrintable(stopped.value("error").toString()));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray frames = file.readAll();
+    QCOMPARE(frames.size(), stopped.value("frames").toInt());
+    const qsizetype first = frames.indexOf('B');
+    const qsizetype second = frames.indexOf('C');
+    QVERIFY2(qAbs(first - firstChangeMs * 15 / 1000) <= 1, frames.constData());
+    QVERIFY2(qAbs(second - secondChangeMs * 15 / 1000) <= 1, frames.constData());
+    QCOMPARE(frames, QByteArray(first, 'A') + QByteArray(second - first, 'B')
+                     + QByteArray(frames.size() - second, 'C'));
+#endif
 }
 
 QTEST_GUILESS_MAIN(TestVideoRecorder)
