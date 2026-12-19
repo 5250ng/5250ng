@@ -223,6 +223,8 @@ void OpenAiProvider::handleResponse(QNetworkReply *reply, const ChatSse *stream,
     m_activeReply = nullptr;
     if (!reply) return;
     reply->deleteLater();
+    if (reportOversizedReply(reply, stream))
+        return;
     if (m_local && stream && hasRawDsmlToolCall(stream->visibleText()) &&
         (!stream->isFinished() || (!closedAtTerminalEvent && reply->error() != QNetworkReply::NoError) ||
          stream->responseBody().isEmpty())) {

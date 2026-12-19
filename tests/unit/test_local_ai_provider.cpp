@@ -20,6 +20,7 @@
 #include "agent/provider.h"
 #include "agent/providers/openai_provider.h"
 #include "agent/providers/anthropic_provider.h"
+#include "agent/providers/local_api_provider.h"
 #include "agent/script_generator.h"
 #include "mcp/McpHttpParser.h"
 
@@ -386,6 +387,51 @@ class TestLocalAiProvider : public QObject {
         provider.sendMessage("A sample request", {});
         QTRY_COMPARE_WITH_TIMEOUT(errors.size(), 1, 1500);
         QVERIFY(errors.first().first().toString().contains("invalid response stream"));
+        QVERIFY(socket);
+        QTRY_COMPARE(socket->state(), QAbstractSocket::UnconnectedState);
+    }
+
+    void abortsOversizedJsonWithoutWaitingForEof_data() {
+        QTest::addColumn<QString>("flavor");
+        QTest::newRow("chat completions") << QString("chat");
+        QTest::newRow("Anthropic-compatible messages") << QString("messages");
+        QTest::newRow("Responses API") << QString("responses");
+    }
+
+    void abortsOversizedJsonWithoutWaitingForEof() {
+        QFETCH(QString, flavor);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        QPointer<QTcpSocket> socket;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket,
+                    [&, parser = mcp::McpHttpParser{}]() mutable {
+                if (!parser.feed(socket->readAll()))
+                    return;
+                // Keep the advertised body incomplete and the connection open.
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                              "Content-Length: 33554432\r\n\r\n");
+                socket->write(QByteArray(16 * 1024 * 1024 + 1, ' '));
+            });
+        });
+
+        const QUrl endpoint(QString("http://127.0.0.1:%1").arg(server.serverPort()));
+        std::unique_ptr<agent::Provider> provider;
+        if (flavor == "chat") {
+            provider = std::make_unique<agent::OpenAiProvider>(endpoint, nullptr);
+        } else {
+            const auto protocol = flavor == "messages" ? agent::LocalApiFlavor::Messages
+                : agent::LocalApiFlavor::Responses;
+            provider = std::make_unique<agent::LocalApiProvider>(protocol, endpoint, nullptr);
+        }
+        provider->setModel("test-model");
+        QSignalSpy errors(provider.get(), &agent::Provider::responseError);
+        QSignalSpy received(provider.get(), &agent::Provider::responseReceived);
+        provider->sendMessage("A sample request", {});
+        QTRY_COMPARE_WITH_TIMEOUT(errors.size(), 1, 5000);
+        QVERIFY(errors.first().first().toString().contains("exceeded 16 MiB"));
+        QVERIFY(received.isEmpty());
         QVERIFY(socket);
         QTRY_COMPARE(socket->state(), QAbstractSocket::UnconnectedState);
     }

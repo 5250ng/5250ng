@@ -80,6 +80,8 @@ class Provider : public QObject {
     void toolCallReceived(const agent::ToolCall &call);
 
   protected:
+    void limitReplyBuffer(QNetworkReply *reply, bool allowEventStream);
+    bool reportOversizedReply(QNetworkReply *reply, const ChatSse *stream);
     void watchChatReply(QNetworkReply *reply, ChatSse::Format format,
                         const std::function<void(QNetworkReply *, const ChatSse *, bool)> &done,
                         std::function<QString(const QString &)> preview = {});

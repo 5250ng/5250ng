@@ -209,6 +209,8 @@ void LocalApiProvider::sendRequest(bool includeTools) {
                 return;
             m_reply = nullptr;
             finished->deleteLater();
+            if (reportOversizedReply(finished, sse))
+                return;
             if (m_flavor == LocalApiFlavor::Messages &&
                 completeChatStream(finished, sse, closedAtTerminalEvent,
                                    [this](const QByteArray &data) { processResponse(data); }))
@@ -225,6 +227,7 @@ void LocalApiProvider::sendRequest(bool includeTools) {
     if (m_flavor == LocalApiFlavor::Messages) {
         watchChatReply(reply, ChatSse::Format::Anthropic, done);
     } else {
+        limitReplyBuffer(reply, false);
         connect(reply, &QNetworkReply::finished, this, [reply, done] { done(reply, nullptr, false); });
     }
 }

@@ -35,6 +35,32 @@ static bool isChatEventStream(const QNetworkReply *reply) {
         .section(';', 0, 0).trimmed().compare(QLatin1String("text/event-stream"), Qt::CaseInsensitive) == 0;
 }
 
+static constexpr qint64 maxJsonResponseBytes = 16 * 1024 * 1024;
+static constexpr auto oversizedReplyProperty = "oversizedInferenceReply";
+
+void Provider::limitReplyBuffer(QNetworkReply *reply, bool allowEventStream) {
+    // Leave room for one byte beyond the limit so a stalled oversized
+    // response can be distinguished from an exactly sized valid one.
+    reply->setReadBufferSize(maxJsonResponseBytes + 1);
+    connect(reply, &QNetworkReply::readyRead, this, [reply, allowEventStream] {
+        if (allowEventStream && isChatEventStream(reply))
+            return;
+        if (reply->bytesAvailable() > maxJsonResponseBytes) {
+            reply->setProperty(oversizedReplyProperty, true);
+            reply->abort();
+        }
+    });
+}
+
+bool Provider::reportOversizedReply(QNetworkReply *reply, const ChatSse *stream) {
+    if (reply->property(oversizedReplyProperty).toBool()
+        || (!stream && reply->bytesAvailable() > maxJsonResponseBytes)) {
+        emit responseError(QStringLiteral("%1: The provider response exceeded 16 MiB.").arg(displayName()));
+        return true;
+    }
+    return false;
+}
+
 bool Provider::completeChatStream(QNetworkReply *reply, const ChatSse *stream, bool closedAtTerminalEvent,
                                    const std::function<void(const QByteArray &)> &process) {
     if (!stream)
@@ -59,6 +85,7 @@ bool Provider::completeChatStream(QNetworkReply *reply, const ChatSse *stream, b
 void Provider::watchChatReply(QNetworkReply *reply, ChatSse::Format format,
                               const std::function<void(QNetworkReply *, const ChatSse *, bool)> &done,
                               std::function<QString(const QString &)> preview) {
+    limitReplyBuffer(reply, true);
     struct StreamState {
         ChatSse stream;
         std::function<QString(const QString &)> preview;
