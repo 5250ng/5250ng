@@ -186,6 +186,16 @@ void TN5250CommandHandler::handleTN5250Command(tn5250::client::TN5250Command cmd
         logger::Logger::instance()->debug("CommandHandler: READ_MDT_FIELDS - awaiting user AID key");
         break;
 
+    case tn5250::client::TN5250Command::READ_MDT_FIELDS_ALT:
+        m_readType = tn5250::protocol::CC_READ_MDT_FIELDS_ALT;
+        if (m_displayWidget) m_displayWidget->setReadType(m_readType);
+        break;
+
+    case tn5250::client::TN5250Command::READ_MODIFIED_IMMEDIATE_ALT:
+        if (m_sendToHost)
+            m_sendToHost(buildFieldResponse(0x00, true, ui::widgets::ScreenBuffer::InboundFieldFormat::ModifiedAlternate));
+        break;
+
     case tn5250::client::TN5250Command::ERASE_WRITE:
     case tn5250::client::TN5250Command::ERASE_WRITE_ALTERNATE:
         logger::Logger::instance()->debug("CommandHandler: ERASE_WRITE variant (not used in data path)");
@@ -795,7 +805,8 @@ void TN5250CommandHandler::onClearFormatTableRequested() {
 }
 
 QByteArray TN5250CommandHandler::buildFieldResponse(uint8_t aidByte,
-                                                    bool includeModifiedFields) {
+                                                    bool includeModifiedFields,
+                                                    ui::widgets::ScreenBuffer::InboundFieldFormat format) {
     QByteArray response;
 
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
@@ -823,7 +834,7 @@ QByteArray TN5250CommandHandler::buildFieldResponse(uint8_t aidByte,
         response.append(static_cast<char>(0x11));
         response.append(static_cast<char>(field.startRow + 1));
         response.append(static_cast<char>(field.startCol + 1));
-        response.append(screen->getInboundFieldData(field));
+        response.append(screen->getInboundFieldData(field, format));
     }
 
     return response;
@@ -972,8 +983,7 @@ void TN5250CommandHandler::onStrpccmdRequested(bool noWait,
     // worse than refusing the command — the user can still recover.
     auto sendEnterAndReturn = [this]() {
         if (m_sendToHost) {
-            // 0xF1 = AID_ENTER per SA21-9247-6 page 2-2; same literal used at
-            // the READ_IMMEDIATE site above. Sending ENTER unconditionally on
+            // 0xF1 = AID_ENTER per SA21-9247-6 page 2-2. Sending ENTER unconditionally on
             // STRPCCMD ensures the host CL program continues even when we
             // refuse or fail to run the command.
             m_sendToHost(buildFieldResponse(0xF1));

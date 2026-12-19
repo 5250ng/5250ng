@@ -18,6 +18,7 @@
 #include "core/ebcdic.h"
 #include "core/keyboard_mapping.h"
 #include "logger/logger.h"
+#include "tn5250/protocol_constants.h"
 #include <climits>
 #include <QApplication>
 #include <QClipboard>
@@ -1245,11 +1246,14 @@ QByteArray Q5250ScreenWidget::buildAIDResponse(uint8_t aidByte) {
         return response;
     }
 
-    if (m_readType == 0x42)
+    if (m_readType == tn5250::protocol::CC_READ_INPUT_FIELDS)
         return response + m_screenBuffer->getOrderedInputData();
 
     // Read MDT Fields prefixes each modified field with its data address.
     const auto fieldsToSend = m_screenBuffer->getModifiedFields();
+    const auto format = m_readType == tn5250::protocol::CC_READ_MDT_FIELDS_ALT
+        ? ScreenBuffer::InboundFieldFormat::ModifiedAlternate
+        : ScreenBuffer::InboundFieldFormat::Modified;
     LOG_DEBUG(QString("[Q5250Widget] buildAIDResponse: aid=0x%1 cursor=(%2,%3) fields=%4 (readType=0x%5)")
         .arg(aidByte, 2, 16, QChar('0')).arg(cursor.y() + 1).arg(cursor.x() + 1)
         .arg(fieldsToSend.size()).arg(m_readType, 2, 16, QChar('0')));
@@ -1257,7 +1261,7 @@ QByteArray Q5250ScreenWidget::buildAIDResponse(uint8_t aidByte) {
         response.append(static_cast<char>(0x11)); // SBA order
         response.append(static_cast<char>(field.startRow + 1));
         response.append(static_cast<char>(field.startCol + 1));
-        response.append(m_screenBuffer->getInboundFieldData(field));
+        response.append(m_screenBuffer->getInboundFieldData(field, format));
     }
 
     return response;
