@@ -3,7 +3,7 @@ import json
 import runpy
 import sys
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from tools.mcp_client import Client5250
@@ -57,9 +57,10 @@ class McpSavedProfileTest(unittest.TestCase):
 
 
 class McpSavedProfileCliTest(unittest.TestCase):
-    def run_demo(self, argv):
+    def run_demo(self, argv, *, outcome=None, expected_exit=0):
+        if outcome is None:
+            outcome = {"session_id": "test", "ready": True, "display_ready": True}
         responses = {
-            "create_session": "session_id: test",
             "get_cursor_position": "row: 0, col: 0",
             "list_saved_sessions": "Production",
         }
@@ -82,6 +83,9 @@ class McpSavedProfileCliTest(unittest.TestCase):
                 else:
                     name = request["params"]["name"]
                     result = {"content": [{"text": responses.get(name, "")}]}
+                    if name == "create_session":
+                        result["_meta"] = {"5250ng/connection": outcome}
+                        result["isError"] = bool(outcome.get("error"))
                 return json.dumps({"result": result}).encode()
 
             connection.request.side_effect = request
@@ -89,17 +93,22 @@ class McpSavedProfileCliTest(unittest.TestCase):
             response.status = 200
             response.getheader.return_value = None
             response.read.side_effect = respond
-            with patch.object(sys, "argv", ["mcp_client.py", *argv]), redirect_stdout(output):
+            with (patch.object(sys, "argv", ["mcp_client.py", *argv]),
+                  redirect_stdout(output), redirect_stderr(io.StringIO())):
+                exit_code = 0
                 try:
                     runpy.run_path("tools/mcp_client.py", run_name="__main__")
                 except SystemExit as exc:
-                    self.assertEqual(exc.code, 0)
+                    exit_code = exc.code
+                self.assertEqual(exit_code, expected_exit)
         return [r["params"] for r in requests if r["method"] == "tools/call"], output.getvalue()
 
     def test_saved_profile_login_omits_password(self):
         requests, _ = self.run_demo(["--profile", "Production", "--login"])
         self.assertEqual(requests[:2], [
-            {"name": "create_session", "arguments": {"profile": "Production"}},
+            {"name": "create_session", "arguments": {
+                "profile": "Production", "await_ready_seconds": 15, "await_first_screen": True,
+            }},
             {"name": "login", "arguments": {"session_id": "test"}},
         ])
 
@@ -108,6 +117,16 @@ class McpSavedProfileCliTest(unittest.TestCase):
         self.assertEqual(requests[1], {
             "name": "login", "arguments": {"session_id": "test", "username": "USER"},
         })
+
+    def test_timeout_closes_created_terminal_before_exiting(self):
+        requests, output = self.run_demo(
+            ["--hostname", "test"], expected_exit=1,
+            outcome={"session_id": "test", "ready": True, "display_ready": False,
+                     "status": "timeout", "error": "Timed out waiting for the host's first display."},
+        )
+        self.assertEqual([request["name"] for request in requests], ["create_session", "close_session"])
+        self.assertEqual(requests[1]["arguments"], {"session_id": "test"})
+        self.assertNotIn("Reading screen", output)
 
     def test_list_does_not_open_a_session(self):
         requests, output = self.run_demo(["--list-saved-sessions"])

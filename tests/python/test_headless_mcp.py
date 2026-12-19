@@ -119,6 +119,97 @@ class HeadlessMcpTest(unittest.TestCase):
             with self.assertRaises(BlockingIOError):
                 host.accept()
 
+    def test_create_waits_for_host_display_after_negotiation(self):
+        self.start()
+        fixtures = (
+            ("text", "001512a0000004000003044004110000c8c5d3d3d6ffef"),
+            ("blank", "000c12a00000040000020440ffef"),
+            ("silent", None),
+        )
+        for name, display in fixtures:
+            with self.subTest(display=name), socket.socket() as host:
+                host.bind(("127.0.0.1", 0))
+                host.listen()
+                host.settimeout(4)
+                host_errors = []
+
+                def serve():
+                    try:
+                        conn, _ = host.accept()
+                        with conn:
+                            conn.settimeout(4)
+                            conn.sendall(bytes.fromhex("fffb00fffd00fffb19fffd19fffd18fffa1801fff0"))
+                            # Neither a No-Op nor a keyboard-only write supplies a display.
+                            conn.sendall(bytes.fromhex("000a12a0000004000000ffef"
+                                                       "000e12a000000400000304110008ffef"))
+                            if display:
+                                time.sleep(0.35)
+                                conn.sendall(bytes.fromhex(display))
+                            while conn.recv(4096):
+                                pass
+                    except OSError as error:
+                        host_errors.append(error)
+
+                thread = threading.Thread(target=serve, daemon=True)
+                thread.start()
+                start = time.monotonic()
+                result = self.tool("create_session", hostname="127.0.0.1",
+                                   port=host.getsockname()[1], await_ready_seconds=2 if display else 1,
+                                   await_first_screen=True)
+                outcome = result["_meta"]["5250ng/connection"]
+                session_id = outcome["session_id"]
+                try:
+                    self.assertTrue(outcome["ready"], outcome)
+                    self.assertEqual(outcome["display_ready"], display is not None, result)
+                    if display:
+                        self.assertFalse(result["isError"], result)
+                        self.assertGreaterEqual(time.monotonic() - start, 0.30)
+                        if name == "text":
+                            screen = self.tool("read_screen", session_id=session_id)
+                            self.assertIn("HELLO", screen["content"][0]["text"])
+                    else:
+                        self.assertTrue(result["isError"], result)
+                        self.assertEqual(outcome["status"], "timeout")
+                        self.assertIn("first display", outcome["error"])
+                finally:
+                    self.tool("close_session", session_id=session_id)
+                    thread.join(timeout=5)
+                self.assertFalse(thread.is_alive())
+                self.assertEqual(host_errors, [])
+
+    def test_python_cli_reads_delayed_host_display_and_closes(self):
+        self.start()
+        with socket.socket() as host:
+            host.bind(("127.0.0.1", 0))
+            host.listen()
+            host.settimeout(5)
+            host_closed = threading.Event()
+
+            def serve():
+                conn, _ = host.accept()
+                with conn:
+                    conn.settimeout(5)
+                    conn.sendall(bytes.fromhex("fffb00fffd00fffb19fffd19fffd18fffa1801fff0"))
+                    conn.sendall(bytes.fromhex("000e12a000000400000304110008ffef"))
+                    time.sleep(0.5)
+                    conn.sendall(bytes.fromhex("001612a0000004000003044004110000d9c5e5c9c5e6ffef"))
+                    while conn.recv(4096):
+                        pass
+                host_closed.set()
+
+            threading.Thread(target=serve, daemon=True).start()
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve().parents[2] / "tools/mcp_client.py"),
+                 "--mcp-host", "127.0.0.1", "--mcp-port", str(self.port),
+                 "--hostname", "127.0.0.1", "--port", str(host.getsockname()[1])],
+                env={**self.env, "MCP_5250NG_TOKEN": self.token},
+                capture_output=True, text=True, timeout=8,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("REVIEW", result.stdout)
+            self.assertTrue(host_closed.wait(timeout=4))
+            self.assertEqual(self.tool("list_sessions")["_meta"]["5250ng/connections"], [])
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Checks Linux display discovery")
     def test_help_and_version_without_display(self):
         for display in ({}, {"DISPLAY": ":9999", "WAYLAND_DISPLAY": "missing-socket"}):

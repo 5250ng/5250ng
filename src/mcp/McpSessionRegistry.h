@@ -41,6 +41,7 @@ struct McpSessionInfo {
     QPointer<ui::widgets::Q5250ScreenWidget> displayWidget;
     McpConnectionState state = McpConnectionState::Connecting;
     QString connectionError;
+    bool firstDisplayReceived = false;
 
     // Keep the historical list_sessions flag for clients that use it.
     bool connected() const {
@@ -72,6 +73,8 @@ class McpSessionRegistry : public QObject {
     /// Update the connection state and preserve the failure across socket teardown.
     void setConnectionState(const QString &sessionId, McpConnectionState state,
                             const QString &error = {});
+
+    void markFirstDisplayReceived(const QString &sessionId);
 
     /// Update the display widget pointer for a session.
     void setDisplayWidget(const QString &sessionId,

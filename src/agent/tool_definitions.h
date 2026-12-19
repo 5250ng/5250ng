@@ -415,7 +415,8 @@ inline const QString kToolCreateSessionDescription = QStringLiteral(
     "target this session. The session appears as a read-only tab in the UI. "
     "It returns once the tab exists, while the connection is still being "
     "opened. To wait for TN5250 negotiation to finish or fail, pass "
-    "await_ready_seconds. Use list_sessions to check the connection state. "
+    "await_ready_seconds. Also pass await_first_screen to wait for the first host display. "
+    "Use list_sessions to check the connection state. "
     "Pass either hostname, or profile with the name of a saved session from "
     "list_saved_sessions: the saved session's settings are used and its "
     "saved credentials sign the session on (encrypted sign-on, or login "
@@ -457,6 +458,11 @@ inline QJsonObject toolCreateSessionSchema() {
     waitProp["maximum"] = kMaxCreateSessionWaitSeconds;
     waitProp["default"] = 0;
 
+    QJsonObject displayProp;
+    displayProp["type"] = "boolean";
+    displayProp["description"] = "Wait for the first host display within await_ready_seconds.";
+    displayProp["default"] = false;
+
     QJsonObject properties;
     properties["hostname"] = hostProp;
     properties["profile"] = profileProp;
@@ -464,6 +470,7 @@ inline QJsonObject toolCreateSessionSchema() {
     properties["useTLS"] = tlsProp;
     properties["deviceType"] = deviceTypeProp;
     properties["await_ready_seconds"] = waitProp;
+    properties["await_first_screen"] = displayProp;
 
     QJsonObject schema;
     schema["type"] = "object";

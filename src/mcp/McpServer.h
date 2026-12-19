@@ -58,6 +58,7 @@ class McpServer : public QObject {
     void onSessionClosed(const QString &sessionId);
 
     /// Called by MainWindow when an MCP session's connection state changes.
+    void onFirstDisplayReceived(const QString &sessionId);
     void updateSessionStatus(const QString &sessionId, McpConnectionState state,
                              const QString &error = {});
 

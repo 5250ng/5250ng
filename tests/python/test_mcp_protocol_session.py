@@ -20,6 +20,12 @@ def response(status, body=None, session_id=None):
     return reply
 
 
+def ready_terminal_response():
+    return response(200, {"result": {"isError": False, "_meta": {"5250ng/connection": {
+        "session_id": "fixture-terminal", "ready": True, "display_ready": True,
+    }}}})
+
+
 class McpProtocolSessionTest(unittest.TestCase):
     def test_initialize_notification_and_delete_use_the_session_header(self):
         client = Client5250()
@@ -152,9 +158,7 @@ class McpProtocolSessionTest(unittest.TestCase):
                                           "serverInfo": {"name": "5250ng", "version": "test"}}},
                          "cleanup-session"),
                 response(202),
-                response(200, {"result": {"isError": False, "content": [
-                    {"text": "session_id: fixture-terminal"},
-                ]}}),
+                ready_terminal_response(),
                 response(200, {"result": {"isError": True, "content": [
                     {"text": "Test screen read failure"},
                 ]}}),
@@ -185,9 +189,7 @@ class McpProtocolSessionTest(unittest.TestCase):
                                           "serverInfo": {"name": "5250ng", "version": "test"}}},
                          "cleanup-session"),
                 response(202),
-                response(200, {"result": {"isError": False, "content": [
-                    {"text": "session_id: fixture-terminal"},
-                ]}}),
+                ready_terminal_response(),
                 response(200, {"result": {"isError": True, "content": [
                     {"text": "Test screen read failure"},
                 ]}}),
@@ -217,9 +219,7 @@ class McpProtocolSessionTest(unittest.TestCase):
                                           "serverInfo": {"name": "5250ng", "version": "test"}}},
                          "login-session"),
                 response(202),
-                response(200, {"result": {"isError": False, "content": [
-                    {"text": "session_id: fixture-terminal"},
-                ]}}),
+                ready_terminal_response(),
                 response(200, {"result": {"isError": True, "content": [
                     {"text": "Host rejected sign-on"},
                 ]}}),

@@ -63,8 +63,18 @@ void McpSessionRegistry::setConnectionState(const QString &sessionId, McpConnect
         (it->state == McpConnectionState::Failed ||
          (it->state == McpConnectionState::Disconnected && !it->connectionError.isEmpty())))
         return;
+    if (state != McpConnectionState::Ready)
+        it->firstDisplayReceived = false;
     it->state = state;
     it->connectionError = error;
+    emit sessionChanged(sessionId);
+}
+
+void McpSessionRegistry::markFirstDisplayReceived(const QString &sessionId) {
+    auto it = m_sessions.find(sessionId);
+    if (it == m_sessions.end() || it->state != McpConnectionState::Ready || it->firstDisplayReceived)
+        return;
+    it->firstDisplayReceived = true;
     emit sessionChanged(sessionId);
 }
 
