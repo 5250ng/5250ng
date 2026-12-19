@@ -728,6 +728,9 @@ bool ScreenBuffer::fieldIsActive(const Field &field) const {
 }
 
 uint8_t ScreenBuffer::fieldMarkerByte(const Field &field) const {
+    // A row 1/column 1 field has no screen attribute of its own.
+    if (field.startRow == 0 && field.startCol == 0)
+        return 0x20;
     const int address = (field.startRow * m_cols + field.startCol + m_buffer.size() - 1) % m_buffer.size();
     const int row = address / m_cols;
     const int col = address % m_cols;

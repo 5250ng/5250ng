@@ -48,6 +48,7 @@ class TN5250StreamRenderer {
     struct WriteState {
         int row = 0;
         int column = 0;
+        bool beforeOrigin = false;
         ui::widgets::CellAttributes attributes;
     };
 
