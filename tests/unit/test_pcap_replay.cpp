@@ -382,6 +382,28 @@ class TestPcapReplay : public QObject {
         QVERIFY(session.records[1].timestampUsec > session.records[0].timestampUsec);
     }
 
+    void classicPcapWithDeclaredEthernetFcs() {
+        ConversationBuilder conv;
+        conv.handshake();
+        conv.tso = true; // A zero IP length relies on the link-layer frame size.
+        conv.serverSends(telnetNegotiation());
+        const auto first = gdsRecord(QByteArray::fromHex("044004110000C1"));
+        const auto second = gdsRecord(QByteArray::fromHex("044004110000C2"));
+        conv.serverSends(withEor(first));
+        conv.serverSends(withEor(second));
+        for (auto &packet : conv.packets)
+            packet.frame += QByteArray::fromHex("DEADBEEF");
+        auto data = buildClassicPcap(conv.packets);
+        data.replace(20, 4, QByteArray::fromHex("01000024"));
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(data, &session, &error), qPrintable(error));
+        QCOMPARE(session.records.size(), 2);
+        QCOMPARE(session.records[0].data, first);
+        QCOMPARE(session.records[1].data, second);
+    }
+
     void testPcapNgSession() {
         ConversationBuilder conv;
         conv.handshake();
