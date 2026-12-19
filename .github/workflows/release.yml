@@ -256,7 +256,37 @@ jobs:
           # Create deployment directory
           mkdir deploy\5250ng
           copy build\bin\Release\5250ng.exe deploy\5250ng\
-          windeployqt --release --include-plugins qoffscreen deploy\5250ng\5250ng.exe
+          windeployqt --release --no-compiler-runtime --include-plugins qoffscreen deploy\5250ng\5250ng.exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "windeployqt failed with exit code $LASTEXITCODE"
+          }
+
+          # Both the ZIP and installer take their files from this directory.
+          # Stage the app-local CRT from the Visual Studio Redistributable tree.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $visualStudio) {
+            throw "Visual Studio C++ tools were not found"
+          }
+          $redist = Join-Path $visualStudio 'VC\Redist\MSVC'
+          $crt = Get-ChildItem -LiteralPath $redist -Directory |
+            Where-Object { $_.Name -match '^\d+(\.\d+)+$' } |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object {
+              $x64 = Join-Path $_.FullName 'x64'
+              if (Test-Path -LiteralPath $x64 -PathType Container) {
+                Get-ChildItem -LiteralPath $x64 -Filter 'Microsoft.VC*.CRT' -Directory
+              }
+            } |
+            Select-Object -First 1
+          if (-not $crt) {
+            throw "The x64 MSVC Redistributable CRT directory was not found"
+          }
+          $crtDlls = Get-ChildItem -LiteralPath $crt.FullName -Filter '*.dll' -File
+          if (-not $crtDlls) {
+            throw "No DLLs were found in the x64 MSVC Redistributable CRT directory"
+          }
+          $crtDlls | Copy-Item -Destination deploy\5250ng -ErrorAction Stop
 
           # Copy OpenSSL DLLs from vcpkg
           $vcpkgBin = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin"
