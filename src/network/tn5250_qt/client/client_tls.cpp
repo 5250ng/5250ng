@@ -17,7 +17,7 @@
 #include "client.h"
 #include "logger/logger.h"
 
-#include <QFile>
+#include "core/regular_file.h"
 
 #ifdef HAVE_QT6_SSL
 #include <QSslCertificate>
@@ -34,18 +34,34 @@ using telnet::TelnetOption;
 #ifdef HAVE_QT6_SSL
 namespace {
 
+QByteArray readTlsFile(const QString &path) {
+    constexpr qint64 maxTlsFileSize = 16 * 1024 * 1024;
+    QFile file(path);
+    const bool opened = path.startsWith(QLatin1String(":/"))
+        ? file.open(QIODevice::ReadOnly)
+        : core::openRegularFileForRead(file) == core::RegularFileOpenResult::Opened;
+    if (!opened)
+        return {};
+    const QByteArray data = file.read(maxTlsFileSize + 1);
+    if (file.error() != QFileDevice::NoError || data.size() > maxTlsFileSize)
+        return {};
+    return data;
+}
+
 QList<QSslCertificate> loadCertificates(const QString &path) {
-    QList<QSslCertificate> certs = QSslCertificate::fromPath(path, QSsl::Pem);
+    const QByteArray data = readTlsFile(path);
+    if (data.isEmpty())
+        return {};
+    auto certs = QSslCertificate::fromData(data, QSsl::Pem);
     if (certs.isEmpty())
-        certs = QSslCertificate::fromPath(path, QSsl::Der);
+        certs = QSslCertificate::fromData(data, QSsl::Der);
     return certs;
 }
 
 QSslKey loadPrivateKey(const QString &path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return QSslKey();
-    const QByteArray data = file.readAll();
+    const QByteArray data = readTlsFile(path);
+    if (data.isEmpty())
+        return {};
     for (QSsl::EncodingFormat format : {QSsl::Pem, QSsl::Der}) {
         for (QSsl::KeyAlgorithm algorithm : {QSsl::Rsa, QSsl::Ec, QSsl::Dsa}) {
             QSslKey key(data, algorithm, format, QSsl::PrivateKey);

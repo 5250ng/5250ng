@@ -3,14 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "read_text_file.h"
-#include <QFile>
-#include <QFileInfo>
+#include "regular_file.h"
 #include <QStringConverter>
-#ifdef Q_OS_UNIX
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace core {
 
@@ -25,27 +19,16 @@ std::optional<QString> readToolTextFile(const QString &path, const QString &enco
         }
     }
 
-    if (path.contains(QChar::Null) || !QFileInfo(path).isFile()) {
+    QFile file(path);
+    switch (openRegularFileForRead(file)) {
+    case RegularFileOpenResult::Irregular:
         error = QStringLiteral("The path must refer to a regular file.");
         return std::nullopt;
-    }
-
-    QFile file(path);
-#ifdef Q_OS_UNIX
-    // Validate the opened object too. A changed path must not make open()
-    // wait for the writer of a FIFO while a tool runs on the GUI thread.
-    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    struct stat status {};
-    const bool opened = fd >= 0 && ::fstat(fd, &status) == 0 && S_ISREG(status.st_mode) &&
-                        file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle);
-    if (!opened && fd >= 0)
-        ::close(fd);
-#else
-    const bool opened = file.open(QIODevice::ReadOnly);
-#endif
-    if (!opened) {
+    case RegularFileOpenResult::Failed:
         error = QStringLiteral("Failed to open the file for reading.");
         return std::nullopt;
+    case RegularFileOpenResult::Opened:
+        break;
     }
 
     const auto bytes = file.read(kMaxToolTextFileSize + 1);

@@ -15,7 +15,6 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "../main_window.h"
-#include "agent/tool_definitions.h"
 #include "mcp/McpServer.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
 #include "ui/widgets/printer_session_widget.h"
@@ -27,6 +26,9 @@ void MainWindow::onCloseTabRequested(int index) {
         return;
     }
     Session *s = m_sessions[index];
+    if (s->closing)
+        return;
+    s->closing = true;
     if (auto *printer = qobject_cast<ui::widgets::PrinterSessionWidget *>(s->container))
         printer->stop();
     // Notify MCP registry if this is an MCP-controlled session being closed by the user
@@ -37,14 +39,10 @@ void MainWindow::onCloseTabRequested(int index) {
         s->videoRecorder->stop();
         s->videoRecorder->disconnect(this);
     }
-    if (s->pcapRecording)
-        runPcapTool(s, agent::kToolStopPcap, {});
-    // Disconnect all signals from worker to prevent queued signals from
-    // firing after the session is deleted (use-after-free guard)
-    if (s->worker) {
-        s->worker->disconnect(this);
+    // Worker shutdown also finalizes PCAP. A blocking call here would
+    // prevent the bounded thread shutdown if the worker has stalled.
+    if (s->worker)
         QMetaObject::invokeMethod(s->worker, "stop", Qt::QueuedConnection);
-    }
     if (s->replayControls) {
         s->replayControls->disconnect(this);
         s->replayControls->stop();
@@ -99,14 +97,8 @@ void MainWindow::onCloseTabRequested(int index) {
     s->agentPanel = nullptr;
     s->terminalContainer = nullptr;
     s->splitter = nullptr;
-    if (s->thread) {
-        if (s->config.isReplay())
-            s->thread->requestInterruption();
-        s->thread->quit();
-        s->thread->wait(2000);
-        s->thread->deleteLater();
-        s->thread = nullptr;
-    }
+    stopSessionThread(s);
+    s->worker = nullptr;
     m_sessions.remove(index);
     m_tabWidget->removeTab(index);
     // removeTab() does not destroy the page widget, and Session is a plain
@@ -119,15 +111,9 @@ void MainWindow::onCloseTabRequested(int index) {
         s->container->deleteLater();
         s->container = nullptr;
     }
-    // The worker emitted its signals via queued connections from its own
-    // thread, so QMetaCallEvents holding the per-session lambdas (which
-    // capture the raw Session*) may already sit in this thread's event
-    // queue. disconnect() does not remove already-posted events, and they
-    // are only auto-discarded when the receiver (MainWindow) dies — not
-    // when the captured Session is freed. Deliver them now, while the
-    // struct is still alive: the nulled pointers above and the removed
-    // m_sessions entry make every stale lambda a no-op. The worker thread
-    // has been stopped, so no new events can arrive after this point.
+    // Drain queued MainWindow callbacks while the disconnected session
+    // record still exists. Worker callbacks also verify the tab is open
+    // before dereferencing a session that outlives the close event.
     QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
     delete s;
     if (!m_sessions.isEmpty()) {
