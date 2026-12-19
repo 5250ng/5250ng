@@ -134,6 +134,8 @@ void AnthropicProvider::handleResponse(QNetworkReply *reply, const ChatSse *stre
     m_activeReply = nullptr;
     if (!reply) return;
     reply->deleteLater();
+    if (reportOversizedReply(reply, stream))
+        return;
     if (completeChatStream(reply, stream, closedAtTerminalEvent,
                            [this](const QByteArray &body) { processResponseBody(body); }))
         return;
