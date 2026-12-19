@@ -247,6 +247,7 @@ class MainWindow : public MainWindowBase {
         core::VideoRecorder *videoRecorder = nullptr;
         bool hostAvailable = false;
         bool reconnectPending = false;
+        bool closing = false;
         bool confirmedSystemName = false;
         quint64 connectionGeneration = 0;
         quint64 presentationGeneration = 0;
@@ -304,6 +305,7 @@ class MainWindow : public MainWindowBase {
     // The saved profile of the tab's session as serialized JSON, or empty
     static QByteArray savedProfileJson(const Session *s);
 
+    static void stopSessionThread(Session *session);
     void setMcpServerEnabled(bool enabled);
     void runStartupScript(Session *session);
     void scheduleStartupScript(Session *session);

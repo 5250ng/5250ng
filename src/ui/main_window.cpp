@@ -501,15 +501,39 @@ MainWindow::~MainWindow() {
         if (s && s->worker) {
             QMetaObject::invokeMethod(s->worker, "stop", Qt::QueuedConnection);
         }
-        if (s && s->thread) {
-            if (s->config.isReplay())
-                s->thread->requestInterruption();
-            s->thread->quit();
-            s->thread->wait(2000);
-        }
+        if (s)
+            stopSessionThread(s);
     }
     qDeleteAll(m_sessions);
     m_sessions.clear();
+}
+
+void MainWindow::stopSessionThread(Session *session) {
+    auto *thread = session->thread;
+    session->thread = nullptr;
+    if (!thread)
+        return;
+    if (session->config.isReplay())
+        thread->requestInterruption();
+    thread->quit();
+    if (thread->wait(2000)) {
+        thread->deleteLater();
+        return;
+    }
+
+    // A worker blocked outside the Qt event loop can outlive its tab or
+    // window. Release parent ownership and delete it only after it stops.
+    thread->setParent(nullptr);
+    auto *reaper = new QTimer(thread);
+    connect(reaper, &QTimer::timeout, thread, [thread, reaper] {
+        // finished() is emitted before deferred QObject destruction. Only
+        // a successful wait guarantees the thread can be deleted here.
+        if (thread->wait(0)) {
+            reaper->stop();
+            thread->deleteLater();
+        }
+    });
+    reaper->start(100);
 }
 
 /**
@@ -781,12 +805,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->worker->moveToThread(session->thread);
     connect(session->thread, &QThread::started, session->worker, &tn5250::session::Worker::start);
     connect(session->thread, &QThread::finished, session->worker, &QObject::deleteLater);
+    // A queued notification can outlive a disconnected worker connection.
+    // The page distinguishes this tab from a recycled Session address.
+    const auto workerTabOpen = [this, session, page = QPointer<QWidget>(session->container)] {
+        return page && m_sessions.contains(session) && session->container == page && !session->closing;
+    };
     // Per-session state handling - always updates this session's status widget,
     // and only touches global menu actions when this is the active tab.
     auto startupScriptRan = std::make_shared<bool>(m_skipStartupScriptOnce);
     m_skipStartupScriptOnce = false;
     connect(session->worker, &tn5250::session::Worker::stateChanged, this,
-        [this, session, startupScriptRan](tn5250::client::TN5250Client::ConnectionState state) {
+        [this, session, startupScriptRan, workerTabOpen](tn5250::client::TN5250Client::ConnectionState state) {
+            if (!workerTabOpen()) return;
             session->reconnectPending = false;
             using State = tn5250::client::TN5250Client::ConnectionState;
             if (session->agentPanel) {
@@ -889,7 +919,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             }
         });
     connect(session->worker, &tn5250::session::Worker::pcapStatusChanged, this,
-            [this, session](const QJsonObject &status) {
+            [this, session, workerTabOpen](const QJsonObject &status) {
+                if (!workerTabOpen()) return;
                 session->pcapRecording = status.value("recording").toBool();
                 updateRecordingIndicator(session);
             });
@@ -903,14 +934,16 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 tlsButton->show();
             });
     connect(session->worker, &tn5250::session::Worker::deviceNameRequested, this,
-            [session](const QString &name) {
+            [session, workerTabOpen](const QString &name) {
+                if (!workerTabOpen()) return;
                 if (!session->connectionStatus) return;
                 session->deviceNameLabel->setText(name.isEmpty()
                     ? QString() : QObject::tr("Device %1 (requested)").arg(name));
                 session->deviceNameLabel->setVisible(!name.isEmpty());
             });
     connect(session->worker, &tn5250::session::Worker::deviceConfirmed, this,
-            [session](const QString &name, const QString &system) {
+            [session, workerTabOpen](const QString &name, const QString &system) {
+                if (!workerTabOpen()) return;
                 using State = tn5250::client::TN5250Client::ConnectionState;
                 if (!session->connectionStatus || session->connectionStatus->state() != State::Connected)
                     return;
@@ -926,7 +959,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 }
                 updateOperatorStatus(session);
             });
-    connect(session->worker, &tn5250::session::Worker::stoppedByUser, this, [this, session] {
+    connect(session->worker, &tn5250::session::Worker::stoppedByUser, this, [this, session, workerTabOpen] {
+        if (!workerTabOpen()) return;
         if (session->mcpControlled && m_mcpServer) {
             m_mcpServer->updateSessionStatus(session->mcpSessionId, mcp::McpConnectionState::Disconnected,
                                               QStringLiteral("Disconnected by user."));
@@ -935,7 +969,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     // Automatic reconnect after a dropped connection: show progress in the
     // status bar and let the startup script run again if the session wants it.
     connect(session->worker, &tn5250::session::Worker::reconnectScheduled, this,
-        [this, session, startupScriptRan](int attempt, int maxAttempts, int delaySeconds) {
+        [this, session, startupScriptRan, workerTabOpen](int attempt, int maxAttempts, int delaySeconds) {
+            if (!workerTabOpen()) return;
             session->reconnectPending = true;
             if (session->config.startupScriptOnReconnect())
                 *startupScriptRan = false;
@@ -956,7 +991,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 session->sessionLogger->logEvent(QString("[CONNECTION] %1").arg(text));
         });
     connect(session->worker, &tn5250::session::Worker::errorOccurred, this,
-        [this, session](const QString &error) {
+        [this, session, workerTabOpen](const QString &error) {
+            if (!workerTabOpen()) return;
             logger::Logger::instance()->error(QString("Connection error: %1").arg(error));
             if (session->mcpControlled && m_mcpServer) {
                 m_mcpServer->updateSessionStatus(session->mcpSessionId,
@@ -975,7 +1011,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             qt_ui_style::StyledMessageBox::warning(this, "Connection Error", error);
         });
     // Live and replay records share the same protocol metadata path.
-    auto receiveRecord = [session](const QByteArray &bytes) {
+    auto receiveRecord = [session, workerTabOpen](const QByteArray &bytes) {
+        if (!workerTabOpen()) return;
         using State = tn5250::client::TN5250Client::ConnectionState;
         if (!session->parser || (!session->config.isReplay()
                                 && session->connectionStatus->state() != State::Connected))
@@ -984,12 +1021,12 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
             session->sessionLogger->logProtocolData(bytes.size(), true);
         session->parser->parseData(bytes);
     };
-    // Closing a tab drains its queued worker deliveries addressed here.
     connect(session->worker, &tn5250::session::Worker::appData,
             this, receiveRecord, Qt::QueuedConnection);
     if (auto *controls = session->replayControls) {
         connect(session->worker, &tn5250::session::Worker::replayLoaded, this,
-            [session](const core::pcap::ReplaySession &capture) {
+            [session, workerTabOpen](const core::pcap::ReplaySession &capture) {
+                if (!workerTabOpen()) return;
                 if (session->replayControls)
                     session->replayControls->loadCapture(capture);
             });
