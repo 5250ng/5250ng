@@ -17,6 +17,7 @@
 #include "core/macro_recorder.h"
 #include <5250script/script_compiler.h>
 #include <QDir>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QStandardPaths>
 
@@ -33,18 +34,45 @@ QFileInfoList listLibraryScripts() {
     return QDir(scriptsDirectory()).entryInfoList({"*.5250script"}, QDir::Files, QDir::Name);
 }
 
-bool saveLibraryScript(const QString &name, const QString &script, QString &path) {
-    QString safeName = MacroRecorder::sanitizeFileName(name);
-    QDir dir(scriptsDirectory());
-    path = dir.filePath(safeName + ".5250script");
+static QString availableScriptPath(const QDir &dir, const QString &name) {
+    QString path = dir.filePath(name + ".5250script");
     int suffix = 1;
     while (QFile::exists(path))
-        path = dir.filePath(safeName + "_" + QString::number(suffix++) + ".5250script");
+        path = dir.filePath(name + "_" + QString::number(suffix++) + ".5250script");
+    return path;
+}
+
+static QString libraryLockPath(const QDir &dir) {
+    return dir.filePath(".save.lock");
+}
+
+bool saveLibraryScript(const QString &name, const QString &script, QString &path) {
+    const QString safeName = MacroRecorder::sanitizeFileName(name);
+    const QDir dir(scriptsDirectory());
+    path = dir.filePath(safeName + ".5250script");
+    QLockFile lock(libraryLockPath(dir));
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock(1000))
+        return false;
+    path = availableScriptPath(dir, safeName);
 
     QSaveFile file(path);
     const QByteArray data = script.toUtf8();
     return file.open(QIODevice::WriteOnly | QIODevice::Text)
         && file.write(data) == data.size() && file.flush() && file.commit();
+}
+
+QString importLibraryScript(const QString &sourcePath) {
+    const QFileInfo source(sourcePath);
+    const QString base = MacroRecorder::sanitizeFileName(
+        source.completeBaseName().isEmpty() ? source.fileName() : source.completeBaseName());
+    const QDir dir(scriptsDirectory());
+    QLockFile lock(libraryLockPath(dir));
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock(1000))
+        return {};
+    const QString path = availableScriptPath(dir, base);
+    return QFile::copy(sourcePath, path) ? path : QString();
 }
 
 QString createScriptFromTemplate(const QString &name) {
