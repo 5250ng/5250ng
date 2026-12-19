@@ -1298,6 +1298,13 @@ QJsonObject McpToolHandler::handleTypeText(const QJsonObject &args, const Reques
     if (!lockErr.isEmpty())
         return makeResult(lockErr, true);
 
+    const auto &codePage = widget->codePage();
+    for (const QChar character : text) {
+        if (!codePage.canEncodeGraphic(character))
+            return makeResult(QString("Text contains a character that cannot be represented in code page %1.")
+                                  .arg(static_cast<int>(codePage.id())), true);
+    }
+
     // Escape for the 5250script TYPE command (quotes, backslashes, newlines)
     QString safeText = escapeInterpolatedScriptString(text);
 

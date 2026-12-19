@@ -110,6 +110,12 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
             if (displayGuard)
                 displayGuard->dispatchMappedAction(action);
         } else if (!text.isEmpty()) {
+            const auto &codePage = displayGuard->codePage();
+            if (!codePage.canEncodeGraphic(text.front())) {
+                stop(QStringLiteral("Script input contains a character that cannot be represented in code page %1.")
+                         .arg(static_cast<int>(codePage.id())));
+                return;
+            }
             QKeyEvent event(QEvent::KeyPress, 0, Qt::NoModifier, text);
             QApplication::sendEvent(displayGuard.data(), &event);
         }

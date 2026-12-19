@@ -201,6 +201,12 @@ uint8_t CodePage::fromUnicode(QChar ch) const {
     return (result != 0 || code == 0) ? result : 0x40;
 }
 
+bool CodePage::canEncodeGraphic(QChar ch) const {
+    if (!m_reverseBuilt)
+        buildReverseTable();
+    return m_fromUnicodeTable[ch.unicode()] != 0;
+}
+
 QString CodePage::toUnicode(const QByteArray &ebcdic) const {
     QString result;
     result.reserve(ebcdic.size());
