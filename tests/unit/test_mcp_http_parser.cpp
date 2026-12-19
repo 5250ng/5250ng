@@ -137,6 +137,21 @@ class TestMcpHttpParser : public QObject {
     // can respond with the same 413 + disconnect path it uses on a
     // first-request error. Before this fix, reset() wiped the buffer and
     // the malformed bytes disappeared entirely.
+    void pipelinedBytesDoNotCountAgainstThePreviousBodyLimit() {
+        McpHttpParser parser;
+        QByteArray request = "POST /mcp HTTP/1.1\r\nContent-Length: ";
+        request += QByteArray::number(McpHttpParser::kMaxBodySize);
+        request += "\r\n\r\n";
+        request += QByteArray(McpHttpParser::kMaxBodySize, 'x');
+        const QByteArray next = "GET /next HTTP/1.1\r\n\r\n";
+        QVERIFY(parser.feed(request + next));
+        QCOMPARE(parser.request().body.size(), McpHttpParser::kMaxBodySize);
+        parser.reset();
+        QVERIFY(parser.feed({}));
+        QCOMPARE(parser.request().path, QString("/next"));
+        QVERIFY(parser.request().body.isEmpty());
+    }
+
     void resetExposesErrorOnMalformedPipelinedRequest() {
         McpHttpParser p;
         const QByteArray good = "POST /mcp HTTP/1.1\r\n"

@@ -50,8 +50,7 @@ class McpHttpParser {
   public:
     /// Maximum bytes accepted before the blank line that ends the headers.
     static constexpr int kMaxHeaderSize = 64 * 1024;
-    /// Maximum body bytes accepted, both by Content-Length and by actual
-    /// buffered payload.
+    /// Maximum body bytes accepted per request, as framed by Content-Length.
     static constexpr int kMaxBodySize = 16 * 1024 * 1024;
 
     /// Feed raw TCP data. Returns true when a complete request is available.
