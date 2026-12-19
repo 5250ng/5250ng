@@ -607,10 +607,7 @@ if __name__ == "__main__":
 
         if args.login or args.username:
             print("[*] Signing on ...")
-            try:
-                client.login(session_id, args.username, args.password)
-            except McpError as e:
-                print(f"    Login error: {e}", file=sys.stderr)
+            client.login(session_id, args.username, args.password)
 
         print("[*] Reading screen ...")
         screen = client.read_screen(session_id)
