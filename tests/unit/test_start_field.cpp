@@ -60,6 +60,39 @@ class TestStartField : public QObject {
         QCOMPARE(screen->displayedCharacter(1, 0), uint8_t(0xE6));
     }
 
+    void firstCellFieldConsumesNoScreenAttribute() {
+        using namespace tn5250::protocol;
+        ui::widgets::Q5250ScreenWidget widget;
+        tn5250::client::DecoderAdapter decoder;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.connectDecoder(&decoder);
+        decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET,
+            QByteArray::fromHex("041100001101001D4800260003C1C2C304520000")));
+        auto *screen = widget.screenBuffer();
+        QCOMPARE(screen->getField(0, 0).length, 3);
+        QVERIFY(!screen->isProtected(0, 0));
+        QVERIFY(screen->isProtected(0, 3));
+        QCOMPARE(screen->getFieldData(screen->getField(0, 0)), QByteArray::fromHex("C1C2C3"));
+        for (int col = 0; col <= 3; ++col) {
+            QCOMPARE(screen->attributes(0, col).markerByte, uint8_t(0));
+            QVERIFY(!screen->attributes(0, col).underline);
+        }
+
+        widget.moveCursor(0, 0);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        QSignalSpy reply(&widget, &ui::widgets::Q5250ScreenWidget::inputReady);
+        widget.dispatchMappedAction(core::MappedAction::Enter);
+        QCOMPARE(reply.size(), 1);
+        QCOMPARE(reply.takeFirst().first().toByteArray(), QByteArray::fromHex("0101F1110101C1C2C3"));
+
+        const QByteArray saved = handler.buildSaveScreenResponse();
+        QVERIFY(saved.contains(QByteArray::fromHex("1101001D4800200003")));
+        decoder.parseData(gdsRecord(GDS_OPCODE_RESTORE, saved));
+        QCOMPARE(screen->getFieldData(screen->getField(0, 0)), QByteArray::fromHex("C1C2C3"));
+        QVERIFY(!screen->isProtected(0, 0));
+    }
+
     void hostSetMdtReturnsUneditedField() {
         ui::widgets::Q5250ScreenWidget widget;
         QSignalSpy reply(&widget, &ui::widgets::Q5250ScreenWidget::inputReady);

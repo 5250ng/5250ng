@@ -77,6 +77,8 @@ bool TN5250StreamRenderer::render(const QByteArray &data) {
 
     while (i < data.size()) {
         uint8_t byte = static_cast<uint8_t>(data[i]);
+        const bool startFieldAtOrigin = write.beforeOrigin && byte == 0x1D;
+        write.beforeOrigin = false;
 
         // 5250 display orders are in the 0x00-0x3F range.
         // EBCDIC printable characters are 0x40-0xFF.
@@ -104,6 +106,7 @@ bool TN5250StreamRenderer::render(const QByteArray &data) {
             }
             currentRow = static_cast<uint8_t>(data[i + 1]) - 1;
             currentCol = static_cast<uint8_t>(data[i + 2]) - 1;
+            write.beforeOrigin = currentRow == 0 && currentCol == -1;
             if (currentRow < 0) currentRow = 0;
             if (currentCol < 0) currentCol = 0;
             if (currentRow >= screen->rows()) currentRow = screen->rows() - 1;
@@ -139,10 +142,12 @@ bool TN5250StreamRenderer::render(const QByteArray &data) {
                 }
             }
 
-            screen->writeChar(currentRow, currentCol, 0x40, markerAttributes(attrByte));
+            // RFC 1205 section 5.2: SBA (1,0) followed by SF
+            // discards the attribute and begins the field at (1,1).
+            if (!startFieldAtOrigin)
+                screen->writeChar(currentRow, currentCol, 0x40, markerAttributes(attrByte));
 
-            // Advance past attribute byte position
-            int nextAddr = currentRow * screen->cols() + currentCol + 1;
+            int nextAddr = startFieldAtOrigin ? 0 : sfAddress + 1;
             int fieldStartRow = nextAddr / screen->cols();
             int fieldStartCol = nextAddr % screen->cols();
 
@@ -159,7 +164,10 @@ bool TN5250StreamRenderer::render(const QByteArray &data) {
                 screen->setFieldFFW(fieldStartRow, fieldStartCol, ffw1, ffw2,
                                     data.mid(i + 3, field->attributeOffset - 3));
 
-            currentAttr = displayAttributes(attrByte);
+            if (!startFieldAtOrigin)
+                currentAttr = displayAttributes(attrByte);
+            else
+                currentAttr.nonDisplay = false;
             currentAttr.protected_field = isProtected;
             // A new field replaces any old attribute positions within its data.
             const auto fieldOwner = screen->guiConstructAt(fieldStartRow, fieldStartCol);
@@ -176,7 +184,7 @@ bool TN5250StreamRenderer::render(const QByteArray &data) {
 
             // Restore the pre-SF attributes after the field.
             const int endAddr = nextAddr + fieldLen;
-            if (endAddr < totalCells) {
+            if (!startFieldAtOrigin && endAddr < totalCells) {
                 const int endRow = endAddr / screen->cols();
                 const int endCol = endAddr % screen->cols();
                 if (!screen->cell(endRow, endCol).attributes.markerByte)

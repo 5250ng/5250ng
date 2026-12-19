@@ -720,6 +720,7 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
     // 4) Index fields by their attribute position.
     QVector<const ui::widgets::ScreenBuffer::Field *> fieldAt(rows * cols, nullptr);
     QVector<bool> redact(rows * cols, false);
+    const ui::widgets::ScreenBuffer::Field *originField = nullptr;
     for (const auto &field : screen->logicalFields()) {
         const int start = field.startRow * cols + field.startCol;
         if (!screen->fieldIsActive(field)) {
@@ -733,7 +734,29 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
             }
             continue;
         }
-        fieldAt[qMax(0, start - 1)] = &field;
+        if (start == 0)
+            originField = &field;
+        else
+            fieldAt[start - 1] = &field;
+    }
+
+    const auto appendField = [&](const ui::widgets::ScreenBuffer::Field &field, uint8_t marker) {
+        out.append(static_cast<char>(ORDER_SF));
+        if (field.hasFormatWord) {
+            const uint8_t ffw1 = (field.ffw1 & ~0x08) | (field.modified ? 0x08 : 0);
+            out.append(static_cast<char>(ffw1));
+            out.append(static_cast<char>(field.ffw2));
+            out.append(field.controlWords);
+        }
+        out.append(static_cast<char>(marker ? marker : 0x20));
+        out.append(static_cast<char>((field.length >> 8) & 0xFF));
+        out.append(static_cast<char>(field.length & 0xFF));
+    };
+    if (originField) {
+        out.append(static_cast<char>(ORDER_SBA));
+        out.append(static_cast<char>(1));
+        out.append(static_cast<char>(0));
+        appendField(*originField, 0x20);
     }
 
     // 5) Emit fields, positional attributes, and data in screen order so
@@ -747,16 +770,7 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
             appendExtendedAttributes(out, ORDER_WEA, cell.extended);
             const uint8_t marker = cell.attributes.markerByte;
             if (const auto *field = fieldAt[r * cols + c]) {
-                out.append(static_cast<char>(ORDER_SF));
-                if (field->hasFormatWord) {
-                    const uint8_t ffw1 = (field->ffw1 & ~0x08) | (field->modified ? 0x08 : 0);
-                    out.append(static_cast<char>(ffw1));
-                    out.append(static_cast<char>(field->ffw2));
-                    out.append(field->controlWords);
-                }
-                out.append(static_cast<char>(marker ? marker : 0x20));
-                out.append(static_cast<char>((field->length >> 8) & 0xFF));
-                out.append(static_cast<char>(field->length & 0xFF));
+                appendField(*field, marker);
             } else if (marker) {
                 out.append(static_cast<char>(marker));
             } else {
