@@ -1401,9 +1401,10 @@ void SettingsDialog::onOAuthSignOutClicked() {
     cancelModelDiscovery();
     QString providerId = m_agentProviderCombo->currentData().toString();
     finishOAuthSignIn();
-    agent::TokenStorage::instance().clearTokens(providerId);
-    m_oauthTokenChanges.insert(providerId);
+    agent::TokenStorage::instance().signOut(providerId);
+    m_oauthTokenChanges.remove(providerId);
     updateOAuthStatus();
+    emit agentConfigChanged();
     qt_ui_style::StyledMessageBox::information(this, "OAuth", "Signed out.");
 }
 

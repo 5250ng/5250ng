@@ -89,6 +89,11 @@ void AnthropicProvider::clearHistory() {
 
 void AnthropicProvider::sendRequest() {
     cancel();
+    if (m_authMethod && m_authMethod->type() == AuthType::OAuth && !m_authMethod->isAuthenticated()) {
+        emit responseError(QStringLiteral("Sign in again before sending another request."));
+        return;
+    }
+
 
     QJsonObject body;
     body["model"] = m_model;

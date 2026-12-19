@@ -45,6 +45,10 @@ void ScriptGeneratorSubagent::configure(const Provider &provider) {
 void ScriptGeneratorSubagent::generate(const QString &task,
                                        const QString &screenContext) {
     cancel();
+    if (m_authMethod && m_authMethod->type() == AuthType::OAuth && !m_authMethod->isAuthenticated()) {
+        emit generationError(QStringLiteral("Sign in again before generating a script."));
+        return;
+    }
     if (m_providerId == kLocalProviderId && (m_endpoint.isEmpty() || m_model.trimmed().isEmpty())) {
         emit generationError("Enter a server URL and model before generating a script with a local provider.");
         return;

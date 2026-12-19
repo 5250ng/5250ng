@@ -167,6 +167,11 @@ void OpenAiProvider::clearHistory() {
 
 void OpenAiProvider::sendRequest(bool includeTools) {
     cancel();
+    if (m_authMethod && m_authMethod->type() == AuthType::OAuth && !m_authMethod->isAuthenticated()) {
+        emit responseError(QStringLiteral("Sign in again before sending another request."));
+        return;
+    }
+
 
     // Build messages array: system + conversation history
     QJsonArray messages;

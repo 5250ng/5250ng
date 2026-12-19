@@ -35,6 +35,7 @@
 #include <QDir>
 #include <QListWidget>
 #include <QMenu>
+#include <QNetworkRequest>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -641,16 +642,26 @@ class TestSettingsSaveAllPages : public QObject {
         auto &tokens = agent::TokenStorage::instance();
         const auto expiry = QDateTime::currentDateTimeUtc().addSecs(3600);
         tokens.saveTokens("openai", "openai-test-token", {}, expiry);
-        tokens.saveTokens("anthropic", "anthropic-test-token", {}, expiry);
+        tokens.saveTokens("anthropic", "anthropic-test-token", "anthropic-test-refresh", expiry);
         const auto tokenCleanup = qScopeGuard([&tokens] {
             tokens.clearTokens("openai");
             tokens.clearTokens("anthropic");
         });
+        agent::OAuthAuth openai({}, "openai");
+        agent::OAuthAuth anthropicA({}, "anthropic");
+        agent::OAuthAuth anthropicB({}, "anthropic");
+        for (auto *auth : {&openai, &anthropicA, &anthropicB}) {
+            auth->loadFromStorage();
+            QVERIFY(auth->isAuthenticated());
+        }
+        QVERIFY(anthropicA.canRefresh());
+        QVERIFY(anthropicB.canRefresh());
         m_browserUrl = QUrl();
         QDesktopServices::setUrlHandler("https", this, "recordOAuthUrl");
         const auto handlerCleanup = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
 
         SettingsDialog dialog;
+        QSignalSpy configChanged(&dialog, &SettingsDialog::agentConfigChanged);
         QVERIFY(select(dialog, "AI", "Provider"));
         auto *page = currentPage(dialog);
         auto *provider = providerSelector(page);
@@ -684,6 +695,15 @@ class TestSettingsSaveAllPages : public QObject {
         QVERIFY(tokens.loadTokens("openai", accessToken, refreshToken, expiresAt));
         QCOMPARE(accessToken, QString("openai-test-token"));
         QVERIFY(!tokens.loadTokens("anthropic", accessToken, refreshToken, expiresAt));
+        QCOMPARE(configChanged.size(), 1);
+        QVERIFY(openai.isAuthenticated());
+        for (auto *auth : {&anthropicA, &anthropicB}) {
+            QVERIFY(!auth->isAuthenticated());
+            QVERIFY(!auth->canRefresh());
+            QNetworkRequest request;
+            auth->applyAuth(request);
+            QVERIFY(!request.hasRawHeader("Authorization"));
+        }
     }
 
     void toolDescriptionsSurviveRowChangesAndSave() {
