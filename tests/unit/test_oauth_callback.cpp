@@ -96,6 +96,31 @@ class TestOAuthCallback : public QObject {
         m_tokenServer.disconnect(this);
     }
 
+    void configuredAuthorizationQueryIsPreserved() {
+        agent::OAuthConfig config;
+        config.authorizationEndpoint = QStringLiteral(
+            "https://auth.example/authorize?resource=https%3A%2F%2Fexample.test%2Fa%3Fb%3Dc"
+            "&client_id=outdated&state=outdated&scope=from-endpoint");
+        config.clientId = QStringLiteral("current-client");
+        OAuthFlow flow(config);
+        QUrl opened;
+        flow.setUrlOpener([&opened](const QUrl &url) {
+            opened = url;
+            return true;
+        });
+        flow.start();
+
+        const QUrlQuery query(opened);
+        QCOMPARE(query.queryItemValue("resource", QUrl::FullyDecoded), QString("https://example.test/a?b=c"));
+        QCOMPARE(query.allQueryItemValues("client_id"), QStringList{"current-client"});
+        QCOMPARE(query.queryItemValue("scope"), QString("from-endpoint"));
+        const auto states = query.allQueryItemValues("state");
+        QCOMPARE(states.size(), 1);
+        QVERIFY(!states.constFirst().isEmpty());
+        QVERIFY(states.constFirst() != "outdated");
+        QCOMPARE(query.queryItemValue("code_challenge_method"), QString("S256"));
+    }
+
     void otherPathsAreIgnored() {
         QVERIFY(get({"GET /favicon.ico HTTP/1.1\r\n\r\n"}).startsWith("HTTP/1.1 404"));
         QCOMPARE(m_failed->size(), 0);
