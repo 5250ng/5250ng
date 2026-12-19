@@ -41,6 +41,7 @@ class TestScriptDollarEscape : public QObject {
     void init();
     void cleanup();
     void typeTextKeepsDollar();
+    void typeTextRejectsUnrepresentableInputBeforeWriting();
     void sendKeysKeepsDollar();
     void loginKeepsDollarInPassword();
     void waitForTextMatchesDollarLiterally();
@@ -122,6 +123,17 @@ void TestScriptDollarEscape::typeTextKeepsDollar() {
     const QJsonObject result = call("type_text", {{"text", "Pa$word1"}});
     QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
     QCOMPARE(fieldText(5, 52), QString("Pa$word1"));
+}
+
+void TestScriptDollarEscape::typeTextRejectsUnrepresentableInputBeforeWriting() {
+    auto *screen = m_widget->screenBuffer();
+    screen->writeChar(5, 52, 0xC1); // A
+    const QPoint cursor = screen->cursorPosition();
+    const auto result = call("type_text", {{"text", QStringLiteral("B中")}});
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY(resultText(result).contains("cannot be represented"));
+    QCOMPARE(fieldText(5, 52), QString("A"));
+    QCOMPARE(screen->cursorPosition(), cursor);
 }
 
 void TestScriptDollarEscape::sendKeysKeepsDollar() {

@@ -72,6 +72,7 @@ class CodePage {
     QChar toUnicode(uint8_t ebcdic) const;
     // Convert Unicode char → EBCDIC byte (0x40 if unmappable)
     uint8_t fromUnicode(QChar ch) const;
+    bool canEncodeGraphic(QChar ch) const;
 
     // Bulk conversions
     QString toUnicode(const QByteArray &ebcdic) const;
