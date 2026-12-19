@@ -16,13 +16,36 @@
 
 #include "core/command_runner.h"
 
+#include <QEventLoop>
 #include <QFile>
+#include <QTimer>
 #include <QStandardPaths>
 #include <QString>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+#include <optional>
 
 using core::CommandRunner;
+
+static CommandRunner::Result runCommand(CommandRunner &runner, const QString &command,
+                                        CommandRunner::Mode mode) {
+    QEventLoop loop;
+    std::optional<CommandRunner::Result> result;
+    runner.run(command, mode, [&result, &loop](CommandRunner::Result completed) {
+        result = completed;
+        loop.quit();
+    });
+    if (!result) {
+        QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    if (!result) {
+        runner.cancelWait();
+        QTest::qFail("Command did not complete", __FILE__, __LINE__);
+        return {CommandRunner::Outcome::TimedOut, 0};
+    }
+    return *result;
+}
 
 class TestCommandRunner : public QObject {
     Q_OBJECT
@@ -34,6 +57,7 @@ class TestCommandRunner : public QObject {
     void testEnabledAndAllowedRunsCommand();
     void testNoWaitLaunchesDetachedAndReturnsImmediately();
     void testEmptyCommandIsRejected();
+    void testWaitTimeout();
     void testUnterminatedQuoteIsRejected();
     void testEmptyQuotedArgumentIsKept();
 };
@@ -48,7 +72,7 @@ void TestCommandRunner::testDisabledByDefault() {
         return true;
     });
 
-    auto result = runner.run("/bin/echo hello", CommandRunner::Mode::Wait);
+    auto result = runCommand(runner, "/bin/echo hello", CommandRunner::Mode::Wait);
     QCOMPARE(result.outcome, CommandRunner::Outcome::DisabledByPolicy);
     QVERIFY(!confirmCalled);
 }
@@ -59,7 +83,7 @@ void TestCommandRunner::testDisabledRefusesEvenIfConfirmAccepts() {
     CommandRunner runner;
     runner.setConfirmCallback([](const QString &, const QString &) { return true; });
 
-    auto result = runner.run("/bin/echo hello", CommandRunner::Mode::NoWait);
+    auto result = runCommand(runner, "/bin/echo hello", CommandRunner::Mode::NoWait);
     QCOMPARE(result.outcome, CommandRunner::Outcome::DisabledByPolicy);
 }
 
@@ -72,7 +96,7 @@ void TestCommandRunner::testDeniedByUserDoesNotRun() {
         return false;
     });
 
-    auto result = runner.run("/bin/echo hello", CommandRunner::Mode::Wait);
+    auto result = runCommand(runner, "/bin/echo hello", CommandRunner::Mode::Wait);
     QCOMPARE(result.outcome, CommandRunner::Outcome::DeniedByUser);
     QVERIFY(confirmCalled);
 }
@@ -92,7 +116,7 @@ void TestCommandRunner::testEnabledAndAllowedRunsCommand() {
     const QString cmd = QString("/usr/bin/touch \"%1\"").arg(marker);
 #endif
 
-    auto result = runner.run(cmd, CommandRunner::Mode::Wait);
+    auto result = runCommand(runner, cmd, CommandRunner::Mode::Wait);
     QCOMPARE(result.outcome, CommandRunner::Outcome::Completed);
     QVERIFY2(QFile::exists(marker), "command should have created the marker file");
 }
@@ -113,7 +137,7 @@ void TestCommandRunner::testNoWaitLaunchesDetachedAndReturnsImmediately() {
     const QString cmd = "/bin/sleep 1";
 #endif
 
-    auto result = runner.run(cmd, CommandRunner::Mode::NoWait);
+    auto result = runCommand(runner, cmd, CommandRunner::Mode::NoWait);
     QCOMPARE(result.outcome, CommandRunner::Outcome::Launched);
 }
 
@@ -122,7 +146,7 @@ void TestCommandRunner::testEmptyCommandIsRejected() {
     runner.setEnabled(true);
     runner.setConfirmCallback([](const QString &, const QString &) { return true; });
 
-    auto result = runner.run("   ", CommandRunner::Mode::Wait);
+    auto result = runCommand(runner, "   ", CommandRunner::Mode::Wait);
     QCOMPARE(result.outcome, CommandRunner::Outcome::StartFailed);
 }
 
@@ -140,7 +164,7 @@ void TestCommandRunner::testUnterminatedQuoteIsRejected() {
     runner.setEnabled(true);
     runner.setConfirmCallback([](const QString &, const QString &) { return true; });
 
-    auto result = runner.run("prog \"arg1 arg2", CommandRunner::Mode::Wait);
+    auto result = runCommand(runner, "prog \"arg1 arg2", CommandRunner::Mode::Wait);
     QCOMPARE(result.outcome, CommandRunner::Outcome::StartFailed);
 }
 
@@ -153,9 +177,21 @@ void TestCommandRunner::testEmptyQuotedArgumentIsKept() {
     runner.setEnabled(true);
     runner.setConfirmCallback([](const QString &, const QString &) { return true; });
     // The shell exits with its argument count: "" and x make 2
-    auto result = runner.run("/bin/sh -c \"exit $#\" sh \"\" x", CommandRunner::Mode::Wait);
+    auto result = runCommand(runner, "/bin/sh -c \"exit $#\" sh \"\" x", CommandRunner::Mode::Wait);
     QCOMPARE(result.outcome, CommandRunner::Outcome::Completed);
     QCOMPARE(result.exitCode, 2);
+#endif
+}
+
+void TestCommandRunner::testWaitTimeout() {
+#ifdef Q_OS_WIN
+    QSKIP("uses /bin/sleep");
+#else
+    CommandRunner runner;
+    runner.setEnabled(true);
+    runner.setWaitTimeoutMs(50);
+    const auto result = runCommand(runner, "/bin/sleep 1", CommandRunner::Mode::Wait);
+    QCOMPARE(result.outcome, CommandRunner::Outcome::TimedOut);
 #endif
 }
 

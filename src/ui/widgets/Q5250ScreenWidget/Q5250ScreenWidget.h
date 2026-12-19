@@ -221,7 +221,10 @@ class Q5250ScreenWidget : public QWidget {
     bool isMcpInjecting() const { return m_mcpInjecting; }
 
     // 5250 terminal state (keyboard lock, insert mode, etc.)
+    void setHostInputPaused(bool paused);
     KeyboardState keyboardState() const {
+        if (m_hostInputPaused)
+            return KeyboardState::Locked;
         if (m_gddmGraphicsMode && m_keyboardState != KeyboardState::ErrorLocked)
             return KeyboardState::Locked;
         return m_keyboardState;
@@ -488,6 +491,7 @@ class Q5250ScreenWidget : public QWidget {
     QPoint m_selectionEnd;   // Cell coordinates (row, col)
     bool m_selectionEnabled = true;
     bool m_readOnly = false;
+    bool m_hostInputPaused = false;
     bool m_mcpInjecting = false;
     QPointer<QObject> m_scriptOwner;
 

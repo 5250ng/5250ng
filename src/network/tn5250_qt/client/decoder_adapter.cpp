@@ -75,15 +75,66 @@ DecoderAdapter::DecoderAdapter(QObject *parent) : QObject(parent) {
     };
 }
 
+bool DecoderAdapter::rejectPausedInput(qsizetype additionalBytes) {
+    constexpr qsizetype maxPausedBytes = 4 * 1024 * 1024;
+    constexpr qsizetype maxPausedChunks = 4096;
+    if (m_pauseOverflowed)
+        return true;
+    if (m_inputPaused && (m_pendingData.size() >= maxPausedChunks ||
+                         m_pendingBytes + static_cast<qsizetype>(m_decoder.pendingBytes()) >
+                             maxPausedBytes - additionalBytes))
+        abortPausedInput();
+    return m_pauseOverflowed;
+}
+
 void DecoderAdapter::parseData(const QByteArray &data) {
+    if (rejectPausedInput(data.size()))
+        return;
+    m_pendingBytes += data.size();
     m_pendingData.enqueue(data);
+    drainInput();
+}
+
+void DecoderAdapter::pauseInput() {
+    m_inputPaused = true;
+    m_decoder.setInputPaused(true);
+    rejectPausedInput(0);
+}
+
+void DecoderAdapter::resumeInput() {
+    if (!m_inputPaused || m_pauseOverflowed)
+        return;
+    m_inputPaused = false;
+    m_decoder.setInputPaused(false);
+    if (m_decoder.pendingBytes() && m_pendingData.isEmpty())
+        m_pendingData.enqueue(QByteArray(""));
+    drainInput();
+}
+
+void DecoderAdapter::abortPausedInput() {
+    if (m_pauseOverflowed)
+        return;
+    m_pauseOverflowed = true;
+    pauseInput();
+    m_pendingData.clear();
+    m_pendingBytes = 0;
+    emit pausedInputOverflow();
+}
+
+void DecoderAdapter::discardPausedInput() {
+    if (m_inputPaused)
+        reset();
+}
+
+void DecoderAdapter::drainInput() {
     // A modal dialog opened by a decoder callback can deliver more session data.
     // Finish the current decode before applying the queued data to the screen.
     if (m_parsing)
         return;
     const QScopedValueRollback parsing(m_parsing, true);
-    while (!m_pendingData.isEmpty()) {
+    while (!m_inputPaused && !m_pendingData.isEmpty()) {
         const QByteArray next = m_pendingData.dequeue();
+        m_pendingBytes -= next.size();
         emit parsingStarted();
         m_decoder.parseData(fromQt(next));
         emit parsingFinished();
@@ -91,6 +142,10 @@ void DecoderAdapter::parseData(const QByteArray &data) {
 }
 
 void DecoderAdapter::reset() {
+    m_pendingData.clear();
+    m_pendingBytes = 0;
+    m_inputPaused = false;
+    m_pauseOverflowed = false;
     m_decoder.reset();
 }
 

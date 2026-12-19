@@ -17,8 +17,12 @@
 #include "core/command_runner.h"
 #include "logger/logger.h"
 
+#include <QPointer>
 #include <QProcess>
 #include <QStringList>
+#include <QTimer>
+#include <optional>
+#include <utility>
 
 namespace core {
 
@@ -73,60 +77,127 @@ static QStringList splitCommand(const QString &command) {
     return tokens;
 }
 
-CommandRunner::Result CommandRunner::run(const QString &command, Mode mode) {
+namespace {
+
+struct WaitingProcess : QProcess {
+    using QProcess::QProcess;
+
+    QTimer timeout;
+    std::optional<CommandRunner::Outcome> timeoutOutcome;
+};
+
+} // namespace
+
+void CommandRunner::run(const QString &command, Mode mode, CompletionFn complete) {
     if (!m_enabled) {
         logger::Logger::instance()->warning(
             QString("CommandRunner: refused (feature disabled): %1").arg(command));
-        return {Outcome::DisabledByPolicy, 0};
+        complete({Outcome::DisabledByPolicy, 0});
+        return;
     }
-    if (m_confirm && !m_confirm(m_hostname, command)) {
+    const QPointer<CommandRunner> self(this);
+    const auto generation = m_generation;
+    const auto confirm = m_confirm;
+    const bool approved = !confirm || confirm(QString(m_hostname), command);
+    if (!self || generation != m_generation)
+        return;
+    if (!approved) {
         logger::Logger::instance()->info(
             QString("CommandRunner: user denied command: %1").arg(command));
-        return {Outcome::DeniedByUser, 0};
+        complete({Outcome::DeniedByUser, 0});
+        return;
     }
 
-    QStringList tokens = splitCommand(command);
-    if (tokens.isEmpty()) {
+    QStringList args = splitCommand(command);
+    if (args.isEmpty()) {
         logger::Logger::instance()->warning(
             "CommandRunner: empty command after tokenisation, refusing to launch");
-        return {Outcome::StartFailed, 0};
+        complete({Outcome::StartFailed, 0});
+        return;
     }
-    const QString program = tokens.takeFirst();
-    const QStringList args = tokens;
+    const QString program = args.takeFirst();
 
     if (mode == Mode::NoWait) {
         qint64 pid = 0;
-        const bool ok = QProcess::startDetached(program, args, QString(), &pid);
-        if (!ok) {
+        if (!QProcess::startDetached(program, args, QString(), &pid)) {
             logger::Logger::instance()->warning(
                 QString("CommandRunner: startDetached failed: %1").arg(command));
-            return {Outcome::StartFailed, 0};
+            complete({Outcome::StartFailed, 0});
+            return;
         }
         logger::Logger::instance()->info(
-            QString("CommandRunner: launched detached pid=%1: %2")
-                .arg(pid).arg(command));
-        return {Outcome::Launched, 0};
+            QString("CommandRunner: launched detached pid=%1: %2").arg(pid).arg(command));
+        complete({Outcome::Launched, 0});
+        return;
     }
 
-    QProcess proc;
-    proc.start(program, args);
-    if (!proc.waitForStarted(5000)) {
-        logger::Logger::instance()->warning(
-            QString("CommandRunner: waitForStarted failed: %1").arg(command));
-        return {Outcome::StartFailed, 0};
+    Q_ASSERT(!m_process);
+    auto *process = new WaitingProcess(this);
+    m_process = process;
+    process->setStandardOutputFile(QProcess::nullDevice());
+    process->setStandardErrorFile(QProcess::nullDevice());
+    process->timeout.setTimerType(Qt::PreciseTimer);
+    process->timeout.setSingleShot(true);
+    const auto finish = [this, process, command, complete = std::move(complete)](Result result) {
+        m_process = nullptr;
+        process->timeout.stop();
+        process->disconnect(this);
+        process->deleteLater();
+        if (result.outcome == Outcome::Completed)
+            logger::Logger::instance()->info(
+                QString("CommandRunner: completed exit=%1: %2").arg(result.exitCode).arg(command));
+        else
+            logger::Logger::instance()->warning(
+                QString("CommandRunner: command failed to start or timed out: %1").arg(command));
+        complete(result);
+    };
+    connect(process, &QProcess::started, this, [this, process] {
+        if (process->timeoutOutcome) {
+            process->kill();
+            return;
+        }
+        process->timeout.stop();
+        if (m_waitTimeoutMs >= 0)
+            process->timeout.start(m_waitTimeoutMs);
+    });
+    connect(&process->timeout, &QTimer::timeout, process, [process] {
+        process->timeoutOutcome = process->state() == QProcess::Starting
+            ? Outcome::StartFailed : Outcome::TimedOut;
+        process->kill();
+    });
+    connect(process, &QProcess::finished, this, [process, finish](int exitCode) {
+        if (process->timeoutOutcome)
+            finish({*process->timeoutOutcome, 0});
+        else
+            finish({Outcome::Completed, exitCode});
+    });
+    connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            finish({Outcome::StartFailed, 0});
+    });
+    process->timeout.start(5000);
+    process->start(program, args);
+}
+
+void CommandRunner::cancelWait() {
+    ++m_generation;
+    if (!m_process)
+        return;
+    auto *process = static_cast<WaitingProcess *>(std::exchange(m_process, nullptr));
+    process->timeout.stop();
+    process->disconnect(this);
+    if (process->state() == QProcess::NotRunning) {
+        process->deleteLater();
+    } else {
+        // Reap the cancelled child asynchronously even if the tab is closed.
+        process->setParent(nullptr);
+        connect(process, &QProcess::stateChanged, process, [process](QProcess::ProcessState state) {
+            if (state == QProcess::NotRunning)
+                process->deleteLater();
+        });
+        connect(process, &QProcess::started, process, &QProcess::kill);
+        process->kill();
     }
-    if (!proc.waitForFinished(m_waitTimeoutMs)) {
-        proc.kill();
-        proc.waitForFinished(1000);
-        logger::Logger::instance()->warning(
-            QString("CommandRunner: timed out after %1 ms: %2")
-                .arg(m_waitTimeoutMs).arg(command));
-        return {Outcome::TimedOut, 0};
-    }
-    const int code = proc.exitCode();
-    logger::Logger::instance()->info(
-        QString("CommandRunner: completed exit=%1: %2").arg(code).arg(command));
-    return {Outcome::Completed, code};
 }
 
 } // namespace core

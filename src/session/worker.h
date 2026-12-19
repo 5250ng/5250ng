@@ -41,6 +41,7 @@ class Worker : public QObject {
     void start();
     void stop();
     void stopByUser();
+    void stopForError(const QString &error);
     void sendInput(const QByteArray &data);
     void sendAttention();
     void sendSystemRequest();

@@ -494,6 +494,8 @@ MainWindow::~MainWindow() {
             onCloseTabRequested(m_sessions.size() - 1);
     }
     for (Session *s : m_sessions) {
+        if (s && s->commandHandler)
+            s->commandHandler->cancelPcCommand();
         if (s && s->videoRecorder)
             s->videoRecorder->stop();
         if (s && s->replayControls)
@@ -1012,6 +1014,12 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 m_tabWidget->setCurrentIndex(idx);
             }
             qt_ui_style::StyledMessageBox::warning(this, "Connection Error", error);
+        });
+    connect(session->parser, &tn5250::client::DecoderAdapter::pausedInputOverflow, this,
+        [session, workerTabOpen] {
+            if (workerTabOpen() && session->worker)
+                QMetaObject::invokeMethod(session->worker, "stopForError", Qt::QueuedConnection,
+                    Q_ARG(QString, QStringLiteral("Too much display traffic accumulated while a host PC command was running.")));
         });
     // Live and replay records share the same protocol metadata path.
     auto receiveRecord = [session, workerTabOpen](const QByteArray &bytes) {

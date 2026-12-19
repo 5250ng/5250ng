@@ -163,6 +163,11 @@ void Worker::stopByUser() {
     emit stoppedByUser();
 }
 
+void Worker::stopForError(const QString &error) {
+    stop();
+    emit errorOccurred(error);
+}
+
 void Worker::stop() {
     m_stopping = true;
     if (m_reconnectTimer && m_reconnectTimer->isActive()) {

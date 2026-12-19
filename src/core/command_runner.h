@@ -20,7 +20,7 @@
 #include <QString>
 #include <functional>
 
-class QWidget;
+class QProcess;
 
 namespace core {
 
@@ -35,7 +35,7 @@ namespace core {
 ///
 /// Behaviour overview:
 /// - When disabled (`setEnabled(false)`, the default), every `run()` call
-///   returns `Outcome::DisabledByPolicy` without invoking the confirm
+///   reports `Outcome::DisabledByPolicy` without invoking the confirm
 ///   callback or touching `QProcess`. This is the safe default; the
 ///   emulator's settings UI is the only thing that should flip it.
 /// - When enabled, each command goes through `m_confirm` (if set). The
@@ -56,8 +56,8 @@ class CommandRunner : public QObject {
   public:
     /// How `run()` interacts with the launched process.
     enum class Mode {
-        /// Block the calling thread up to the configured wait timeout and
-        /// return the process exit code. Suitable when the host issued
+        /// Complete when the process exits or the configured timeout expires.
+        /// Suitable when the host issued
         /// `STRPCCMD ... PAUSE(*YES)` and is waiting on the result.
         Wait,
         /// `QProcess::startDetached` and return immediately. Suitable
@@ -128,23 +128,20 @@ class CommandRunner : public QObject {
     void setConfirmCallback(ConfirmFn fn) { m_confirm = std::move(fn); }
 
     /// Wait-mode timeout in milliseconds. Defaults to 60000 (60s).
-    /// Set to a negative value to disable the timeout entirely; use
-    /// only in tests, since a runaway host command would otherwise
-    /// block the UI thread forever.
+    /// A negative value disables the timeout.
     void setWaitTimeoutMs(int ms) { m_waitTimeoutMs = ms; }
 
-    /// Tokenise `command`, consult the policy gate and confirm
-    /// callback, and execute via `QProcess`. In Wait mode the calling
-    /// thread blocks until the child exits or the timeout fires; in
-    /// NoWait mode the call returns as soon as the launch succeeds or
-    /// fails.
-    ///
-    /// The caller is normally on the UI thread (because the confirm
-    /// callback typically shows a modal dialog) — be aware that Wait
-    /// mode will freeze the UI for up to the configured timeout.
-    Result run(const QString &command, Mode mode);
+    using CompletionFn = std::function<void(Result)>;
+    /// Worker launch and policy results may complete inline. An approved Wait
+    /// command completes asynchronously. The confirmation hook runs inline.
+    void run(const QString &command, Mode mode, CompletionFn complete);
+
+    /// Kill the current Wait command and suppress its completion callback.
+    void cancelWait();
 
   private:
+    QProcess *m_process = nullptr;
+    quint64 m_generation = 0;
     bool m_enabled = false;
     QString m_hostname;
     ConfirmFn m_confirm;

@@ -138,6 +138,13 @@ Q5250ScreenWidget::~Q5250ScreenWidget() {}
  *
  * Exits insert mode when locking and schedules a repaint. Host records publish state on completion.
  */
+void Q5250ScreenWidget::setHostInputPaused(bool paused) {
+    if (m_hostInputPaused == paused)
+        return;
+    m_hostInputPaused = paused;
+    notifyTerminalStateChanged();
+}
+
 void Q5250ScreenWidget::setKeyboardState(KeyboardState state, bool awaitingHost) {
     const bool waiting = state == KeyboardState::Locked && awaitingHost;
     const bool waitChanged = m_awaitingHost != waiting;
