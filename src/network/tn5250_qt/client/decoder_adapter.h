@@ -35,6 +35,11 @@ class DecoderAdapter : public QObject {
     explicit DecoderAdapter(QObject *parent = nullptr);
 
     void parseData(const QByteArray &data);
+    void pauseInput();
+    void resumeInput();
+    void discardPausedInput();
+    void abortPausedInput();
+    bool inputOverflowed() const { return m_pauseOverflowed; }
     void reset();
     ParserState state() const { return m_decoder.state(); }
 
@@ -67,11 +72,18 @@ class DecoderAdapter : public QObject {
     // responsibility (TN5250CommandHandler).
     void strpccmdRequested(bool noWait, const QByteArray &commandBytes);
     void parseError(const QString &error);
+    void pausedInputOverflow();
 
   private:
+    void drainInput();
+    bool rejectPausedInput(qsizetype additionalBytes);
+
     Decoder m_decoder;
     QQueue<QByteArray> m_pendingData;
     bool m_parsing = false;
+    bool m_inputPaused = false;
+    bool m_pauseOverflowed = false;
+    qsizetype m_pendingBytes = 0;
 };
 
 } // namespace tn5250::client

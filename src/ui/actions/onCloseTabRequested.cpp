@@ -29,6 +29,8 @@ void MainWindow::onCloseTabRequested(int index) {
     if (s->closing)
         return;
     s->closing = true;
+    if (s->commandHandler)
+        s->commandHandler->cancelPcCommand();
     if (auto *printer = qobject_cast<ui::widgets::PrinterSessionWidget *>(s->container))
         printer->stop();
     // Notify MCP registry if this is an MCP-controlled session being closed by the user

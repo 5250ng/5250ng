@@ -167,6 +167,11 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
         }
     }
 
+    if (m_hostInputPaused) {
+        event->accept();
+        return;
+    }
+
     const auto mods = chord.modifiers;
     auto mapped = core::KeyboardMapping::instance().lookup(chord);
     // Qt also calls Shift+Insert Paste on some platforms. Honor the 5250 Dup
@@ -284,7 +289,7 @@ void Q5250ScreenWidget::keyReleaseEvent(QKeyEvent *event) {
 
 bool Q5250ScreenWidget::acceptsInput(core::MappedAction action) const {
     using core::MappedAction;
-    if (m_readOnly && !m_mcpInjecting)
+    if (m_hostInputPaused || (m_readOnly && !m_mcpInjecting))
         return false;
     // History view shows a past screen; input would act on the live one
     if (isViewingHistory() && !m_mcpInjecting)
@@ -304,7 +309,8 @@ bool Q5250ScreenWidget::acceptsInput(core::MappedAction action) const {
 
 void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
     using core::MappedAction;
-    if ((m_gddmGraphicsMode || m_keyboardState == KeyboardState::ErrorLocked) && !acceptsInput(action))
+    if (m_hostInputPaused ||
+        ((m_gddmGraphicsMode || m_keyboardState == KeyboardState::ErrorLocked) && !acceptsInput(action)))
         return;
     if (action != MappedAction::HexInput)
         m_hexDigitsRemaining = 0;
@@ -804,7 +810,7 @@ void Q5250ScreenWidget::raiseOperatorError(OperatorError error) {
 }
 
 void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID, bool recordText) {
-    if (data.isEmpty() || !m_screenBuffer) {
+    if (m_hostInputPaused || data.isEmpty() || !m_screenBuffer) {
         return;
     }
 
@@ -1225,7 +1231,7 @@ void Q5250ScreenWidget::moveCursorDown() {
 // AID and is rejected for keyboard input (CPF5257).
 void Q5250ScreenWidget::sendAutoEnter() {
     constexpr uint8_t enter = 0xF1;
-    if (!checkMandatoryEnter(enter))
+    if (m_hostInputPaused || !checkMandatoryEnter(enter))
         return;
     emit inputReady(buildAIDResponse(enter));
     setKeyboardState(KeyboardState::Locked, true);

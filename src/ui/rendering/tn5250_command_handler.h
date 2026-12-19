@@ -28,6 +28,7 @@
 #include <QByteArray>
 #include <QObject>
 #include <QPointer>
+#include <QQueue>
 #include <QString>
 #include <cstdint>
 #include <functional>
@@ -123,11 +124,18 @@ class TN5250CommandHandler : public QObject {
     void setUnattended(bool unattended) { m_unattended = unattended; }
     void setReplayMode(const QSize &geometryOverride);
     void resetStreamState();
+    void cancelPcCommand();
 
   private:
     void applyCC1(uint8_t cc1);
     void onAidResponseSent();
     void cancelPendingRead();
+    void runPcCommand(bool noWait, const QByteArray &commandBytes);
+    void advancePcCommands();
+    void sendToHost(const QByteArray &data);
+    void sendGds(uint8_t flagsHi, uint8_t opcode, const QByteArray &data);
+    void dispatchHostReply(std::function<void()> reply, qsizetype replyBytes);
+    void deferHostAction(std::function<void()> dispatch, qsizetype replyBytes = 0);
 
     ui::widgets::Q5250ScreenWidget *m_displayWidget = nullptr;
     std::unique_ptr<TN5250StreamRenderer> m_renderer;
@@ -145,7 +153,17 @@ class TN5250CommandHandler : public QObject {
     };
     std::optional<ReadControls> m_pendingReadControls;
     QMetaObject::Connection m_aidResponseConnection;
+    QPointer<tn5250::client::DecoderAdapter> m_decoder;
     core::CommandRunner *m_commandRunner = nullptr;
+    struct DeferredHostAction {
+        std::function<void()> dispatch;
+        qsizetype replyBytes;
+    };
+    QQueue<DeferredHostAction> m_deferredHostActions;
+    qsizetype m_deferredReplyBytes = 0;
+    bool m_deferredReplyOverflowed = false;
+    quint64 m_pcCommandGeneration = 0;
+    bool m_pcCommandPending = false;
     core::CodePage::ID m_codePageId = core::CodePage::ID::CP037;
     QString m_hostname;
     QPointer<QWidget> m_dialogParent;

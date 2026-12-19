@@ -113,8 +113,50 @@ void TN5250CommandHandler::setSendGDSCallback(SendGDSFn fn) {
     m_sendGDS = std::move(fn);
 }
 
+void TN5250CommandHandler::deferHostAction(std::function<void()> dispatch, qsizetype replyBytes) {
+    constexpr qsizetype maxDeferredActions = 4096;
+    constexpr qsizetype maxDeferredReplyBytes = 4 * 1024 * 1024;
+    if (m_deferredReplyOverflowed)
+        return;
+    if (m_deferredHostActions.size() >= maxDeferredActions ||
+        m_deferredReplyBytes > maxDeferredReplyBytes - replyBytes) {
+        m_deferredReplyOverflowed = true;
+        m_deferredHostActions.clear();
+        m_deferredReplyBytes = 0;
+        if (m_decoder)
+            m_decoder->abortPausedInput();
+        return;
+    }
+    m_deferredReplyBytes += replyBytes;
+    m_deferredHostActions.enqueue({std::move(dispatch), replyBytes});
+}
+
+void TN5250CommandHandler::dispatchHostReply(std::function<void()> reply, qsizetype replyBytes) {
+    if (!m_pcCommandPending) {
+        reply();
+        return;
+    }
+    // A reply from the rest of the same GDS record follows the WAIT's ENTER.
+    deferHostAction([this, reply = std::move(reply)] {
+        const QPointer<TN5250CommandHandler> self(this);
+        const auto generation = m_pcCommandGeneration;
+        reply();
+        if (self && generation == m_pcCommandGeneration)
+            advancePcCommands();
+    }, replyBytes);
+}
+
+void TN5250CommandHandler::sendToHost(const QByteArray &data) {
+    dispatchHostReply([send = m_sendToHost, data] { send(data); }, data.size());
+}
+
+void TN5250CommandHandler::sendGds(uint8_t flagsHi, uint8_t opcode, const QByteArray &data) {
+    dispatchHostReply([send = m_sendGDS, flagsHi, opcode, data] { send(flagsHi, opcode, data); }, data.size());
+}
+
 void TN5250CommandHandler::connectDecoder(tn5250::client::DecoderAdapter *parser) {
     if (!parser) return;
+    m_decoder = parser;
     connect(parser, &tn5250::client::DecoderAdapter::parsingStarted, this, [this] {
         if (m_renderer)
             m_renderer->beginRecord();
@@ -196,7 +238,7 @@ void TN5250CommandHandler::handleTN5250Command(tn5250::client::TN5250Command cmd
 
     case tn5250::client::TN5250Command::READ_MODIFIED_IMMEDIATE_ALT:
         if (m_sendToHost)
-            m_sendToHost(buildFieldResponse(0x00, true, ui::widgets::ScreenBuffer::InboundFieldFormat::ModifiedAlternate));
+            sendToHost(buildFieldResponse(0x00, true, ui::widgets::ScreenBuffer::InboundFieldFormat::ModifiedAlternate));
         break;
 
     case tn5250::client::TN5250Command::ERASE_WRITE:
@@ -214,7 +256,7 @@ void TN5250CommandHandler::handleTN5250Command(tn5250::client::TN5250Command cmd
             QByteArray response = buildFieldResponse(0x00, false);
             if (m_displayWidget && m_displayWidget->screenBuffer())
                 response.append(m_displayWidget->screenBuffer()->getOrderedInputData());
-            m_sendToHost(response);
+            sendToHost(response);
         }
         logger::Logger::instance()->debug("CommandHandler: READ_IMMEDIATE - sent immediate response");
         break;
@@ -310,7 +352,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
             }
             const uint8_t aid = completionAid(graphics.completion);
             if (aid != 0 && m_sendToHost)
-                m_sendToHost(buildFieldResponse(aid, includeModifiedFields));
+                sendToHost(buildFieldResponse(aid, includeModifiedFields));
             if (graphics.screenCopyRequested) {
                 // Order C1. The device would print the composite of both
                 // planes; 5250ng reports it instead. Deliberately no file is
@@ -659,7 +701,7 @@ void TN5250CommandHandler::onSaveScreenRequested() {
     // Restore Screen payload, reproduces the current screen. Without this
     // response the host never unlocks the keyboard.
     QByteArray payload = buildSaveScreenResponse();
-    m_sendGDS(0x00, tn5250::protocol::GDS_OPCODE_SAVE_SCREEN, payload);
+    sendGds(0x00, tn5250::protocol::GDS_OPCODE_SAVE_SCREEN, payload);
     LOG_DEBUG(QString("CommandHandler: Save Screen response sent (%1 bytes)").arg(payload.size()));
 }
 
@@ -871,6 +913,7 @@ void TN5250CommandHandler::setReplayMode(const QSize &geometryOverride) {
 }
 
 void TN5250CommandHandler::resetStreamState() {
+    cancelPcCommand();
     m_gddmDecoder = Gddm5292Decoder();
     if (m_displayWidget)
         m_displayWidget->setGddmGraphicsMode(false);
@@ -902,7 +945,7 @@ void TN5250CommandHandler::onCancelInviteReceived() {
     // Lock keyboard and echo Cancel Invite back to host
     m_displayWidget->setKeyboardState(ui::widgets::KeyboardState::Locked);
     if (m_sendGDS) {
-        m_sendGDS(0x00, tn5250::protocol::GDS_OPCODE_CANCEL_INVITE, QByteArray());
+        sendGds(0x00, tn5250::protocol::GDS_OPCODE_CANCEL_INVITE, QByteArray());
     }
     LOG_DEBUG("CommandHandler: Cancel Invite received - keyboard locked, echoed back");
 }
@@ -927,7 +970,7 @@ void TN5250CommandHandler::sendNegResponse(uint8_t category, uint8_t modifier,
     payload.append(static_cast<char>(modifier));
     payload.append(static_cast<char>(uByte1));
     payload.append(static_cast<char>(uByte2));
-    m_sendGDS(tn5250::protocol::GDS_FLAG_ERR, 0x00, payload);
+    sendGds(tn5250::protocol::GDS_FLAG_ERR, 0x00, payload);
     LOG_DEBUG(QString("CommandHandler: Sent negative response: cat=0x%1 mod=0x%2")
         .arg(category, 2, 16, QChar('0')).arg(modifier, 2, 16, QChar('0')));
 }
@@ -936,7 +979,7 @@ void TN5250CommandHandler::onReadScreenRequested(bool includeExtendedAttributes)
     if (!m_sendToHost) return;
     const QByteArray response = includeExtendedAttributes ? buildReadScreenWithExtendedAttributesResponse()
                                                           : buildReadScreenResponse(false);
-    m_sendToHost(response);
+    sendToHost(response);
     LOG_DEBUG(QString("CommandHandler: Read Screen response sent (%1 bytes, extended attrs=%2)")
         .arg(response.size()).arg(includeExtendedAttributes));
 }
@@ -1000,7 +1043,7 @@ void TN5250CommandHandler::onWriteStructuredFieldReceived(const QByteArray &data
             if (m_sendGDS) {
                 // Query response uses GDS opcode 0x00 (NOP), not PUT_GET.
                 // Payload = cursor(0,0) + WSF AID (0x88) + structured field data.
-                m_sendGDS(0x00, 0x00, buildQueryResponse());
+                sendGds(0x00, 0x00, buildQueryResponse());
             }
             return;
         }
@@ -1009,18 +1052,61 @@ void TN5250CommandHandler::onWriteStructuredFieldReceived(const QByteArray &data
         .arg(data.size()));
 }
 
-void TN5250CommandHandler::onStrpccmdRequested(bool noWait,
-                                               const QByteArray &commandBytes) {
-    // Always send ENTER AID at the end so the host CL program continues
-    // regardless of whether we ran the command. Leaving the keyboard locked is
-    // worse than refusing the command — the user can still recover.
-    auto sendEnterAndReturn = [this]() {
-        if (m_sendToHost) {
-            // 0xF1 = AID_ENTER per SA21-9247-6 page 2-2. Sending ENTER unconditionally on
-            // STRPCCMD ensures the host CL program continues even when we
-            // refuse or fail to run the command.
-            m_sendToHost(buildFieldResponse(0xF1));
+void TN5250CommandHandler::onStrpccmdRequested(bool noWait, const QByteArray &commandBytes) {
+    if (m_pcCommandPending) {
+        deferHostAction([this, noWait, commandBytes] {
+            runPcCommand(noWait, commandBytes);
+        });
+        return;
+    }
+    m_pcCommandPending = true;
+    runPcCommand(noWait, commandBytes);
+}
+
+void TN5250CommandHandler::cancelPcCommand() {
+    ++m_pcCommandGeneration;
+    m_pcCommandPending = false;
+    m_deferredHostActions.clear();
+    m_deferredReplyBytes = 0;
+    m_deferredReplyOverflowed = false;
+    if (m_commandRunner)
+        m_commandRunner->cancelWait();
+    if (m_decoder)
+        m_decoder->discardPausedInput();
+    if (m_displayWidget)
+        m_displayWidget->setHostInputPaused(false);
+}
+
+void TN5250CommandHandler::advancePcCommands() {
+    if (m_deferredHostActions.isEmpty()) {
+        m_pcCommandPending = false;
+        if (m_displayWidget)
+            m_displayWidget->setHostInputPaused(false);
+        if (m_decoder)
+            m_decoder->resumeInput();
+        return;
+    }
+    QMetaObject::invokeMethod(this, [this, generation = m_pcCommandGeneration] {
+        if (generation == m_pcCommandGeneration && !m_deferredHostActions.isEmpty() &&
+            (!m_decoder || !m_decoder->inputOverflowed())) {
+            const auto next = m_deferredHostActions.dequeue();
+            m_deferredReplyBytes -= next.replyBytes;
+            next.dispatch();
         }
+    }, Qt::QueuedConnection);
+}
+
+void TN5250CommandHandler::runPcCommand(bool noWait, const QByteArray &commandBytes) {
+    // ENTER lets the host CL program continue even if the command is refused.
+    const auto sendEnterAndReturn = [self = QPointer<TN5250CommandHandler>(this),
+                                     generation = m_pcCommandGeneration](const QByteArray &reply = {}) {
+        if (!self || generation != self->m_pcCommandGeneration || self->m_deferredReplyOverflowed ||
+            (self->m_decoder && self->m_decoder->inputOverflowed()))
+            return;
+        if (self->m_sendToHost)
+            self->m_sendToHost(reply.isEmpty() ? self->buildFieldResponse(0xF1) : reply);
+        if (self && generation == self->m_pcCommandGeneration)
+            self->advancePcCommands();
     };
 
     // Apply the session's configured codepage to the raw EBCDIC bytes the
@@ -1090,10 +1176,22 @@ void TN5250CommandHandler::onStrpccmdRequested(bool noWait,
             // the runner falls through directly to execute.
             m_commandRunner->setConfirmCallback(nullptr);
         }
-        m_commandRunner->run(command,
-                             noWait ? core::CommandRunner::Mode::NoWait
-                                    : core::CommandRunner::Mode::Wait);
-        break;
+        // A WAIT request holds subsequent input for this terminal until
+        // its acknowledgement is sent. Keep the reply from this record,
+        // whose remaining display orders may still be applied.
+        const QByteArray reply = noWait ? QByteArray() : buildFieldResponse(0xF1);
+        if (!noWait) {
+            if (m_decoder)
+                m_decoder->pauseInput();
+            if (m_displayWidget)
+                m_displayWidget->setHostInputPaused(true);
+        }
+        m_commandRunner->run(command, noWait ? core::CommandRunner::Mode::NoWait
+                                             : core::CommandRunner::Mode::Wait,
+                             [sendEnterAndReturn, reply](core::CommandRunner::Result) {
+                                 sendEnterAndReturn(reply);
+                             });
+        return;
     }
     }
 
