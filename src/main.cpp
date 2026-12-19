@@ -311,7 +311,12 @@ int main(int argc, char *argv[]) {
         if (doc.isNull() || !doc.isObject()) {
             return commandLineError(QString("Invalid JSON in session file: %1").arg(filePath));
         }
-        if (!autoConnectConfig.fromJson(doc.object())) {
+        const QJsonObject profile = doc.object();
+        const QJsonValue tlsOption = profile.value("useTLS");
+        if (!tlsOption.isUndefined() && !tlsOption.isBool()) {
+            return commandLineError(QString("useTLS must be a boolean in session file: %1").arg(filePath));
+        }
+        if (!autoConnectConfig.fromJson(profile)) {
             return commandLineError(QString("Invalid session configuration in: %1").arg(filePath));
         }
         autoConnect = true;
