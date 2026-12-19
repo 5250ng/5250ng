@@ -831,6 +831,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 session->connectionStatus->setState(state);
                 if (state == State::Connecting || state == State::Disconnected || state == State::Error) {
                     ++session->connectionGeneration;
+                    if (session->commandHandler)
+                        session->commandHandler->cancelPendingRead();
                     session->hostAvailable = false;
                     session->confirmedSystemName = false;
                     session->systemNameLabel->clear();

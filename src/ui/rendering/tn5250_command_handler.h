@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace ui::rendering {
 
@@ -122,8 +123,12 @@ class TN5250CommandHandler : public QObject {
     void setUnattended(bool unattended) { m_unattended = unattended; }
     void setReplayMode(const QSize &geometryOverride);
     void resetReplayState();
+    void cancelPendingRead();
 
   private:
+    void applyCC1(uint8_t cc1);
+    void onAidResponseSent();
+
     ui::widgets::Q5250ScreenWidget *m_displayWidget = nullptr;
     std::unique_ptr<TN5250StreamRenderer> m_renderer;
     Gddm5292Decoder m_gddmDecoder;
@@ -134,7 +139,12 @@ class TN5250CommandHandler : public QObject {
     // that CC2 belongs before it and must not unlock the keyboard again
     bool m_errorCodeAfterCC2 = false;
     bool m_errorCodeSetCursor = false; // its data held an Insert Cursor
-    uint8_t m_readType = 0; // 0x52=READ_MDT, 0x42=READ_INPUT
+    struct ReadControls {
+        uint8_t cc1;
+        uint8_t cc2;
+    };
+    std::optional<ReadControls> m_pendingReadControls;
+    QMetaObject::Connection m_aidResponseConnection;
     core::CommandRunner *m_commandRunner = nullptr;
     core::CodePage::ID m_codePageId = core::CodePage::ID::CP037;
     QString m_hostname;

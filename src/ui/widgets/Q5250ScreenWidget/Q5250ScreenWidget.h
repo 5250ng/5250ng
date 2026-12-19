@@ -315,6 +315,8 @@ class Q5250ScreenWidget : public QWidget {
   signals:
     void screenSizeChanged(int rows, int cols);
     void inputReady(const QByteArray &data);
+    // Emitted after the AID response and the widget's local keyboard changes.
+    void aidResponseSent();
     void operatorHelpRequested(const QByteArray &packedErrorCode);
     void testRequestRequested();
     void attentionRequested();
