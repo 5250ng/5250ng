@@ -26,6 +26,9 @@
 
 namespace core {
 
+// Normalize one row for display and text search.
+QString printableScreenRow(QString row);
+
 struct ScreenSnapshot {
     QDateTime timestamp;
     QByteArray cellData;   // Screen text as UTF-8, one character per cell

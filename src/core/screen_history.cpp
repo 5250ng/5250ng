@@ -18,6 +18,16 @@
 
 namespace core {
 
+QString printableScreenRow(QString row) {
+    for (QChar &character : row) {
+        if (!character.isPrint())
+            character = QLatin1Char(' ');
+    }
+    while (row.endsWith(QLatin1Char(' ')))
+        row.chop(1);
+    return row;
+}
+
 ScreenHistory::ScreenHistory(int maxDepth) : m_maxDepth(maxDepth) {
     m_history.reserve(maxDepth);
 }
@@ -58,9 +68,15 @@ const ScreenSnapshot *ScreenHistory::findByReference(qint64 reference) const {
 QVector<int> ScreenHistory::search(const QString &text) const {
     QVector<int> results;
     for (int i = 0; i < m_history.size(); ++i) {
-        QString screenText = QString::fromUtf8(m_history[i].cellData);
-        if (screenText.contains(text, Qt::CaseInsensitive))
-            results.append(i);
+        const ScreenSnapshot &screen = m_history.at(i);
+        const QString cells = QString::fromUtf8(screen.cellData);
+        for (int row = 0; row < screen.rows; ++row) {
+            const QString line = printableScreenRow(cells.mid(row * screen.cols, screen.cols));
+            if (line.contains(text, Qt::CaseInsensitive)) {
+                results.append(i);
+                break;
+            }
+        }
     }
     return results;
 }
