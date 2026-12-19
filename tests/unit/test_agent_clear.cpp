@@ -30,6 +30,7 @@
 #include <QJsonDocument>
 #include <QShortcut>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
@@ -1546,6 +1547,14 @@ class TestAgentClear : public QObject {
         auto *transcript = panel.findChild<QTextBrowser *>();
         QVERIFY(transcript);
         auto *viewport = transcript->viewport();
+        // QWidget's QTest mouseMove may warp the global cursor, which
+        // Wayland does not permit. Deliver movement to the viewport itself.
+        const auto moveMouse = [viewport](const QPoint &position, Qt::MouseButtons buttons = Qt::NoButton,
+                                          Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            QMouseEvent move(QEvent::MouseMove, position, viewport->mapToGlobal(position),
+                             Qt::NoButton, buttons, modifiers);
+            QApplication::sendEvent(viewport, &move);
+        };
         auto *document = transcript->document();
         panel.appendAssistantMessage(QStringLiteral("Before the tool call.\n\n").repeated(15));
         emit provider.toolCallReceived({"size", agent::kToolReadScreen, "{}", {}});
@@ -1557,7 +1566,7 @@ class TestAgentClear : public QObject {
         const QPoint blank(viewport->width() / 2, caption.center().y() - 9);
         QVERIFY(viewport->rect().contains(blank));
         QVERIFY(transcript->anchorAt(blank).isEmpty());
-        QTest::mouseMove(viewport, blank);
+        moveMouse(blank);
         QCOMPARE(viewport->cursor().shape(), Qt::PointingHandCursor);
         QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, blank);
         QCOMPARE(transcript->cursorRect(header()).top(), caption.top());
@@ -1568,7 +1577,7 @@ class TestAgentClear : public QObject {
         const auto copyBounds = transcript->cursorRect(copy);
         const QPoint copyIcon = copyBounds.center() - QPoint(8, 0);
         QVERIFY(transcript->anchorAt(copyIcon).startsWith("agent-copy:"));
-        QTest::mouseMove(viewport, copyIcon);
+        moveMouse(copyIcon);
         QCOMPARE(viewport->cursor().shape(), Qt::PointingHandCursor);
         const QPoint spot = copyBounds.topLeft() + QPoint(-19, -2);
         QVERIFY(transcript->anchorAt(spot).isEmpty());
@@ -1583,7 +1592,7 @@ class TestAgentClear : public QObject {
 
         const auto output = document->find("no screen content available");
         const QPoint body = transcript->cursorRect(output).center() - QPoint(14, 0);
-        QTest::mouseMove(viewport, body);
+        moveMouse(body);
         QCOMPARE(viewport->cursor().shape(), Qt::IBeamCursor);
         QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, body);
         QVERIFY(document->toPlainText().contains("(no screen content available)"));
@@ -1594,15 +1603,15 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript->anchorAt(toggleIcon).startsWith("toggle:"));
         for (const auto modifiers : {Qt::NoModifier, Qt::ShiftModifier}) {
             QTest::mousePress(viewport, Qt::LeftButton, modifiers, toggleIcon);
-            QTest::mouseMove(viewport, toggleIcon + QPoint(0, QApplication::startDragDistance() + 2));
-            QTest::mouseMove(viewport, toggleIcon);
+            moveMouse(toggleIcon + QPoint(0, QApplication::startDragDistance() + 2), Qt::LeftButton, modifiers);
+            moveMouse(toggleIcon, Qt::LeftButton, modifiers);
             QTest::mouseRelease(viewport, Qt::LeftButton, modifiers, toggleIcon);
             QVERIFY(document->toPlainText().contains("(no screen content available)"));
         }
 
         const QPoint icon = transcript->cursorRect(header()).center() - QPoint(8, 0);
         QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, icon);
-        QTest::mouseMove(viewport, body);
+        moveMouse(body, Qt::LeftButton);
         QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, body);
         QVERIFY(document->toPlainText().contains("(no screen content available)"));
         QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, icon);
