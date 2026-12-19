@@ -439,6 +439,10 @@ void Q5250ScreenWidget::activateMenuOption(const QString &number) {
     if (!(m_hasICAddress && inputField(m_icRow, m_icCol, &field)) &&
         !inputField(cursor.y(), cursor.x(), &field))
         return;
+    if (field.shiftType == 6) {
+        raiseOperatorError(OperatorError::InputOutputField);
+        return;
+    }
 
     // Replace the whole field's content with the option, then send it
     moveCursor(field.startRow, field.startCol);
@@ -742,6 +746,7 @@ QString Q5250ScreenWidget::operatorErrorDescription() const {
     if (m_operatorErrorCode == 0)
         return {};
     switch (static_cast<OperatorError>(m_operatorErrorCode)) {
+    case OperatorError::InputOutputField:      return tr("this field accepts data from an input device only");
     case OperatorError::Protected:             return tr("cursor in protected area of display");
     case OperatorError::MandatoryEnter:        return tr("a mandatory input field is empty");
     case OperatorError::AlphabeticOnly:        return tr("digits are invalid in the alphabetic field");
@@ -870,6 +875,10 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
         // Hex entry is limited to alpha, numeric, and Katakana shift fields.
         if (enteringHex && field.shiftType != 0 && field.shiftType != 2 && field.shiftType != 4) {
             raiseOperatorError(OperatorError::InvalidHex);
+            return;
+        }
+        if (field.shiftType == 6) {
+            raiseOperatorError(OperatorError::InputOutputField);
             return;
         }
         if (field.fieldExitReq && cursor == m_pendingFieldExit) {
@@ -1640,6 +1649,10 @@ void Q5250ScreenWidget::handleDup() {
         return;
     }
     const ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
+    if (field.shiftType == 6) {
+        raiseOperatorError(OperatorError::InputOutputField);
+        return;
+    }
     if ((field.ffw1 & 0x10) == 0) {
         raiseOperatorError(OperatorError::DupDisallowed);
         return;

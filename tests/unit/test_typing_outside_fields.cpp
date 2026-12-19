@@ -114,6 +114,33 @@ class TestTypingOutsideFields : public QObject {
         QCOMPARE(buf->character(3, 12), uint8_t(0xF3));
     }
 
+    void ioFieldAllowsNavigationButRejectsKeyboardData() {
+        Q5250ScreenWidget widget;
+        auto *screen = widget.screenBuffer();
+        screen->setField(3, 10, 3, false);
+        screen->setFieldFFW(3, 10, 0x56, 0x00); // I/O, with Dup enabled.
+        screen->writeChar(3, 10, 0xC2);
+        widget.moveCursor(3, 10);
+        QTest::keyClick(&widget, Qt::Key_A);
+        QCOMPARE(widget.operatorErrorCode(), 4);
+        QCOMPARE(screen->getFieldData(screen->getField(3, 10)), QByteArray::fromHex("C24040"));
+        QVERIFY(!screen->getField(3, 10).modified);
+
+        widget.dispatchMappedAction(core::MappedAction::Reset);
+        widget.dispatchMappedAction(core::MappedAction::ArrowRight);
+        QCOMPARE(screen->cursorPosition(), QPoint(11, 3));
+        widget.dispatchMappedAction(core::MappedAction::Dup);
+        QCOMPARE(widget.operatorErrorCode(), 4);
+        QCOMPARE(screen->getFieldData(screen->getField(3, 10)), QByteArray::fromHex("C24040"));
+        QVERIFY(!screen->getField(3, 10).modified);
+
+        widget.dispatchMappedAction(core::MappedAction::Reset);
+        widget.activateMenuOption(QStringLiteral("1"));
+        QCOMPARE(widget.operatorErrorCode(), 4);
+        QCOMPARE(screen->getFieldData(screen->getField(3, 10)), QByteArray::fromHex("C24040"));
+        QVERIFY(!screen->getField(3, 10).modified);
+    }
+
     void digitsOnlyReportsItsOperatorCode() {
         Q5250ScreenWidget widget;
         auto *buf = widget.screenBuffer();
