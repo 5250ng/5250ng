@@ -177,6 +177,17 @@ if not defined OPENSSL_ROOT_DIR (
 :openssl_found
 
 :: ----------------------------------------------------------------
+:: Clean build directory if requested
+:: ----------------------------------------------------------------
+if %CLEAN_BUILD%==1 (
+    echo [INFO] Cleaning build directory...
+    if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%"
+)
+
+:: Create build directory
+if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
+
+:: ----------------------------------------------------------------
 :: For MinGW builds with MSVC-compiled OpenSSL, generate import libs
 :: ----------------------------------------------------------------
 set "OPENSSL_MINGW_DIR="
@@ -215,17 +226,6 @@ if %IS_MINGW%==1 if defined OPENSSL_ROOT_DIR (
         )
     )
 )
-
-:: ----------------------------------------------------------------
-:: Clean build directory if requested
-:: ----------------------------------------------------------------
-if %CLEAN_BUILD%==1 (
-    echo [INFO] Cleaning build directory...
-    if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%"
-)
-
-:: Create build directory
-if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
 
 :: ----------------------------------------------------------------
 :: Configure with CMake
