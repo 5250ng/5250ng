@@ -537,17 +537,8 @@ void MainWindow::onImportScript() {
         QString(), "5250Script files (*.5250script);;All files (*)");
     if (filePath.isEmpty()) return;
 
-    const QFileInfo source(filePath);
-    const QString base = core::MacroRecorder::sanitizeFileName(
-        source.completeBaseName().isEmpty() ? source.fileName() : source.completeBaseName());
-    QDir dir(scriptsDir());
-    QString destPath = dir.filePath(base + ".5250script");
-    int suffix = 1;
-    while (QFile::exists(destPath)) {
-        destPath = dir.filePath(base + "_" + QString::number(suffix++) + ".5250script");
-    }
-
-    if (QFile::copy(filePath, destPath)) {
+    const QString destPath = core::importLibraryScript(filePath);
+    if (!destPath.isEmpty()) {
         qt_ui_style::StyledMessageBox::information(this, "Import Script",
             QString("Script '%1' imported.").arg(QFileInfo(destPath).completeBaseName()));
     } else {

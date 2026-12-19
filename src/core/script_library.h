@@ -30,6 +30,10 @@ QFileInfoList listLibraryScripts();
 // destination is available to the caller even if the save fails.
 bool saveLibraryScript(const QString &name, const QString &script, QString &path);
 
+// Copy a script into the library under a discoverable filename. Returns the
+// destination path, or an empty string on failure.
+QString importLibraryScript(const QString &sourcePath);
+
 // Create a new script from the starter template in the library folder,
 // picking a free file name derived from `name`. Returns the new file's path,
 // or an empty string if it could not be written.
