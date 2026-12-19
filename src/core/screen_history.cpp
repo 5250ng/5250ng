@@ -19,10 +19,8 @@
 namespace core {
 
 QString printableScreenRow(QString row) {
-    for (QChar &character : row) {
-        if (!character.isPrint())
-            character = QLatin1Char(' ');
-    }
+    for (QChar &character : row)
+        character = printableScreenCharacter(character);
     while (row.endsWith(QLatin1Char(' ')))
         row.chop(1);
     return row;

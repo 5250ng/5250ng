@@ -26,6 +26,10 @@
 
 namespace core {
 
+inline QChar printableScreenCharacter(QChar character) {
+    return character.isPrint() ? character : QLatin1Char(' ');
+}
+
 // Normalize one row for display and text search.
 QString printableScreenRow(QString row);
 
