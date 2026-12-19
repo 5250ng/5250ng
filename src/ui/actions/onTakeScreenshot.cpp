@@ -19,6 +19,7 @@
 #include <QFileDialog>
 #include <QtUiStyle/StyledMessageBox.h>
 #include <QPixmap>
+#include <QSaveFile>
 #include <QWidget>
 
 using namespace core;
@@ -41,7 +42,9 @@ void MainWindow::onTakeScreenshot() {
     if (fileName.isEmpty()) {
         return;
     }
-    if (!pixmap.save(fileName, "PNG")) {
+    QSaveFile file(fileName);
+    if (!file.open(QIODevice::WriteOnly) || !pixmap.save(&file, "PNG")
+        || !file.flush() || !file.commit()) {
         qt_ui_style::StyledMessageBox::warning(this, "Screenshot", "Failed to save screenshot to the selected file.");
     }
 }
