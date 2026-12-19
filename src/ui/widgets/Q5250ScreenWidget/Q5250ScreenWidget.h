@@ -411,6 +411,7 @@ class Q5250ScreenWidget : public QWidget {
     void clearToFieldEnd(const ScreenBuffer::Field &field, int row, int col);
     void writeSign(const ScreenBuffer::Field &field, uint8_t sign);
     enum class OperatorError {
+        InputOutputField = 4,
         Protected = 5,
         MandatoryEnter = 7,
         AlphabeticOnly = 8,
