@@ -505,6 +505,8 @@ MainWindow::~MainWindow() {
             s->thread->wait(2000);
         }
     }
+    qDeleteAll(m_sessions);
+    m_sessions.clear();
 }
 
 /**
