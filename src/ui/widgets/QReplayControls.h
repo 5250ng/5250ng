@@ -48,6 +48,7 @@ class QReplayControls : public QWidget {
     bool m_playing = false;
     bool m_resumeAfterSeek = false;
     double m_speed = 1.0;
+    double m_pausedCaptureDelayMs = 0;
     QPushButton *m_play;
     QPushButton *m_step;
     QSlider *m_slider;

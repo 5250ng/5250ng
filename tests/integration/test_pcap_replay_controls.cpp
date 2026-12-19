@@ -95,6 +95,25 @@ class TestPcapReplayControls : public QObject {
         QVERIFY2(fourthDelay >= 0 && fourthDelay < 400, qPrintable(QString::number(fourthDelay)));
     }
 
+    void pausePreservesTimeUntilTheNextRecord() {
+        ui::widgets::QReplayControls replay;
+        core::pcap::ReplaySession capture;
+        capture.records = {{1000000, "first"}, {2000000, "second"}};
+        QSignalSpy records(&replay, &ui::widgets::QReplayControls::recordReady);
+        auto *play = replay.findChild<QPushButton *>("replayPlay");
+        QVERIFY(play);
+
+        replay.loadCapture(capture);
+        QTRY_COMPARE(records.size(), 1);
+        play->click();
+        QTest::qWait(200);
+        QCOMPARE(records.size(), 1);
+        play->click();
+        QTest::qWait(200);
+        QCOMPARE(records.size(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(records.size(), 2, 2000);
+    }
+
     void controlsReconstructSelectedPositionAndLeaveLiveTabUntouched() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
