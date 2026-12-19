@@ -352,8 +352,10 @@ if %CREATE_PACKAGE%==1 (
     if defined QT_ROOT (
         echo [INFO] Running windeployqt...
         "!QT_ROOT!\bin\windeployqt.exe" --release "!DEPLOY_DIR!\5250ng.exe"
-        if !errorlevel! neq 0 (
-            echo [WARNING] windeployqt failed - Qt DLLs may be missing
+        set "DEPLOY_RESULT=!errorlevel!"
+        if not "!DEPLOY_RESULT!"=="0" (
+            echo [ERROR] windeployqt failed with exit code !DEPLOY_RESULT!
+            exit /b !DEPLOY_RESULT!
         )
     ) else (
         echo [WARNING] QT_ROOT not set - skipping windeployqt
