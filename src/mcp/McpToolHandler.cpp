@@ -979,7 +979,7 @@ QJsonObject McpToolHandler::handleScreenshot(const QJsonObject &args) {
         return makeResult(QString("Could not save screenshot '%1': %2").arg(path, file.errorString()), true);
     if (!image.save(&file, "PNG"))
         return makeResult(QString("Could not encode screenshot '%1': %2").arg(path, file.errorString()), true);
-    if (!file.commit())
+    if (!file.flush() || !file.commit())
         return makeResult(QString("Could not save screenshot '%1': %2").arg(path, file.errorString()), true);
 
     removeEmptyDirectories.dismiss();
