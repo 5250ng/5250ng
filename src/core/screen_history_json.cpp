@@ -194,7 +194,15 @@ bool ScreenHistory::exportJson(const QString &path, const QString &hostname, QSt
         return false;
     }
 
-    const QJsonObject metadata{{"format", kFormat}, {"version", kVersion}, {"hostname", hostname}};
+    QString sourceHostname = hostname;
+    if (!isEmpty() && referenceAt(count() - 1) < m_firstLiveReference) {
+        if (m_nextReference == m_firstLiveReference)
+            sourceHostname = m_importedHostname;
+        else if (m_importedHostname != hostname)
+            sourceHostname.clear();
+    }
+
+    const QJsonObject metadata{{"format", kFormat}, {"version", kVersion}, {"hostname", sourceHostname}};
     QByteArray header = QJsonDocument(metadata).toJson(QJsonDocument::Compact).trimmed();
     header.chop(1); // Continue the root object with the array of snapshots.
     if (!writePart(file, header + ",\"snapshots\":[", error))
@@ -279,6 +287,8 @@ bool ScreenHistory::importJson(const QString &path, QString &error) {
     std::reverse(loaded.begin(), loaded.end());
     m_nextReference += loaded.size();
     m_history.swap(loaded);
+    m_firstLiveReference = m_nextReference;
+    m_importedHostname = root.value("hostname").toString();
     return true;
 }
 

@@ -70,6 +70,9 @@ class ScreenHistory {
   private:
     int m_maxDepth;
     qint64 m_nextReference = 0;
+    // The imported snapshots occupy the older end of the retained history.
+    qint64 m_firstLiveReference = 0;
+    QString m_importedHostname;
     QVector<ScreenSnapshot> m_history;
 };
 
