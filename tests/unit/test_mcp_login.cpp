@@ -45,6 +45,7 @@ class TestMcpLogin : public QObject {
     void testPromptedPasswordIsTypedButNotReturned();
     void testExplicitPasswordSkipsPrompt();
     void testRejectedLoginRemainsOnSignOnScreen();
+    void testRecoveryScreenRequiresADecision();
     void testPromptDialogMasksAndReturnsPassword();
     void testPromptDialogTimesOut();
     void testListSavedSessionsShowsOnlyMcpAllowed();
@@ -241,6 +242,28 @@ void TestMcpLogin::testRejectedLoginRemainsOnSignOnScreen() {
     QVERIFY(!resultText(result).contains(password));
     QVERIFY(!resultText(result).contains("TESTUSER"));
     QVERIFY(m_sentToHost.contains(core::EBCDIC::stringToEBCDIC(password)));
+}
+
+void TestMcpLogin::testRecoveryScreenRequiresADecision() {
+    showSignOnScreen();
+    disconnect(m_widget, &Q5250ScreenWidget::inputReady, this, nullptr);
+    int inputCount = 0;
+    connect(m_widget, &Q5250ScreenWidget::inputReady, this, [this, &inputCount] {
+        ++inputCount;
+        QTimer::singleShot(0, this, [this] {
+            auto *screen = m_widget->screenBuffer();
+            screen->clear();
+            const QString title = QStringLiteral("Attempt to Recover Interactive Job");
+            for (int i = 0; i < title.size(); ++i)
+                screen->writeChar(0, 20 + i, core::EBCDIC::charToEBCDIC(title.at(i)));
+            m_widget->setKeyboardState(KeyboardState::Unlocked);
+        });
+    });
+
+    const auto result = login({{"password", "FIXTUREPW"}});
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY(resultText(result).contains("requires an interactive job recovery decision"));
+    QCOMPARE(inputCount, 1);
 }
 
 void TestMcpLogin::testPromptDialogMasksAndReturnsPassword() {
