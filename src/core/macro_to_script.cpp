@@ -127,6 +127,12 @@ QString macroToScript(const Macro &macro) {
             break;
         }
 
+        case MacroStep::CursorPosition:
+            flushString();
+            lines << QStringLiteral("MOVE CURSOR AT (%1,%2)")
+                .arg(step.cursorPosition.y() + 1).arg(step.cursorPosition.x() + 1);
+            break;
+
         case MacroStep::Delay:
             if (recordTimings) {
                 flushString();

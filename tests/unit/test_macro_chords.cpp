@@ -18,6 +18,8 @@
 #include "core/macro_recorder.h"
 #include "core/macro_to_script.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include <QClipboard>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
@@ -116,6 +118,49 @@ class TestMacroChords : public QObject {
         QCOMPARE(std::count_if(macro.steps.cbegin(), macro.steps.cend(), [](const MacroStep &step) {
             return step.type == MacroStep::SecretInput;
         }), 1);
+    }
+
+    void pasteAndMenuSelectionAreRecordedBeforeSubmission() {
+        Q5250ScreenWidget widget;
+        auto *screen = widget.screenBuffer();
+        screen->setField(2, 10, 8, false);
+        screen->setField(3, 10, 8, false);
+        core::MacroRecorder recorder;
+        connect(&widget, &Q5250ScreenWidget::textInputRecorded, &recorder,
+            [&](const QString &text) { recorder.recordKeyPress(0, Qt::NoModifier, text); });
+        connect(&widget, &Q5250ScreenWidget::logicalKeyRecorded, &recorder,
+            [&](core::MappedAction action) { recorder.recordKeyPress(0, Qt::NoModifier, {}, action); });
+        connect(&widget, &Q5250ScreenWidget::cursorPositionRecorded, &recorder, &core::MacroRecorder::recordCursorPosition);
+        connect(&widget, &Q5250ScreenWidget::aidKeyRecorded, &recorder, &core::MacroRecorder::recordAIDKey);
+        QSignalSpy sent(&widget, &Q5250ScreenWidget::inputReady);
+        auto *clipboard = QApplication::clipboard();
+        const QString previous = clipboard->text();
+        const auto restore = qScopeGuard([&] { clipboard->setText(previous); });
+
+        const auto commands = [](const Macro &macro) {
+            return script(Macro::fromJson(macro.toJson()).steps).filter(
+                QRegularExpression("^(PRESS|TYPE|MOVE CURSOR) "));
+        };
+
+        recorder.startRecording();
+        widget.moveCursor(2, 10);
+        clipboard->setText("PASTED\r\nNEXT");
+        widget.handlePaste();
+        QTest::keyClick(&widget, Qt::Key_Return);
+        QCOMPARE(sent.size(), 1);
+        QCOMPARE(commands(recorder.finishRecording("Paste")), (QStringList{
+            "TYPE \"PASTED\"", "MOVE CURSOR AT NEXT INPUTFIELD", "TYPE \"NEXT\"", "PRESS ENTER"
+        }));
+
+        recorder.startRecording();
+        widget.setICAddress(2, 10);
+        widget.setKeyboardState(KeyboardState::Unlocked);
+        widget.activateMenuOption("10");
+        QCOMPARE(sent.size(), 2);
+        QCOMPARE(screen->getFieldData(screen->getField(2, 10)), QByteArray::fromHex("F1F0000000000000"));
+        QCOMPARE(commands(recorder.finishRecording("Menu selection")), (QStringList{
+            "MOVE CURSOR AT (3,11)", "PRESS ERASEEOF", "TYPE \"10\"", "PRESS ENTER"
+        }));
     }
 
     // Attn and SysReq never reached the recorder

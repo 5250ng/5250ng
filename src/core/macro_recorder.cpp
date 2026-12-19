@@ -46,6 +46,11 @@ QJsonObject MacroStep::toJson() const {
     case SecretInput:
         obj["type"] = "secret-input";
         break;
+    case CursorPosition:
+        obj["type"] = "cursor-position";
+        obj["row"] = cursorPosition.y();
+        obj["column"] = cursorPosition.x();
+        break;
     }
     return obj;
 }
@@ -67,6 +72,9 @@ MacroStep MacroStep::fromJson(const QJsonObject &obj) {
         step.delayMs = obj["ms"].toInt();
     } else if (type == "secret-input") {
         step.type = SecretInput;
+    } else if (type == "cursor-position") {
+        step.type = CursorPosition;
+        step.cursorPosition = QPoint(obj["column"].toInt(), obj["row"].toInt());
     }
     return step;
 }
@@ -185,6 +193,17 @@ void MacroRecorder::recordSecretInput(const QPoint &fieldStart) {
     step.type = MacroStep::SecretInput;
     m_steps.append(step);
     m_lastSecretField = fieldStart;
+}
+
+void MacroRecorder::recordCursorPosition(const QPoint &position) {
+    if (!m_recording)
+        return;
+
+    recordElapsedDelay();
+    MacroStep step;
+    step.type = MacroStep::CursorPosition;
+    step.cursorPosition = position;
+    m_steps.append(step);
 }
 
 void MacroRecorder::recordElapsedDelay() {
