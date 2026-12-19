@@ -80,6 +80,7 @@ class TestWriteErrorCodeLock : public QObject {
         tn5250::client::DecoderAdapter decoder;
         m_handler->connectDecoder(&decoder);
 
+        m_widget->screenBuffer()->markFieldModified(4, 9);
         // The first WTD writes A into the input field. The next WTD has
         // no data and asks to null that field before unlocking the keyboard.
         decoder.parseData(QByteArray::fromHex("001612a0000004000002"
@@ -229,6 +230,7 @@ class TestWriteErrorCodeLock : public QObject {
 
         screen->setField(23, 0, 5, false);
         screen->writeChar(23, 0, 0xC3);
+        screen->markFieldModified(23, 0);
         m_widget->dispatchCharacter('A');
         QCOMPARE(m_widget->operatorErrorCode(), 5);
         m_handler->onControlCharactersReceived(0x80, 0x00);

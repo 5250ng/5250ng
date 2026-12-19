@@ -109,6 +109,32 @@ class TestStartField : public QObject {
         QCOMPARE(screen->getInboundFieldData(field), QByteArray::fromHex("00C10000"));
     }
 
+    void writeDisplayClearsOnlyModifiedFields_data() {
+        QTest::addColumn<int>("cc1");
+        QTest::addColumn<bool>("keepsMdt");
+        QTest::newRow("clear modified") << 0x80 << true;
+        QTest::newRow("clear modified and reset MDT") << 0xC0 << false;
+    }
+
+    void writeDisplayClearsOnlyModifiedFields() {
+        QFETCH(int, cc1);
+        QFETCH(bool, keepsMdt);
+        ui::widgets::Q5250ScreenWidget widget;
+        present(widget, QByteArray::fromHex("1101011D4800200003C11102011D4000200003C2"));
+        tn5250::client::DecoderAdapter decoder;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.connectDecoder(&decoder);
+        QByteArray command = QByteArray::fromHex("04110000");
+        command[2] = static_cast<char>(cc1);
+        decoder.parseData(gdsRecord(tn5250::protocol::GDS_OPCODE_PUT_GET, command));
+        auto *screen = widget.screenBuffer();
+        QCOMPARE(screen->character(0, 1), uint8_t(0x00));
+        QCOMPARE(screen->character(1, 1), uint8_t(0xC2));
+        QCOMPARE(screen->getField(0, 1).modified, keepsMdt);
+        QVERIFY(!screen->getField(1, 1).modified);
+    }
+
     void outputFieldCanPrecedeGraphics() {
         ui::widgets::Q5250ScreenWidget widget;
         const QByteArray outputField = QByteArray::fromHex("1101011D200004");
