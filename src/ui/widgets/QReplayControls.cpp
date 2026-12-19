@@ -101,6 +101,7 @@ void QReplayControls::loadCapture(const core::pcap::ReplaySession &capture) {
 
 void QReplayControls::stop() {
     m_timer.stop();
+    m_pausedCaptureDelayMs = 0;
     m_playing = false;
     m_resumeAfterSeek = false;
     if (m_seekTarget >= 0)
@@ -118,6 +119,7 @@ void QReplayControls::togglePlaying() {
         return;
     if (m_playing) {
         m_playing = false;
+        m_pausedCaptureDelayMs = qMax(0, m_timer.remainingTime()) * m_speed;
         m_timer.stop();
     } else if (m_position == m_records.size()) {
         m_resumeAfterSeek = true;
@@ -125,7 +127,8 @@ void QReplayControls::togglePlaying() {
         return;
     } else {
         m_playing = true;
-        m_timer.start(0);
+        m_timer.start(qRound(m_pausedCaptureDelayMs / m_speed));
+        m_pausedCaptureDelayMs = 0;
     }
     updateControls();
 }
@@ -135,6 +138,7 @@ void QReplayControls::step() {
         return;
     m_playing = false;
     m_timer.stop();
+    m_pausedCaptureDelayMs = 0;
     emitRecord();
     updateControls();
 }
@@ -143,6 +147,7 @@ void QReplayControls::seek(int position) {
     if (m_records.isEmpty() || m_seekTarget >= 0 || position == m_position)
         return;
     m_timer.stop();
+    m_pausedCaptureDelayMs = 0;
     m_playing = false;
     m_position = 0;
     m_latestCaptureTime.reset();
