@@ -52,7 +52,7 @@ TN5250StreamRenderer::TN5250StreamRenderer(ui::widgets::Q5250ScreenWidget *widge
 
 void TN5250StreamRenderer::resetRecordWriteAddress() {
     if (m_recordWriteState)
-        m_recordWriteState.emplace();
+        beginRecord();
 }
 
 void TN5250StreamRenderer::render(const QByteArray &data) {

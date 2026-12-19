@@ -39,7 +39,7 @@ class TN5250StreamRenderer {
      */
     void render(const QByteArray &data);
     void resolveDisplayAttributes();
-    void beginRecord() { m_recordWriteState.emplace(); }
+    void beginRecord() { m_recordWriteState.emplace(WriteState{}); }
     void endRecord() { m_recordWriteState.reset(); }
     void resetRecordWriteAddress();
 
