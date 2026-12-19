@@ -15,6 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "terminal_theme_manager.h"
+#include "core/regular_file.h"
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -200,6 +202,62 @@ QByteArray readImage(const QString &path) {
     const auto bytes = file.readAll();
     return file.error() == QFileDevice::NoError && !QImage::fromData(bytes).isNull()
         ? bytes : QByteArray{};
+}
+
+QString managedImagePath(const QDir &library, const TerminalTheme &theme) {
+    const QFileInfo image(theme.backgroundImagePath);
+    const QFileInfo images(library.absoluteFilePath("images"));
+    if (!image.isFile() || image.isSymLink() || images.isSymLink()
+        || image.absolutePath() != images.absoluteFilePath()
+        || image.suffix() != QStringLiteral("png")) {
+        return {};
+    }
+    const QString path = image.absoluteFilePath();
+    const QString markerPath = path + QStringLiteral(".imported");
+    const QFileInfo markerInfo(markerPath);
+    if (markerInfo.isSymLink())
+        return {};
+    if (!markerInfo.exists()
+        && (image.completeBaseName() != theme.id || theme.backgroundImageData.isEmpty()))
+        return {};
+
+    QFile file(path);
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    if (core::openRegularFileForRead(file) != core::RegularFileOpenResult::Opened || !digest.addData(&file))
+        return {};
+
+    if (markerInfo.exists()) {
+        QFile marker(markerPath);
+        if (core::openRegularFileForRead(marker) == core::RegularFileOpenResult::Opened
+            && marker.read(digest.result().size() + 1) == digest.result())
+            return path;
+        return {};
+    }
+
+    // Existing imports stored both the image and its embedded source. The
+    // exact bytes and ID-derived filename identify those earlier copies.
+    if (QCryptographicHash::hash(theme.backgroundImageData, QCryptographicHash::Sha256) != digest.result())
+        return {};
+
+    // Keep ownership discoverable after deleting the original theme if
+    // another theme references the image without embedding it.
+    if (!writeAtomic(markerPath, digest.result()).isEmpty())
+        return {};
+    return path;
+}
+
+bool usesImageOnDisk(const QDir &library, const QString &imagePath) {
+    for (const QString &name : library.entryList({"*.json", "*.5250theme"}, QDir::Files)) {
+        QFile file(library.filePath(name));
+        if (core::openRegularFileForRead(file) != core::RegularFileOpenResult::Opened)
+            return true;
+        const auto background = QJsonDocument::fromJson(file.readAll())
+                                    .object().value("background").toObject();
+        const QFileInfo image(background.value("imagePath").toString());
+        if (image.canonicalFilePath() == imagePath)
+            return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -405,8 +463,13 @@ QString TerminalThemeManager::uniqueIdLocked(
 
 bool TerminalThemeManager::saveUserTheme(const TerminalTheme &theme) {
     QMutexLocker locker(&m_mutex);
-    if (!saveUserThemeLocked(theme).isEmpty())
+    const QDir library(userThemesDir());
+    if (!library.exists() && !library.mkpath("."))
         return false;
+    QLockFile libraryLock(library.absoluteFilePath(".import.lock"));
+    if (!libraryLock.tryLock() || !saveUserThemeLocked(theme).isEmpty())
+        return false;
+    libraryLock.unlock();
     locker.unlock();
     emit themeRegistered(theme.id);
     return true;
@@ -468,6 +531,12 @@ bool TerminalThemeManager::deleteUserTheme(const QString &id) {
     if (m_themes.value(id).builtin) {
         return false; // Cannot delete builtin themes
     }
+    const QDir library(userThemesDir());
+    QLockFile libraryLock(library.absoluteFilePath(".import.lock"));
+    if (library.exists() && !libraryLock.tryLock())
+        return false;
+    const QString managedImage = managedImagePath(library, m_themes.value(id));
+
     auto paths = m_userThemePaths.find(id);
     if (paths != m_userThemePaths.end()) {
         // More than one supported file can carry the same theme ID.
@@ -483,6 +552,15 @@ bool TerminalThemeManager::deleteUserTheme(const QString &id) {
         m_userThemePaths.erase(paths);
     }
     m_themes.remove(id);
+    if (!managedImage.isEmpty()) {
+        const QString canonical = QFileInfo(managedImage).canonicalFilePath();
+        const bool registered = canonical.isEmpty() || std::any_of(m_themes.cbegin(), m_themes.cend(), [&](const TerminalTheme &other) {
+            return QFileInfo(other.backgroundImagePath).canonicalFilePath() == canonical;
+        });
+        if (!registered && !usesImageOnDisk(library, canonical) && QFile::remove(managedImage))
+            QFile::remove(managedImage + QStringLiteral(".imported"));
+    }
+    libraryLock.unlock();
     locker.unlock();
 
     emit themeRemoved(id);
@@ -635,8 +713,10 @@ ThemeImportResult TerminalThemeManager::saveImportedTheme(const LoadedThemeFile 
     QString extractedPath;
     bool createdImagesDir = false;
     auto removePartial = qScopeGuard([&] {
-        if (!extractedPath.isEmpty())
+        if (!extractedPath.isEmpty()) {
+            QFile::remove(extractedPath + QStringLiteral(".imported"));
             QFile::remove(extractedPath);
+        }
         if (createdImagesDir)
             QDir().rmdir(images.absolutePath());
         libraryLock.unlock();
@@ -658,7 +738,8 @@ ThemeImportResult TerminalThemeManager::saveImportedTheme(const LoadedThemeFile 
     auto imagePath = [&images](const QString &id) { return images.absoluteFilePath(id + ".png"); };
     theme.id = uniqueIdLocked(theme.id, [&](const QString &id) {
         const QFileInfo info(imagePath(id));
-        return idsOnDisk.contains(id) || info.exists() || info.isSymLink();
+        const QFileInfo marker(info.absoluteFilePath() + QStringLiteral(".imported"));
+        return idsOnDisk.contains(id) || info.exists() || info.isSymLink() || marker.exists() || marker.isSymLink();
     });
 
     if (!theme.backgroundImageData.isEmpty()) {
@@ -675,6 +756,10 @@ ThemeImportResult TerminalThemeManager::saveImportedTheme(const LoadedThemeFile 
         if (!error.isEmpty())
             return fail(QStringLiteral("Could not save image '%1': %2").arg(path, error));
         extractedPath = path;
+        const auto digest = QCryptographicHash::hash(theme.backgroundImageData, QCryptographicHash::Sha256);
+        const auto markerError = writeAtomic(path + QStringLiteral(".imported"), digest);
+        if (!markerError.isEmpty())
+            return fail(QStringLiteral("Could not record ownership of '%1': %2").arg(path, markerError));
         theme.backgroundImagePath = path;
     }
 
