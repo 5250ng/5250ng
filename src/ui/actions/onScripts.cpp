@@ -473,7 +473,12 @@ void MainWindow::onDeleteScript(const QString &path) {
         if (answer != qt_ui_style::StyledMessageBox::Yes)
             return;
     }
-    QFile::remove(path);
+    QFile file(path);
+    if (!file.remove()) {
+        qt_ui_style::StyledMessageBox::warning(this, "Delete Script",
+            QString("<p>Could not delete '%1':<br>%2</p>")
+                .arg(fi.fileName().toHtmlEscaped(), file.errorString().toHtmlEscaped()));
+    }
 }
 
 // ---------------------------------------------------------------------------
