@@ -54,7 +54,7 @@ QString ScreenBufferAdapter::readText(int row, int col, int length) const {
         uint8_t ch = buf->displayedCharacter(row, col + i);
         // The session's own page: scripts (MCP wait_for_text, login,
         // run_script) may read a background tab (#481)
-        result += m_widget->codePage().toUnicode(ch);
+        result += core::printableScreenCharacter(m_widget->codePage().toUnicode(ch));
     }
     return result;
 }

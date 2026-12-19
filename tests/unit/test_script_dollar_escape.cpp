@@ -44,6 +44,7 @@ class TestScriptDollarEscape : public QObject {
     void sendKeysKeepsDollar();
     void loginKeepsDollarInPassword();
     void waitForTextMatchesDollarLiterally();
+    void waitForTextMatchesNullScreenCellsAsSpaces();
     void waitForTextTimeoutMessageKeepsDollar();
     void recordedMacroKeepsDollar();
 
@@ -144,6 +145,15 @@ void TestScriptDollarEscape::waitForTextMatchesDollarLiterally() {
     for (int i = 0; i < text.size(); ++i)
         screen->writeChar(10, 2 + i, core::EBCDIC::charToEBCDIC(text[i]));
     const QJsonObject result = call("wait_for_text", {{"text", text}, {"timeout", 1000}});
+    QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
+}
+
+void TestScriptDollarEscape::waitForTextMatchesNullScreenCellsAsSpaces() {
+    auto *screen = m_widget->screenBuffer();
+    screen->writeChar(0, 0, 0xC1); // A
+    screen->writeChar(0, 1, 0x00);
+    screen->writeChar(0, 2, 0xC2); // B
+    const auto result = call("wait_for_text", {{"text", "A B"}, {"timeout", 100}});
     QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
 }
 
