@@ -204,7 +204,10 @@ void TN5250CommandHandler::handleTN5250Command(tn5250::client::TN5250Command cmd
 
     case tn5250::client::TN5250Command::READ_IMMEDIATE:
         if (m_sendToHost) {
-            m_sendToHost(buildFieldResponse(0xF1));
+            QByteArray response = buildFieldResponse(0x00, false);
+            if (m_displayWidget && m_displayWidget->screenBuffer())
+                response.append(m_displayWidget->screenBuffer()->getOrderedInputData());
+            m_sendToHost(response);
         }
         logger::Logger::instance()->debug("CommandHandler: READ_IMMEDIATE - sent immediate response");
         break;
