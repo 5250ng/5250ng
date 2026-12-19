@@ -183,6 +183,30 @@ class TestTypingOutsideFields : public QObject {
         QVERIFY(screen->getField(3, 10).modified);
     }
 
+    void fieldMinusRequiresNumericUnits() {
+        using core::MappedAction;
+        Q5250ScreenWidget widget;
+        auto *screen = widget.screenBuffer();
+        screen->setField(3, 10, 3, false);
+        screen->setFieldFFW(3, 10, 0x43, 0x40);
+        screen->setField(3, 20, 3, false);
+        widget.moveCursor(3, 10);
+        for (const QChar ch : QStringLiteral("12."))
+            widget.dispatchCharacter(ch);
+
+        widget.dispatchMappedAction(MappedAction::FieldMinus);
+        QCOMPARE(widget.operatorErrorCode(), 26);
+        QCOMPARE(screen->cursorPosition(), QPoint(12, 3));
+        QCOMPARE(screen->character(3, 12), uint8_t(0x4B));
+
+        widget.dispatchMappedAction(MappedAction::Reset);
+        widget.dispatchCharacter('3');
+        widget.dispatchMappedAction(MappedAction::FieldMinus);
+        QCOMPARE(widget.operatorErrorCode(), 0);
+        QCOMPARE(screen->cursorPosition(), QPoint(20, 3));
+        QCOMPARE(screen->character(3, 12), uint8_t(0xD3));
+    }
+
     void fieldMarkAndHexUseNormalFieldRules() {
         using core::MappedAction;
         Q5250ScreenWidget widget;
