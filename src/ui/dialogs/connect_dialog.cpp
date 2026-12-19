@@ -33,6 +33,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFrame>
+#include <QJsonDocument>
 #include <QRegularExpressionValidator>
 #include <QSaveFile>
 #include <QSignalBlocker>
@@ -843,16 +844,16 @@ bool ConnectDialog::isSavedSessionName(const QString &name) {
         && name != "Command Line Session" && name != "(New Session)";
 }
 
-bool ConnectDialog::promptSaveSessionAs(QWidget *parent, session::SessionConfig &config) {
+bool ConnectDialog::promptSaveSessionAs(QWidget *parent, session::SessionConfig &config,
+                                        std::optional<QByteArray> profileSnapshot) {
     if (config.hostname().isEmpty()) {
         qt_ui_style::StyledMessageBox::warning(parent, "Save Session",
                                                "Hostname is required to save a session.");
         return false;
     }
 
-    session::SessionManager sessionManager;
     const QString currentName = config.name();
-    const QString suggested = sessionManager.sessionExists(currentName)
+    const QString suggested = session::SessionManager().sessionExists(currentName)
         ? currentName
         : QString("%1:%2").arg(config.hostname()).arg(config.port());
     bool ok = false;
@@ -870,13 +871,26 @@ bool ConnectDialog::promptSaveSessionAs(QWidget *parent, session::SessionConfig 
         return false;
     }
 
-    if (sessionName != currentName && sessionManager.sessionExists(sessionName)) {
-        auto reply = qt_ui_style::StyledMessageBox::question(
-            parent, "Save Session",
-            QString("A session named '%1' already exists. Overwrite it?").arg(sessionName));
-        if (reply != qt_ui_style::StyledMessageBox::Yes) {
-            return false;
+    // The profile library may have changed while the name prompt was open.
+    session::SessionManager sessionManager;
+    QString confirmation;
+    if (sessionManager.sessionExists(sessionName)) {
+        if (sessionName != currentName) {
+            confirmation = QString("A session named '%1' already exists. Overwrite it?").arg(sessionName);
+        } else if (profileSnapshot) {
+            session::SessionConfig saved;
+            if (!sessionManager.loadSession(sessionName, saved)
+                || QJsonDocument(saved.toJson()).toJson(QJsonDocument::Compact) != *profileSnapshot) {
+                confirmation = QString("The saved session '%1' was changed since this tab opened it.\n\n"
+                                       "Replace it with this tab's settings? The other changes will be lost.")
+                    .arg(sessionName);
+            }
         }
+    }
+    if (!confirmation.isEmpty()
+        && qt_ui_style::StyledMessageBox::question(parent, "Save Session", confirmation)
+            != qt_ui_style::StyledMessageBox::Yes) {
+        return false;
     }
 
     session::SessionConfig toSave = config;

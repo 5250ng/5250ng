@@ -98,7 +98,7 @@ void MainWindow::onSaveSessionAs() {
 
     const QPointer<QWidget> origin = s->container;
     session::SessionConfig config = savedConfig(s);
-    if (!ConnectDialog::promptSaveSessionAs(this, config))
+    if (!ConnectDialog::promptSaveSessionAs(this, config, s->profileSnapshot))
         return;
 
     // The profile can be saved after the tab closes. Update the original
