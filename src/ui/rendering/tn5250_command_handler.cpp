@@ -403,6 +403,7 @@ void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2)
     bool resetNonBypassMdt = false;
     bool resetAllMdt = false;
     bool nullNonBypass = false;
+    const bool nullModifiedOnly = cc1Hi == 0x80 || cc1Hi == 0xC0;
 
     switch (cc1Hi) {
     case 0x00: // No lock, no MDT operations
@@ -415,7 +416,7 @@ void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2)
     case 0x60: // Lock + reset all MDT
         resetAllMdt = true;
         break;
-    case 0x80: // Lock + null non-bypass fields
+    case 0x80: // Lock + null non-bypass MDT fields
         nullNonBypass = true;
         break;
     case 0xA0: // Lock + reset non-bypass MDT + null non-bypass fields
@@ -437,7 +438,7 @@ void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2)
     if (nullNonBypass) {
         m_displayWidget->hideOperatorErrorLine();
         for (const auto &field : screen->fields()) {
-            if (!field.protected_field && !field.bypass) {
+            if (!field.protected_field && !field.bypass && (!nullModifiedOnly || field.modified)) {
                 int addr = field.startRow * screen->cols() + field.startCol;
                 for (int j = 0; j < field.length; ++j) {
                     int r = (addr + j) / screen->cols();
