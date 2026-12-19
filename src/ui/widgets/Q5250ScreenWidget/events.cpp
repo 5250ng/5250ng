@@ -1425,20 +1425,19 @@ ScreenBuffer::Field Q5250ScreenWidget::findPreviousField(int startRow, int start
 
 void Q5250ScreenWidget::handleEraseInput() {
     if (!m_screenBuffer) return;
-    LOG_DEBUG(QString("[Q5250Widget] handleEraseInput: clearing all input fields, moving cursor to IC=(%1,%2)")
+    LOG_DEBUG(QString("[Q5250Widget] handleEraseInput: clearing modified input fields, moving cursor to IC=(%1,%2)")
         .arg(m_icRow).arg(m_icCol));
 
-    // Clear all non-protected fields to nulls, reset MDT flags
-    const auto &fields = m_screenBuffer->fields();
-    for (int fi = 0; fi < fields.size(); ++fi) {
-        const auto &field = fields[fi];
-        if (!field.protected_field) {
-            int addr = field.startRow * m_screenBuffer->cols() + field.startCol;
-            for (int j = 0; j < field.length; ++j) {
-                int r = (addr + j) / m_screenBuffer->cols();
-                int c = (addr + j) % m_screenBuffer->cols();
-                m_screenBuffer->writeChar(r, c, 0x00); // Null
-            }
+    // Null modified fields while retaining their MDT flags for the host.
+    const auto fields = m_screenBuffer->fields();
+    for (const auto &field : fields) {
+        if (field.protected_field || !field.modified)
+            continue;
+        const int address = field.startRow * m_screenBuffer->cols() + field.startCol;
+        for (int i = 0; i < field.length; ++i) {
+            const int row = (address + i) / m_screenBuffer->cols();
+            const int col = (address + i) % m_screenBuffer->cols();
+            m_screenBuffer->writeChar(row, col, 0x00);
         }
     }
 

@@ -120,7 +120,7 @@ Local keys are processed by the terminal without a host round-trip.
 | `FIELDMINUS` | Field Minus (numeric fields)      |
 | `FIELDEXIT`  | Exit current field                |
 | `DUP`        | Duplicate key                     |
-| `ERASEINPUT` | Erase all input fields            |
+| `ERASEINPUT` | Erase modified input fields       |
 | `ERASEFIELD` | Erase current field               |
 | `ERASEEOF`   | Erase from cursor to end of field |
 

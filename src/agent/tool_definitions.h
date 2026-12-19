@@ -290,16 +290,15 @@ inline QJsonObject toolSendKeysSchema() {
 }
 
 // ---------------------------------------------------------------------------
-// clear_inputs — clear all input fields on the screen
+// clear_inputs — clear modified input fields on the screen
 // ---------------------------------------------------------------------------
 
 inline const QString kToolClearInputs = QStringLiteral("clear_inputs");
 
 inline const QString kToolClearInputsDescription = QStringLiteral(
-    "Clear all input fields on the current terminal screen. "
-    "Resets every non-protected field to its original empty state, "
-    "clears all Modified Data Tags (MDT), and moves the cursor back "
-    "to the initial cursor position. Equivalent to the Erase Input key.");
+    "Clear modified input fields on the current terminal screen. "
+    "Keeps the Modified Data Tags (MDT) set and returns the cursor to "
+    "the initial input position. Equivalent to the Erase Input key.");
 
 inline QJsonObject toolClearInputsSchema() {
     QJsonObject schema;
