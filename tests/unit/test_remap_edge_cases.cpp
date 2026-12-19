@@ -44,11 +44,13 @@ class TestRemapEdgeCases : public QObject {
         layout->addWidget(other);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
-        // Focus needs an active window, which a platform without a window
-        // manager (xvfb) may not give; the capture itself does not
+        // Some platforms report exposure from qWaitForWindowActive.
+        // Wait for actual activation before checking focus retention.
         window.activateWindow();
-        const bool active = QTest::qWaitForWindowActive(&window, 2000);
+        const bool active = QTest::qWaitFor([&] { return window.isActiveWindow(); }, 2000);
         edit->setFocus();
+        if (active)
+            QTRY_VERIFY(edit->hasFocus());
         QSignalSpy captured(edit, &KeyChordCaptureEdit::chordCaptured);
         QTest::keyClick(edit, Qt::Key_Tab);
         QCOMPARE(captured.count(), 1);
