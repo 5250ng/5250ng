@@ -16,6 +16,7 @@
 
 #include "agent/markdown_converter.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QColor>
 #include <QPainter>
 #include <QTextBlock>
@@ -149,9 +150,13 @@ class TestAgentMarkdown : public QObject {
         QPainter painter(&image);
         rendered.drawContents(&painter);
         painter.end();
+        // Qt can paint table borders outside the frame's horizontal bounds.
+        const QRect frame = rendered.documentLayout()->frameBoundingRect(box).toAlignedRect();
+        const int firstRow = qMax(0, frame.top() - 2);
+        const int lastRow = qMin(image.height() - 1, frame.bottom() + 2);
         int horizontalEdges = 0;
         QList<int> verticalEdges;
-        for (int y = 0; y < image.height(); ++y) {
+        for (int y = firstRow; y <= lastRow; ++y) {
             QList<int> pixels;
             for (int x = 0; x < image.width(); ++x) {
                 if (image.pixelColor(x, y) == border)
