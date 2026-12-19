@@ -304,7 +304,10 @@ MainWindow::MainWindow(QWidget *parent, bool headless)
     setupScriptEditor();
 
     // Custom tab bar style for MCP-controlled tabs (orange background)
-    m_tabWidget->tabBar()->setStyle(new McpTabStyle(m_tabWidget->tabBar()->style()));
+    auto *tabBar = m_tabWidget->tabBar();
+    auto *tabStyle = new McpTabStyle(tabBar->style()->name());
+    tabStyle->setParent(tabBar);
+    tabBar->setStyle(tabStyle);
 
     // Debounced resize logger — fires once 300ms after the last resize event
     m_resizeLogTimer.setSingleShot(true);
