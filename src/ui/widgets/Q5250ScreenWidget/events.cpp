@@ -416,7 +416,7 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
     }
 }
 
-void Q5250ScreenWidget::dispatchCharacter(QChar ch) {
+void Q5250ScreenWidget::dispatchCharacter(QChar ch, bool recordText) {
     if (!m_screenBuffer || !m_encoder) return;
     if (m_readOnly && !m_mcpInjecting) return;
     if (m_keyboardState == KeyboardState::Locked ||
@@ -424,7 +424,7 @@ void Q5250ScreenWidget::dispatchCharacter(QChar ch) {
         return;
     }
     QByteArray encoded = m_encoder->encodeCharacter(ch);
-    if (!encoded.isEmpty()) processEncodedInput(encoded, /*isAID=*/false);
+    if (!encoded.isEmpty()) processEncodedInput(encoded, /*isAID=*/false, recordText);
 }
 
 void Q5250ScreenWidget::activateMenuOption(const QString &number) {
@@ -456,9 +456,11 @@ void Q5250ScreenWidget::activateMenuOption(const QString &number) {
 
     // Replace the whole field's content with the option, then send it
     moveCursor(field.startRow, field.startCol);
+    emit cursorPositionRecorded(QPoint(field.startCol, field.startRow));
+    emit logicalKeyRecorded(core::MappedAction::EraseEOF);
     dispatchMappedAction(core::MappedAction::EraseEOF);
     for (QChar ch : number)
-        dispatchCharacter(ch);
+        dispatchCharacter(ch, /*recordText=*/true);
     if (m_keyboardState == KeyboardState::Unlocked)
         dispatchMappedAction(core::MappedAction::Enter);
 }
@@ -787,7 +789,7 @@ void Q5250ScreenWidget::raiseOperatorError(OperatorError error) {
     updateCursorWidget();
 }
 
-void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) {
+void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID, bool recordText) {
     if (data.isEmpty() || !m_screenBuffer) {
         return;
     }
@@ -982,8 +984,12 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
 
         m_screenBuffer->writeChar(row, col, firstByte);
         m_screenBuffer->markFieldModified(row, col);
-        if (hidden && !fieldMark)
-            emit secretInputRecorded(QPoint(field.startCol, field.startRow));
+        if (!fieldMark) {
+            if (hidden)
+                emit secretInputRecorded(QPoint(field.startCol, field.startRow));
+            else if (recordText)
+                emit textInputRecorded(QString(m_codePage.toUnicode(firstByte)));
+        }
 
         // Field boundary-aware cursor advancement; a signed numeric
         // field is full before its sign position
@@ -1819,8 +1825,10 @@ void Q5250ScreenWidget::handlePaste() {
     // Pasting from outside an input field starts in the next one, rather
     // than losing the characters typing would refuse there
     const QPoint start = m_screenBuffer->cursorPosition();
-    if (m_screenBuffer->isProtected(start.y(), start.x()))
+    if (m_screenBuffer->isProtected(start.y(), start.x())) {
+        emit logicalKeyRecorded(core::MappedAction::Tab);
         moveToNextField();
+    }
 
     // Each character goes through the typing path, so field rules,
     // monocase, insert mode and auto-enter apply. Line breaks and tabs
@@ -1835,12 +1843,13 @@ void Q5250ScreenWidget::handlePaste() {
         if (ch == '\r' && i + 1 < text.size() && text[i + 1] == '\n')
             ++i; // \r\n is one line break
         if (ch == '\n' || ch == '\r' || ch == '\t') {
+            emit logicalKeyRecorded(core::MappedAction::Tab);
             moveToNextField();
             continue;
         }
         if (!ch.isPrint())
             continue;
-        dispatchCharacter(ch);
+        dispatchCharacter(ch, /*recordText=*/true);
     }
     update();
 }

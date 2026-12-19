@@ -275,7 +275,7 @@ class Q5250ScreenWidget : public QWidget {
     void updateScreen();
     // Input processing (integrated)
     void processKeyEvent(QKeyEvent *event);
-    void processEncodedInput(const QByteArray &data, bool isAID = false);
+    void processEncodedInput(const QByteArray &data, bool isAID = false, bool recordText = false);
     void moveToNextField();
     void moveToPreviousField();
     void moveToFieldStart();
@@ -302,7 +302,7 @@ class Q5250ScreenWidget : public QWidget {
 
     // Inject a single character as if typed into the active field (used by
     // the virtual keyboard widget). Respects read-only/keyboard-lock state.
-    void dispatchCharacter(QChar ch);
+    void dispatchCharacter(QChar ch, bool recordText = false);
     // Select a menu option as a clicked menu hotspot does: put `number` in
     // the menu's selection field (the input field where the host placed the
     // cursor, else the one under the cursor), replacing what is there, and
@@ -332,6 +332,8 @@ class Q5250ScreenWidget : public QWidget {
     void keyRecorded(int key, Qt::KeyboardModifiers mods, const QString &text);
     void logicalKeyRecorded(core::MappedAction action);
     void secretInputRecorded(const QPoint &fieldStart);
+    void textInputRecorded(const QString &text);
+    void cursorPositionRecorded(const QPoint &position);
     void aidKeyRecorded(uint8_t aidByte);
     void displayedScreenRecorded(const QString &text, int rows, int cols);
     void sessionKeyUsed(const QString &description);

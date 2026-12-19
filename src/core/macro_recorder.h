@@ -30,13 +30,14 @@
 namespace core {
 
 struct MacroStep {
-    enum Type { KeyPress, AIDKey, Delay, SecretInput };
+    enum Type { KeyPress, AIDKey, Delay, SecretInput, CursorPosition };
     Type type = KeyPress;
     int key = 0;                // Qt::Key
     Qt::KeyboardModifiers mods; // Modifier keys
     QString text;               // Character text for key press
     uint8_t aidByte = 0;       // For AID key steps
     int delayMs = 0;           // For delay steps
+    QPoint cursorPosition;      // Zero-based column and row for recorded movement
     MappedAction logicalAction = MappedAction::None;
 
     QJsonObject toJson() const;
@@ -71,6 +72,7 @@ class MacroRecorder : public QObject {
                         MappedAction logicalAction = MappedAction::None);
     void recordAIDKey(uint8_t aidByte);
     void recordSecretInput(const QPoint &fieldStart);
+    void recordCursorPosition(const QPoint &position);
 
     // Async playback with real delays
     void play(const Macro &macro, int repeatCount = 1);
