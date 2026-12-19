@@ -126,6 +126,25 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertNotEqual(process.returncode, 0)
         self.assertIn("--headless requires --enable-mcp-server", process.stderr)
 
+    def test_session_file_rejects_non_boolean_tls_before_connecting(self):
+        profile = self.directory / "session.json"
+        with socket.socket() as host:
+            host.bind(("127.0.0.1", 0))
+            host.listen()
+            profile.write_text(json.dumps({
+                "hostname": "127.0.0.1", "port": host.getsockname()[1], "useTLS": "true",
+            }))
+            result = subprocess.run(
+                [BINARY, "--headless", "--enable-mcp-server",
+                 "--load-session-from-file", str(profile)],
+                env=self.env, capture_output=True, text=True, timeout=5,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("useTLS must be a boolean", result.stderr)
+            host.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                host.accept()
+
     def test_startup_session_screenshots_and_quit(self):
         listener = socket.socket()
         self.addCleanup(listener.close)
