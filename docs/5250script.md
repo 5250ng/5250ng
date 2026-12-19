@@ -39,10 +39,11 @@ PRESS ENTER # inline comment  # Text after # on any line is ignored
 ```
 TYPE "Hello World"           # Types each character as a keystroke
 TYPE "$SESSION_USERNAME"     # Variables are expanded in the string
+TYPE $SESSION_USERNAME       # Type the value of one variable
 TYPE "$$100"                 # Use $$ for a literal dollar sign
 ```
 
-The argument to `TYPE` must be a double-quoted string. Variables are expanded inside the string.
+`TYPE` accepts a double-quoted string or a single variable. Variables are expanded inside quoted strings.
 
 ### Pressing Keys
 
@@ -65,7 +66,7 @@ AID and local key names also work as standalone commands (e.g., `ENTER` on its o
 
 ##### AID Keys
 
-AID (Attention Identifier) keys send data to the host and lock the keyboard until the host responds. After any AID key, script execution pauses automatically until the keyboard is unlocked.
+Ordinary AID (Attention Identifier) keys send data to the host and wait for the keyboard to unlock. A script reports an error if it tries to send one while the host already holds the keyboard locked. `SYSREQ` continues immediately. `ATTN` waits if the terminal adapter reports that the keyboard is locked after sending it.
 
 | Key name    | Description                |
 |-------------|----------------------------|
@@ -208,6 +209,7 @@ EXPECT TEXT "Sign On" AT ROW 1      # Text anywhere on row 1
 
 ```
 EXPECT CURSOR AT 6 20               # Cursor is at row 6, column 20
+EXPECT CURSOR AT (6,20)              # Cursor is at row 6, column 20
 EXPECT CURSOR AT ROW 6              # Cursor is anywhere on row 6
 ```
 
@@ -267,7 +269,7 @@ GLOBAL JITTER 50 200          # Set random inter-action delay between 50–200 m
 GLOBAL JITTER 0 0             # Disable jitter (default)
 ```
 
-**`GLOBAL EXPECT_TIMEOUT ms`** sets the maximum time (in milliseconds) that `EXPECT` commands will wait for their condition to be met before timing out. Default is 30000 ms (30 seconds).
+**`GLOBAL EXPECT_TIMEOUT ms`** sets the maximum time (in milliseconds) that `EXPECT` commands and post-AID keyboard unlock waits may take before timing out. Default is 30000 ms (30 seconds).
 
 **`GLOBAL DELAY ms`** sets a fixed minimum delay (in milliseconds) between every action. Useful for slowing down execution to observe the script running or to pace interactions with a slow host.
 
@@ -284,8 +286,10 @@ SET $USERNAME "QSECOFR"    # Set variable to a string value
 SET $COUNT 0               # Set variable to a numeric value
 INC $COUNT                 # Increment by 1
 DEC $COUNT                 # Decrement by 1
-ADD $COUNT 5               # Add a value
+ADD $COUNT 5               # Add an integer literal or variable
 ```
+
+`INC`, `DEC`, and `ADD` use signed 64-bit integers. Values and results must stay within that range.
 
 #### Variable Interpolation
 
@@ -307,7 +311,7 @@ TYPE "$$100"              # Types literal "$100"
 | `$CURSOR_ROW`      | Current cursor row (1-based)           |
 | `$CURSOR_COL`      | Current cursor column (1-based)        |
 | `$KEYBOARD_STATE`  | `UNLOCKED`, `LOCKED`, `ERRORLOCKED`, or `SYSTEMREQUEST` |
-| `$EXPECT_RESULT`   | `OK` or `TIMEOUT` (set by last EXPECT) |
+| `$EXPECT_RESULT`   | `OK` or `TIMEOUT` (set by EXPECT or a keyboard unlock timeout) |
 | `$MESSAGE_WAITING` | `1` if message waiting, `0` otherwise  |
 | `$REPEAT_INDEX`    | Current iteration index in REPEAT (0-based) |
 
@@ -323,11 +327,11 @@ ELSE
 ENDIF
 ```
 
-The `ELSE` block is optional. Blocks can be nested.
+The `ELSE` block is optional. Scripts can nest up to 128 statement blocks, and a condition can use up to 512 tokens.
 
 **Comparison operators:** `==`, `!=`, `<`, `>`, `<=`, `>=`
 
-Numeric values are compared numerically; strings are compared lexicographically.
+Numeric values are compared numerically, including decimals. Two quoted operands are compared lexicographically, so `"001" == "1"` is false.
 
 #### ISSET
 
@@ -382,7 +386,7 @@ Labels are only valid at the top level of the script (not inside IF/WHILE/REPEAT
 #### Global Handlers
 
 ```
-ON TIMEOUT GOTO handler    # Any EXPECT timeout jumps to this label
+ON TIMEOUT GOTO handler    # EXPECT or keyboard unlock timeout jumps to this label
 ON ERROR GOTO handler      # Keyboard error-lock jumps to this label
 ```
 
@@ -410,7 +414,9 @@ Plain `INPUT` fields show what the user types. For passwords and other secrets u
 INPUT PASSWORD "Password:" $PASS
 ```
 
-The field is masked while the user types. The value is used as-is by `TYPE`, `SET`, conditions and function calls, but `LOG` and `ABORT` messages show `********` in its place. Variables that receive a value built from the secret, through `SET` or as a function parameter, are masked the same way until they are set to a plain value again.
+The field is masked while the user types. The value is used as-is by `TYPE`, `SET`, conditions and function calls, but `LOG` and `ABORT` messages show `********` in its place. Variables that receive a value built from the secret, through `SET`, arithmetic, or a function parameter, are masked the same way until they are set to a plain value again.
+
+Initial session variables with names ending in `_PASSWORD`, `_TOKEN`, `_SECRET`, or `_API_KEY` receive the same masking.
 
 When multiple `INPUT` commands appear on consecutive lines, they are batched into a **single dialog** with all fields:
 
