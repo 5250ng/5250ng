@@ -32,6 +32,7 @@ class TestGddm5292 : public QObject {
     void writesBackgroundWithCurrentLineStyleAndRasterOperation();
     void fillsCapturedSolidPolygon();
     void fillOnlyModeFillsCapturedTriangle();
+    void polygonEdgeHatchMovesWithObliqueSpan();
     void boundaryOnlyModeLeavesInteriorClear();
     void appliesStyleToCapturedStarFill();
     void resumesFillPolygonAcrossBlocks();
@@ -261,6 +262,23 @@ void TestGddm5292::writesBackgroundWithCurrentLineStyleAndRasterOperation() {
 // of the shapes sample, taken from GDDM/captures/gddm-gsarea.pcap. Only the
 // leading FF 93 and the trailing 95 are added to make each a complete block.
 // No Set Color Table is included, so the device default palette applies.
+
+void TestGddm5292::polygonEdgeHatchMovesWithObliqueSpan() {
+    const auto polygon = QByteArray::fromHex("A5") + point(10, 10) + point(28, 10)
+        + point(34, 16) + point(16, 16) + QByteArray::fromHex("9295");
+    Gddm5292Decoder edge;
+    Gddm5292Decoder vertical;
+    const auto header = QByteArray::fromHex("FF93B041B141414040B7");
+    QVERIFY(!edge.process(header + QByteArray::fromHex("5240") + polygon).error);
+    QVERIFY(!vertical.process(header + QByteArray::fromHex("4240") + polygon).error);
+    const QImage &edgePlane = edge.graphicsPlane();
+    QCOMPARE(edgePlane.pixelIndex(11, planeY(12)), 1);
+    QCOMPARE(edgePlane.pixelIndex(12, planeY(12)), 0);
+    QCOMPARE(edgePlane.pixelIndex(12, planeY(13)), 1);
+    QCOMPARE(edgePlane.pixelIndex(13, planeY(13)), 0);
+    QCOMPARE(vertical.graphicsPlane().pixelIndex(11, planeY(12)), 0);
+    QCOMPARE(vertical.graphicsPlane().pixelIndex(12, planeY(12)), 1);
+}
 
 void TestGddm5292::fillsCapturedSolidPolygon() {
     Gddm5292Decoder decoder;

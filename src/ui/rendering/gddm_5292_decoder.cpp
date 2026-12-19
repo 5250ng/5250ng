@@ -188,7 +188,7 @@ bool Gddm5292Decoder::LineStyle::covers(int offset, int segment,
     return true;
 }
 
-int Gddm5292Decoder::stylePhase(int x, int deviceY) const {
+int Gddm5292Decoder::stylePhase(int x, int deviceY, int spanStartX) const {
     // The style runs across the fill lines, so the offset advances
     // perpendicular to the direction those lines take. A diagonal line keeps
     // x - y (or x + y) constant along itself, so that difference is what
@@ -208,10 +208,9 @@ int Gddm5292Decoder::stylePhase(int x, int deviceY) const {
         phase = x + deviceY;
         break;
     case FillReference::PolygonEdge:
-        // Following the polygon edge needs per-edge distance fields, which no
-        // captured stream asks for. Approximated by the vertical reference
-        // rather than refusing the order.
-        phase = x;
+        // Each interior span starts at its left polygon edge. Measuring
+        // across the span carries the pattern along that edge as it slopes.
+        phase = x - spanStartX;
         break;
     }
     return phase + m_fillMode.referenceShift;
@@ -462,12 +461,11 @@ bool Gddm5292Decoder::fillPolygon(Result &result, int offset) {
 
             const int deviceY = kHeight - 1 - y;
             for (int pair = 0; pair + 1 < crossings.size(); pair += 2) {
-                int first = static_cast<int>(std::ceil(crossings[pair] - 0.5));
-                int last = static_cast<int>(std::floor(crossings[pair + 1] - 0.5));
-                first = qMax(first, 0);
-                last = qMin(last, kWidth - 1);
+                const int spanStartX = static_cast<int>(std::ceil(crossings[pair] - 0.5));
+                const int first = qMax(spanStartX, 0);
+                const int last = qMin(static_cast<int>(std::floor(crossings[pair + 1] - 0.5)), kWidth - 1);
                 for (int x = first; x <= last; ++x) {
-                    if (m_style.covers(stylePhase(x, deviceY), m_styleOffset.segment,
+                    if (m_style.covers(stylePhase(x, deviceY, spanStartX), m_styleOffset.segment,
                                        m_styleOffset.overrideLength))
                         writePel(x, y, m_colorIndex);
                 }
