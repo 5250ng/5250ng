@@ -155,6 +155,7 @@ class Q5250ScreenWidget : public QWidget {
     // IBM 5292 Model 2 graphics are retained independently from the
     // alphanumeric presentation space and composited during painting.
     void setGddmGraphicsPlane(const QImage &plane, bool visible);
+    void setGddmGraphicsMode(bool active);
     void setGddmGraphicsOpacity(qreal opacity);
 
     // Renders the composite presentation - the alphanumeric plane with the GDDM
@@ -220,7 +221,11 @@ class Q5250ScreenWidget : public QWidget {
     bool isMcpInjecting() const { return m_mcpInjecting; }
 
     // 5250 terminal state (keyboard lock, insert mode, etc.)
-    KeyboardState keyboardState() const { return m_keyboardState; }
+    KeyboardState keyboardState() const {
+        if (m_gddmGraphicsMode && m_keyboardState != KeyboardState::ErrorLocked)
+            return KeyboardState::Locked;
+        return m_keyboardState;
+    }
     void setKeyboardState(KeyboardState state, bool awaitingHost = false);
     bool awaitingHost() const { return m_awaitingHost; }
     bool insertMode() const { return m_insertMode; }
@@ -493,6 +498,7 @@ class Q5250ScreenWidget : public QWidget {
     bool m_showCellGrid = false;
     QImage m_gddmGraphicsPlane;
     bool m_gddmGraphicsVisible = false;
+    bool m_gddmGraphicsMode = false;
     qreal m_gddmGraphicsOpacity = 1.0;
 
     // 5250 terminal state

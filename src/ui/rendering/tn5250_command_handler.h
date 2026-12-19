@@ -122,12 +122,12 @@ class TN5250CommandHandler : public QObject {
     // or replay session): those policies refuse the command without UI
     void setUnattended(bool unattended) { m_unattended = unattended; }
     void setReplayMode(const QSize &geometryOverride);
-    void resetReplayState();
-    void cancelPendingRead();
+    void resetStreamState();
 
   private:
     void applyCC1(uint8_t cc1);
     void onAidResponseSent();
+    void cancelPendingRead();
 
     ui::widgets::Q5250ScreenWidget *m_displayWidget = nullptr;
     std::unique_ptr<TN5250StreamRenderer> m_renderer;

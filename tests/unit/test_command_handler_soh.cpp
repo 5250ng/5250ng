@@ -47,6 +47,8 @@ class TestCommandHandlerSoh : public QObject {
     void testClearUnitDoesNotReuseStaleInsertCursor();
     void testInsertCursorKeptWithoutInputFields();
     void testGddmBlockBypassesAlphanumericRendererAndPaces();
+    void testGddmModeInhibitsInputUntilEnd_data();
+    void testGddmModeInhibitsInputUntilEnd();
     void testGddmSuppressPacingOrder();
     void testGddmReadStatusWithAlphanumericPrefix();
     void testGddmStatusWriteIsIndependentOfPacing();
@@ -231,6 +233,37 @@ void TestCommandHandlerSoh::testGddmBlockBypassesAlphanumericRendererAndPaces() 
         }
     }
     QVERIFY(foundRedGraphicsPixel);
+}
+
+void TestCommandHandlerSoh::testGddmModeInhibitsInputUntilEnd_data() {
+    QTest::addColumn<bool>("lockedAfterEnd");
+    QTest::newRow("graphics only") << false;
+    QTest::newRow("separate host lock") << true;
+}
+
+void TestCommandHandlerSoh::testGddmModeInhibitsInputUntilEnd() {
+    using ui::widgets::KeyboardState;
+    QFETCH(bool, lockedAfterEnd);
+    tn5250::client::DecoderAdapter decoder;
+    m_handler->connectDecoder(&decoder);
+    auto *screen = m_widget->screenBuffer();
+    screen->setField(0, 1, 3, false);
+    m_widget->moveCursor(0, 1);
+    m_widget->setKeyboardState(KeyboardState::Unlocked);
+    decoder.parseData(gdsRecord(QByteArray::fromHex("04110000FF93904040404040404040")));
+    QCOMPARE(m_widget->keyboardState(), KeyboardState::Locked);
+    QVERIFY(!m_widget->acceptsInput(core::MappedAction::None));
+    QTest::keyClick(m_widget, 'X', Qt::ShiftModifier);
+    m_widget->dispatchCharacter('X');
+    m_widget->processEncodedInput(QByteArray::fromHex("E7"));
+    QCOMPARE(screen->character(0, 1), uint8_t(0x40));
+    QVERIFY(!screen->getField(0, 1).modified);
+
+    const auto end = QByteArray::fromHex(lockedAfterEnd ? "0411200095" : "0411000095");
+    decoder.parseData(gdsRecord(end));
+    QCOMPARE(m_widget->keyboardState(), lockedAfterEnd ? KeyboardState::Locked : KeyboardState::Unlocked);
+    QTest::keyClick(m_widget, 'X', Qt::ShiftModifier);
+    QCOMPARE(screen->character(0, 1), uint8_t(lockedAfterEnd ? 0x40 : 0xE7));
 }
 
 void TestCommandHandlerSoh::testGddmSuppressPacingOrder() {

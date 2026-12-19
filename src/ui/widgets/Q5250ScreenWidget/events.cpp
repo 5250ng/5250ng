@@ -186,7 +186,7 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
             event->accept();
             return;
         }
-        if (m_keyboardState == KeyboardState::ErrorLocked) {
+        if (m_keyboardState == KeyboardState::ErrorLocked && acceptsInput(core::MappedAction::Reset)) {
             resetOperatorError();
             event->accept();
             return;
@@ -212,7 +212,7 @@ void Q5250ScreenWidget::keyPressEvent(QKeyEvent *event) {
     }
 
     // Keyboard lock enforcement: only Attn and SysReq are allowed through.
-    if (m_keyboardState == KeyboardState::Locked) {
+    if (keyboardState() == KeyboardState::Locked) {
         if (mapped != core::MappedAction::Attn && mapped != core::MappedAction::SysReq) {
             event->accept();
             return;
@@ -289,6 +289,8 @@ bool Q5250ScreenWidget::acceptsInput(core::MappedAction action) const {
     // History view shows a past screen; input would act on the live one
     if (isViewingHistory() && !m_mcpInjecting)
         return false;
+    if (m_gddmGraphicsMode && action != MappedAction::Attn && action != MappedAction::SysReq)
+        return false;
     switch (m_keyboardState) {
     case KeyboardState::Locked:
         return action == MappedAction::Attn || action == MappedAction::SysReq;
@@ -302,7 +304,7 @@ bool Q5250ScreenWidget::acceptsInput(core::MappedAction action) const {
 
 void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
     using core::MappedAction;
-    if (m_keyboardState == KeyboardState::ErrorLocked && !acceptsInput(action))
+    if ((m_gddmGraphicsMode || m_keyboardState == KeyboardState::ErrorLocked) && !acceptsInput(action))
         return;
     if (action != MappedAction::HexInput)
         m_hexDigitsRemaining = 0;
@@ -431,8 +433,8 @@ void Q5250ScreenWidget::dispatchScriptAction(core::MappedAction action) {
 void Q5250ScreenWidget::dispatchCharacter(QChar ch, bool recordText) {
     if (!m_screenBuffer || !m_encoder) return;
     if (m_readOnly && !m_mcpInjecting) return;
-    if (m_keyboardState == KeyboardState::Locked ||
-        m_keyboardState == KeyboardState::ErrorLocked) {
+    if (keyboardState() == KeyboardState::Locked ||
+        keyboardState() == KeyboardState::ErrorLocked) {
         return;
     }
     QByteArray encoded = m_encoder->encodeCharacter(ch);
@@ -590,8 +592,8 @@ void Q5250ScreenWidget::wheelEvent(QWheelEvent *event) {
     event->accept();
     // A Roll is sent to the host and locks the keyboard, so scrolling that
     // arrives meanwhile (trackpad momentum) is dropped, not queued.
-    if (m_keyboardState != KeyboardState::Unlocked
-        && m_keyboardState != KeyboardState::SystemRequest) {
+    if (keyboardState() != KeyboardState::Unlocked
+        && keyboardState() != KeyboardState::SystemRequest) {
         m_wheelAccumulator = 0;
         return;
     }
@@ -807,6 +809,12 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID, 
     }
 
     uint8_t firstByte = static_cast<uint8_t>(data[0]);
+    if (m_gddmGraphicsMode) {
+        const auto action = firstByte == 0x70 ? core::MappedAction::Attn
+            : firstByte == 0x71 ? core::MappedAction::SysReq : core::MappedAction::None;
+        if (!isAID || !acceptsInput(action))
+            return;
+    }
 
     // AID detection is determined by the caller (processKeyEvent) based on the
     // original Qt key event, NOT by the encoded byte value.
