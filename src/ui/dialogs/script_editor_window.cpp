@@ -18,6 +18,7 @@
 #include "core/script_library.h"
 #include "ui/widgets/QScriptEditorWidget/QScriptEditorWidget.h"
 #include <5250script/script_compiler.h>
+#include <QMessageBox>
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -346,13 +347,34 @@ bool ScriptEditorWindow::saveTabAs(int index) {
     QString suggested = pathAt(index);
     if (suggested.isEmpty())
         suggested = core::scriptsDirectory() + "/" + w->property(kUntitledProperty).toString() + ".5250script";
-    QString path = QFileDialog::getSaveFileName(this, tr("Save Script As"), suggested,
-                                                tr("5250 Scripts (*.5250script);;All Files (*)"));
+    QFileDialog dialog(this);
+    // Normalize the destination before confirming replacement. Native
+    // pickers can confirm the unnormalized path before returning it.
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    dialog.setOption(QFileDialog::DontConfirmOverwrite);
+    dialog.setWindowTitle(tr("Save Script As"));
+    dialog.setDirectory(QFileInfo(suggested).absolutePath());
+    dialog.setNameFilter(tr("5250 Scripts (*.5250script);;All Files (*)"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.selectFile(QFileInfo(suggested).fileName());
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+    QString path = dialog.selectedFiles().value(0);
     if (path.isEmpty())
         return false;
     if (QFileInfo(path).suffix().isEmpty())
         path += QStringLiteral(".5250script");
     path = QFileInfo(path).absoluteFilePath();
+    if (QFileInfo::exists(path)) {
+        QMessageBox confirm(QMessageBox::Question, tr("Replace Script"),
+                            tr("A script named %1 already exists. Replace it?")
+                                .arg(QFileInfo(path).fileName()),
+                            QMessageBox::Yes | QMessageBox::No, this);
+        confirm.setTextFormat(Qt::PlainText);
+        confirm.setDefaultButton(QMessageBox::No);
+        if (confirm.exec() != QMessageBox::Yes)
+            return false;
+    }
     const QString old = pathAt(index);
     if (!writeFile(index, path))
         return false;
