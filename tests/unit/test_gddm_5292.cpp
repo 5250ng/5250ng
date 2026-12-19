@@ -29,6 +29,7 @@ class TestGddm5292 : public QObject {
     void classifiesUndefinedAndInvalidSetOrders();
     void suppressesFatalErrorCompletionWhenRequested();
     void decodesCapturedGddmDemoBlock();
+    void writesBackgroundWithCurrentLineStyleAndRasterOperation();
     void fillsCapturedSolidPolygon();
     void fillOnlyModeFillsCapturedTriangle();
     void boundaryOnlyModeLeavesInteriorClear();
@@ -238,6 +239,22 @@ void TestGddm5292::decodesCapturedGddmDemoBlock() {
     QVERIFY(!decoder.graphicsMode());
     QCOMPARE(decoder.graphicsPlane().pixelColor(0, 287), QColor(0, 255, 0));
     QCOMPARE(decoder.graphicsPlane().pixelColor(431, 29), QColor(0, 255, 0));
+}
+
+void TestGddm5292::writesBackgroundWithCurrentLineStyleAndRasterOperation() {
+    Gddm5292Decoder decoder;
+    // Fill green, then XOR red through visible/gap runs of one PEL each.
+    const auto result = decoder.process(QByteArray::fromHex(
+        "FF93A342B141414040B342A34195"));
+    QVERIFY(result.handled);
+    QVERIFY(!result.error);
+    const auto &plane = decoder.graphicsPlane();
+    for (int y : {0, 100, plane.height() - 1}) {
+        QCOMPARE(plane.pixelIndex(0, y), 3);
+        QCOMPARE(plane.pixelIndex(1, y), 2);
+        QCOMPARE(plane.pixelIndex(2, y), 3);
+        QCOMPARE(plane.pixelIndex(3, y), 2);
+    }
 }
 
 // The fill fixtures below are the exact bytes IBM i sent for a GSAREA variant
