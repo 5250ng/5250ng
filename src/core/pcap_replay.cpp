@@ -106,7 +106,10 @@ bool parseClassicPcap(const QByteArray &data, QVector<RawPacket> *out, bool &inc
     quint32 magic = readU32(d, false);
     bool bigEndian = (magic == PCAP_MAGIC_USEC_SWAP || magic == PCAP_MAGIC_NSEC_SWAP);
     bool nanosecond = (magic == PCAP_MAGIC_NSEC || magic == PCAP_MAGIC_NSEC_SWAP);
-    quint32 linkType = readU32(d + 20, bigEndian);
+    const quint32 linkTypeWord = readU32(d + 20, bigEndian);
+    const quint32 linkType = linkTypeWord & 0xFFFF;
+    const bool fcsLengthPresent = (linkTypeWord & 0x04000000) != 0;
+    const quint32 fcsBytes = fcsLengthPresent ? (linkTypeWord >> 28) * 2 : 0;
 
     qsizetype pos = 24;
     // Tolerate a capture cut off mid-record (live capture killed): keep the
@@ -127,7 +130,10 @@ bool parseClassicPcap(const QByteArray &data, QVector<RawPacket> *out, bool &inc
         pkt.tsUsec = qint64(tsSec) * 1000000
                    + (nanosecond ? qint64(tsFrac) / 1000 : qint64(tsFrac));
         pkt.linkType = linkType;
-        pkt.frame = data.mid(pos, inclLen);
+        // SnapLen can truncate a frame before or within its FCS.
+        const quint32 frameLen = fcsBytes > 0 && origLen >= fcsBytes
+            ? qMin(inclLen, origLen - fcsBytes) : inclLen;
+        pkt.frame = data.mid(pos, frameLen);
         out->append(pkt);
         pos += inclLen;
     }
