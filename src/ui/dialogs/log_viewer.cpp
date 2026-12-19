@@ -21,6 +21,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QSaveFile>
 #include <QKeySequence>
 #include <QLabel>
 #include <QScrollBar>
@@ -130,15 +131,15 @@ void LogViewerDialog::saveDiagnosticLog(QWidget *parent) {
         return;
     }
 
-    QFile file(fileName);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)
-        || file.write(logger::Logger::instance()->diagnosticReport().toUtf8()) < 0
-        || !file.flush()) {
+    const QByteArray report = logger::Logger::instance()->diagnosticReport().toUtf8();
+    QSaveFile file(fileName);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)
+        || file.write(report) != report.size()
+        || !file.flush() || !file.commit()) {
         qt_ui_style::StyledMessageBox::warning(parent, "Save Diagnostic Log",
             QString("Failed to save the log:\n%1").arg(file.errorString()));
         return;
     }
-    file.close();
     qt_ui_style::StyledMessageBox::information(parent, "Save Diagnostic Log",
         QString("Log saved to:\n%1\n\nAttach this file to your bug report.").arg(fileName));
 }
