@@ -108,6 +108,7 @@ void QReplayControls::stop() {
     m_seekTarget = -1;
     m_records.clear();
     m_position = 0;
+    m_latestCaptureTime.reset();
     m_gapLabel->hide();
     updateControls();
 }
@@ -144,6 +145,7 @@ void QReplayControls::seek(int position) {
     m_timer.stop();
     m_playing = false;
     m_position = 0;
+    m_latestCaptureTime.reset();
     m_seekTarget = position;
     emit rebuildingChanged(true);
     emit resetRequested();
@@ -178,13 +180,17 @@ void QReplayControls::tick() {
 }
 
 void QReplayControls::emitRecord() {
-    const QByteArray data = m_records[m_position++].data;
+    const auto &record = m_records[m_position++];
+    m_latestCaptureTime = qMax(m_latestCaptureTime.value_or(record.timestampUsec), record.timestampUsec);
+    const QByteArray data = record.data;
     emit recordReady(data);
 }
 
 void QReplayControls::scheduleNext() {
     qint64 deltaUsec = 0;
-    if (qSubOverflow(m_records[m_position].timestampUsec, m_records[m_position - 1].timestampUsec, &deltaUsec))
+    const qint64 latest = *m_latestCaptureTime;
+    const qint64 next = qMax(latest, m_records[m_position].timestampUsec);
+    if (qSubOverflow(next, latest, &deltaUsec))
         deltaUsec = std::numeric_limits<qint64>::max();
     // Keep the existing capture pacing range, then apply the chosen rate.
     const qint64 ms = qBound(qint64{40}, deltaUsec / 1000, qint64{1000});

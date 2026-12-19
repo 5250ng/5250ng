@@ -73,6 +73,28 @@ class TestPcapReplayControls : public QObject {
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     }
 
+    void outOfOrderCaptureTimeDoesNotRepeatAnIdlePeriod() {
+        ui::widgets::QReplayControls replay;
+        core::pcap::ReplaySession capture;
+        capture.records = {{2000000, "first"}, {2600000, "second"},
+                           {2050000, "third"}, {2650000, "fourth"}};
+        QStringList seen;
+        QElapsedTimer sinceThird;
+        qint64 fourthDelay = -1;
+        connect(&replay, &ui::widgets::QReplayControls::recordReady, this, [&](const QByteArray &data) {
+            seen.append(QString::fromLatin1(data));
+            if (data == "third")
+                sinceThird.start();
+            if (data == "fourth")
+                fourthDelay = sinceThird.elapsed();
+        });
+        replay.loadCapture(capture);
+        QTRY_COMPARE_WITH_TIMEOUT(seen.size(), 4, 3000);
+        const QStringList expected{"first", "second", "third", "fourth"};
+        QCOMPARE(seen, expected);
+        QVERIFY2(fourthDelay >= 0 && fourthDelay < 400, qPrintable(QString::number(fourthDelay)));
+    }
+
     void controlsReconstructSelectedPositionAndLeaveLiveTabUntouched() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
