@@ -303,7 +303,6 @@ void MainWindow::onRunScript(const QString &path) {
     QPointer<ui::widgets::Q5250ScreenWidget> displayGuard = s->displayWidget;
     QPointer<core::scripting::ScriptExecutor> execGuard = s->scriptExecutor;
     QPointer<QLabel> macroLabelGuard = s->macroLabel;
-    QPointer<QAction> stopActionGuard = m_scriptStopAction;
 
     auto connKeyPress = std::make_shared<QMetaObject::Connection>();
     auto connAID = std::make_shared<QMetaObject::Connection>();
@@ -404,7 +403,8 @@ void MainWindow::onRunScript(const QString &path) {
             if (displayGuard)
                 displayGuard->releaseScript(execGuard.data());
             if (!macroLabelGuard.isNull()) macroLabelGuard->setText("");
-            if (!stopActionGuard.isNull()) stopActionGuard->setEnabled(false);
+            if (displayGuard && displayGuard == m_displayWidget)
+                syncSessionActions(m_sessions.value(m_activeIndex));
         });
 
     // Error
