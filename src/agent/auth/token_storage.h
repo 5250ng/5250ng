@@ -17,6 +17,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QObject>
 #include <QString>
 
 namespace agent {
@@ -28,7 +29,8 @@ struct OAuthConfig;
 /// Note: For production use with sensitive tokens, consider integrating
 /// qtkeychain for OS-native secret storage (Keyring/Keychain/Credential Manager).
 /// This implementation uses QSettings as a portable baseline.
-class TokenStorage {
+class TokenStorage : public QObject {
+    Q_OBJECT
   public:
     static TokenStorage &instance();
 
@@ -41,6 +43,10 @@ class TokenStorage {
                     OAuthConfig *binding = nullptr) const;
 
     void clearTokens(const QString &providerId);
+    void signOut(const QString &providerId);
+
+  signals:
+    void signedOut(const QString &providerId);
 
   private:
     TokenStorage() = default;

@@ -200,7 +200,15 @@ class OAuthRefreshSession : public QObject,
 };
 
 OAuthAuth::OAuthAuth(const OAuthConfig &config, const QString &providerId, QObject *parent)
-    : AuthMethod(parent), m_config(config), m_providerId(providerId) {}
+    : AuthMethod(parent), m_config(config), m_providerId(providerId) {
+    connect(&TokenStorage::instance(), &TokenStorage::signedOut, this, [this](const QString &id) {
+        if (id != m_providerId)
+            return;
+        m_accessToken.clear();
+        m_expiresAt = QDateTime();
+        stopRefreshing();
+    });
+}
 
 OAuthAuth::~OAuthAuth() {
     stopRefreshing();
@@ -211,7 +219,7 @@ bool OAuthAuth::isAuthenticated() const {
 }
 
 void OAuthAuth::applyAuth(QNetworkRequest &request) {
-    if (!m_accessToken.isEmpty())
+    if (isAuthenticated())
         request.setRawHeader("Authorization", ("Bearer " + m_accessToken).toUtf8());
 }
 
@@ -235,10 +243,7 @@ void OAuthAuth::authenticate() {
 }
 
 void OAuthAuth::logout() {
-    m_accessToken.clear();
-    m_expiresAt = QDateTime();
-    stopRefreshing();
-    TokenStorage::instance().clearTokens(m_providerId);
+    TokenStorage::instance().signOut(m_providerId);
 }
 
 void OAuthAuth::loadFromStorage(bool enableRefresh) {
@@ -270,7 +275,7 @@ bool OAuthAuth::canRefresh() const {
 }
 
 bool OAuthAuth::usesStoredCredentialsFor(const OAuthConfig &config) const {
-    if (!m_config.sameTokenTarget(config))
+    if (m_accessToken.isEmpty() || !m_config.sameTokenTarget(config))
         return false;
     QString access, refresh;
     QDateTime expiry;

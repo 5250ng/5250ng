@@ -73,4 +73,9 @@ void TokenStorage::clearTokens(const QString &providerId) {
     settings.endGroup();
 }
 
+void TokenStorage::signOut(const QString &providerId) {
+    clearTokens(providerId);
+    emit signedOut(providerId);
+}
+
 } // namespace agent
