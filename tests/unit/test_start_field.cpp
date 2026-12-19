@@ -60,6 +60,44 @@ class TestStartField : public QObject {
         QCOMPARE(screen->displayedCharacter(1, 0), uint8_t(0xE6));
     }
 
+    void hostSetMdtReturnsUneditedField() {
+        ui::widgets::Q5250ScreenWidget widget;
+        QSignalSpy reply(&widget, &ui::widgets::Q5250ScreenWidget::inputReady);
+        present(widget, QByteArray::fromHex("1101011D4800200003C104520000"));
+        QVERIFY(widget.screenBuffer()->getField(0, 1).modified);
+        widget.moveCursor(0, 1);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        widget.dispatchMappedAction(core::MappedAction::Enter);
+        QCOMPARE(reply.size(), 1);
+        QCOMPARE(reply.takeFirst().first().toByteArray(), QByteArray::fromHex("0102F1110102C14040"));
+    }
+
+    void saveRestoreKeepsCurrentMdtFlags() {
+        using namespace tn5250::protocol;
+        ui::widgets::Q5250ScreenWidget widget;
+        tn5250::client::DecoderAdapter decoder;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.connectDecoder(&decoder);
+        decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET,
+            QByteArray::fromHex("041100001101011D4800200003C11102011D4000200003C2")));
+
+        auto *screen = widget.screenBuffer();
+        screen->resetAllMDTFlags();
+        screen->markFieldModified(1, 1);
+        QByteArray saved;
+        handler.setSendGDSCallback([&](uint8_t, uint8_t, const QByteArray &payload) {
+            saved = payload;
+        });
+        decoder.parseData(gdsRecord(GDS_OPCODE_SAVE_SCREEN, QByteArray::fromHex("04110000")));
+        QVERIFY(!saved.isEmpty());
+        decoder.parseData(gdsRecord(GDS_OPCODE_RESTORE, saved));
+
+        QCOMPARE(screen->fields().size(), 2);
+        QVERIFY(!screen->getField(0, 1).modified);
+        QVERIFY(screen->getField(1, 1).modified);
+    }
+
     void outputFieldCanPrecedeGraphics() {
         ui::widgets::Q5250ScreenWidget widget;
         const QByteArray outputField = QByteArray::fromHex("1101011D200004");

@@ -734,7 +734,8 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
             if (const auto *field = fieldAt[r * cols + c]) {
                 out.append(static_cast<char>(ORDER_SF));
                 if (field->hasFormatWord) {
-                    out.append(static_cast<char>(field->ffw1));
+                    const uint8_t ffw1 = (field->ffw1 & ~0x08) | (field->modified ? 0x08 : 0);
+                    out.append(static_cast<char>(ffw1));
                     out.append(static_cast<char>(field->ffw2));
                     out.append(field->controlWords);
                 }

@@ -187,6 +187,7 @@ void ScreenBuffer::setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2, con
             //   Bit  3   (0x10): Dup enable
             //   Bit  4   (0x08): MDT
             //   Bits 5-7 (0x07): Shift/data type
+            field.modified = (ffw1 & 0x08) != 0;
             field.shiftType = ffw1 & 0x07;
             field.bypass = (ffw1 & 0x20) != 0;
             // FFW2 (SA21-9247-6 p.2-69): IBM bit 0 = MSB = 0x80
