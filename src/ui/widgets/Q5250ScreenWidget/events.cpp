@@ -1245,22 +1245,11 @@ QByteArray Q5250ScreenWidget::buildAIDResponse(uint8_t aidByte) {
         return response;
     }
 
-    // Append fields: SBA(0x11) + row(1-based) + col(1-based) + field data
-    // SBA address points to the field attribute byte position (one cell before
-    // the field data start), per the 5250 Functions Reference.
-    // READ_INPUT_FIELDS (0x42): send ALL unprotected fields
-    // READ_MDT_FIELDS (0x52): send only modified fields (default)
-    QVector<ScreenBuffer::Field> fieldsToSend;
-    if (m_readType == 0x42) {
-        // READ_INPUT: all unprotected fields
-        for (const auto &f : m_screenBuffer->fields()) {
-            if (!f.protected_field && f.length > 0) {
-                fieldsToSend.append(f);
-            }
-        }
-    } else {
-        fieldsToSend = m_screenBuffer->getModifiedFields();
-    }
+    if (m_readType == 0x42)
+        return response + m_screenBuffer->getOrderedInputData();
+
+    // Read MDT Fields prefixes each modified field with its data address.
+    const auto fieldsToSend = m_screenBuffer->getModifiedFields();
     LOG_DEBUG(QString("[Q5250Widget] buildAIDResponse: aid=0x%1 cursor=(%2,%3) fields=%4 (readType=0x%5)")
         .arg(aidByte, 2, 16, QChar('0')).arg(cursor.y() + 1).arg(cursor.x() + 1)
         .arg(fieldsToSend.size()).arg(m_readType, 2, 16, QChar('0')));

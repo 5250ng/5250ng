@@ -125,7 +125,10 @@ class ScreenBuffer : public QObject {
     // nulls as blanks. A signed numeric field's sign position is not sent; a
     // '-' there sets the D zone of the last digit (5494 Functions Reference,
     // FFW "Signed numeric" and READ INPUT FIELDS)
-    QByteArray getInboundFieldData(const Field &field) const;
+    enum class InboundFieldFormat { Modified, FixedWidth };
+    QByteArray getInboundFieldData(const Field &field,
+                                  InboundFieldFormat format = InboundFieldFormat::Modified) const;
+    QByteArray getOrderedInputData() const;
     // FFW shift type 7; the last position holds the sign
     static bool isSignedNumeric(const Field &field) { return field.shiftType == 7 && field.length >= 2; }
     // The positions the operator can type into: all but a signed numeric
@@ -157,6 +160,7 @@ class ScreenBuffer : public QObject {
         QVector<ScreenCell> buffer;
         QVector<Field> fields;
         QPoint cursorPos;
+        bool masterMdt = false;
         int rows;
         int cols;
     };
@@ -193,6 +197,7 @@ class ScreenBuffer : public QObject {
     QPoint m_cursorPos;
     bool m_cursorVisible;
     QVector<Field> m_fields;
+    bool m_masterMdt = false;
     struct GuiConstruct {
         GuiConstructKind kind;
         uint64_t id;

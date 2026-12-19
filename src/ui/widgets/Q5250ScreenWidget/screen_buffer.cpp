@@ -188,6 +188,7 @@ void ScreenBuffer::setFieldFFW(int row, int col, uint8_t ffw1, uint8_t ffw2, con
             //   Bit  4   (0x08): MDT
             //   Bits 5-7 (0x07): Shift/data type
             field.modified = (ffw1 & 0x08) != 0;
+            m_masterMdt |= field.modified;
             field.shiftType = ffw1 & 0x07;
             field.bypass = (ffw1 & 0x20) != 0;
             // FFW2 (SA21-9247-6 p.2-69): IBM bit 0 = MSB = 0x80
@@ -250,7 +251,7 @@ void ScreenBuffer::clear() {
         .arg(m_rows).arg(m_cols).arg(m_fields.size()));
     for (ScreenCell &cell : m_buffer)
         cell = ScreenCell();
-    m_fields.clear();
+    clearFields();
     m_guiConstructs.clear();
     // Reset cursor to top-left (row 0, col 0)
     setCursorPosition(0, 0);
@@ -495,6 +496,7 @@ void ScreenBuffer::markFieldModified(int row, int col) {
                     .arg(m_fields[i].startRow).arg(m_fields[i].startCol).arg(m_fields[i].length));
             }
             m_fields[i].modified = true;
+            m_masterMdt = true;
             return;
         }
     }
@@ -524,7 +526,7 @@ QByteArray ScreenBuffer::getFieldData(const Field &field) const {
     return data;
 }
 
-QByteArray ScreenBuffer::getInboundFieldData(const Field &field) const {
+QByteArray ScreenBuffer::getInboundFieldData(const Field &field, InboundFieldFormat format) const {
     QByteArray data = getFieldData(field);
     // The high byte of each FCW identifies the operation. Transparent
     // input sends every field byte, including trailing and embedded nulls.
@@ -539,11 +541,33 @@ QByteArray ScreenBuffer::getInboundFieldData(const Field &field) const {
         if (negative && last >= 0xF0 && last <= 0xF9)
             data.back() = static_cast<char>(0xD0 | (last & 0x0F));
     }
-    while (!data.isEmpty() && data.back() == '\0')
-        data.chop(1);
+    if (format == InboundFieldFormat::Modified) {
+        while (!data.isEmpty() && data.back() == '\0')
+            data.chop(1);
+    }
     for (char &ch : data) {
         if (ch == '\0') ch = static_cast<char>(0x40);
     }
+    return data;
+}
+
+QByteArray ScreenBuffer::getOrderedInputData() const {
+    if (!m_masterMdt)
+        return {};
+
+    QVector<Field> inputFields;
+    for (const Field &field : m_fields) {
+        if (!field.protected_field && field.length > 0 && fieldIsActive(field))
+            inputFields.append(field);
+    }
+    std::sort(inputFields.begin(), inputFields.end(), [](const Field &a, const Field &b) {
+        return a.startRow == b.startRow
+            ? a.startCol < b.startCol : a.startRow < b.startRow;
+    });
+
+    QByteArray data;
+    for (const Field &field : inputFields)
+        data.append(getInboundFieldData(field, InboundFieldFormat::FixedWidth));
     return data;
 }
 
@@ -606,6 +630,10 @@ void ScreenBuffer::resetAllMDTFlags(bool includeBypass) {
             field.modified = false;
         }
     }
+    // A non-bypass reset preserves the master bit only if a bypass field's
+    // MDT remains set (IBM 5250 Functions Reference, Display Control Characters).
+    m_masterMdt = !includeBypass && std::any_of(m_fields.cbegin(), m_fields.cend(),
+        [this](const Field &field) { return field.bypass && field.modified && fieldIsActive(field); });
     LOG_DEBUG(QString("[ScreenBuffer] resetAllMDTFlags: cleared %1 modified flags out of %2 fields")
         .arg(count).arg(m_fields.size()));
 }
@@ -613,6 +641,7 @@ void ScreenBuffer::resetAllMDTFlags(bool includeBypass) {
 void ScreenBuffer::clearFields() {
     LOG_DEBUG(QString("[ScreenBuffer] clearFields: removing %1 fields").arg(m_fields.size()));
     m_fields.clear();
+    m_masterMdt = false;
 }
 
 bool ScreenBuffer::saveGuiConstruct(GuiConstructKind kind, QPoint origin, const QRect &area, bool pullDown) {
@@ -745,6 +774,7 @@ ScreenBuffer::SavedState ScreenBuffer::saveState() const {
     state.buffer = m_buffer;
     state.fields = m_fields;
     state.cursorPos = m_cursorPos;
+    state.masterMdt = m_masterMdt;
     state.rows = m_rows;
     state.cols = m_cols;
     return state;
@@ -759,6 +789,7 @@ void ScreenBuffer::restoreState(const SavedState &state) {
     }
     m_buffer = state.buffer;
     m_fields = state.fields;
+    m_masterMdt = state.masterMdt;
     m_guiConstructs.clear();
     m_cursorPos = state.cursorPos;
     emit screenChanged();
