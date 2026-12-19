@@ -197,6 +197,13 @@ void Q5250ScreenWidget::setScreenSize(int rows, int cols) {
     emit screenSizeChanged(rows, cols);
 }
 
+QString Q5250ScreenWidget::cursorPositionText() const {
+    const QPoint cursor = m_screenBuffer->cursorPosition();
+    const int digits = screenCols() > 99 ? 3 : 2;
+    return QStringLiteral("%1/%2").arg(cursor.y() + 1, digits, 10, QLatin1Char('0'))
+                                 .arg(cursor.x() + 1, digits, 10, QLatin1Char('0'));
+}
+
 void Q5250ScreenWidget::resetReplayScreen(int rows, int cols) {
     m_screenHistory.clear();
     m_latestSnapshotIsLive = false;

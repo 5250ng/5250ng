@@ -144,7 +144,8 @@ QImage MainWindow::renderVideoFrame(const Session *session, QSize size,
                                     const ui::widgets::TerminalCaptureStyle &style) {
     const ui::widgets::TerminalCaptureFooter footer{
         session->systemNameLabel->text(), session->deviceNameLabel->text(),
-        session->codePageLabel->text(), session->kbdStateLabel->text(), session->coordinatesLabel->text()};
+        session->codePageLabel->text(), session->kbdStateLabel->text(),
+        session->displayWidget->cursorPositionText()};
     return session->displayWidget->compositeScreenImage(size, style, &footer);
 }
 

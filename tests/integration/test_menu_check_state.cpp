@@ -28,6 +28,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
@@ -215,7 +216,7 @@ class TestMenuCheckState : public QObject {
         QCOMPARE(system->text(), QStringLiteral("TARGET"));
 
         screen->moveCursor(4, 19);
-        QCOMPARE(cursor->text(), QStringLiteral("05/020"));
+        QCOMPARE(cursor->text(), QStringLiteral("05/20"));
         screen->setMessageWaiting(true);
         screen->setInsertMode(true);
         QVERIFY(state->text().contains("MW") && state->text().contains("INS"));
@@ -230,6 +231,68 @@ class TestMenuCheckState : public QObject {
         QVERIFY(QMetaObject::invokeMethod(&window, "onDisconnect"));
         QTRY_VERIFY(!state->text().contains("SA") && !state->text().contains("X"));
         QVERIFY(device->isHidden() && system->isHidden() && tls->isHidden());
+    }
+
+    void cursorCoordinatesFollowSessionScreenWidth() {
+        QTcpServer host;
+        QVERIFY(host.listen(QHostAddress::LocalHost, 0));
+        MainWindow window;
+        session::SessionConfig config;
+        config.setHostname(QStringLiteral("127.0.0.1"));
+        config.setPort(host.serverPort());
+        config.setScreenRows(24);
+        config.setScreenCols(80);
+        window.autoConnect(config);
+        auto *tabs = window.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        QTRY_COMPARE(tabs->count(), 1);
+
+        config.setScreenRows(27);
+        config.setScreenCols(132);
+        window.autoConnect(config);
+
+        QTRY_COMPARE(tabs->count(), 2);
+        tabs->setCurrentIndex(1);
+        auto *first = tabs->widget(0);
+        auto *second = tabs->widget(1);
+        auto *standardCursor = first->findChild<QLabel *>("oiaCursor");
+        auto *wideCursor = second->findChild<QLabel *>("oiaCursor");
+        auto *screen = first->findChild<ui::widgets::Q5250ScreenWidget *>();
+        QVERIFY(standardCursor && wideCursor && screen);
+        QCOMPARE(standardCursor->text(), QStringLiteral("01/01"));
+        QCOMPARE(wideCursor->text(), QStringLiteral("001/001"));
+
+        // Resize the background session while its cursor stays at the origin.
+        screen->setScreenSize(27, 132);
+        QCOMPARE(standardCursor->text(), QStringLiteral("001/001"));
+        screen->moveCursor(4, 6);
+        QCOMPARE(standardCursor->text(), QStringLiteral("005/007"));
+        screen->moveCursor(26, 131);
+        QCOMPARE(standardCursor->text(), QStringLiteral("027/132"));
+        screen->moveCursor(0, 0);
+        screen->setScreenSize(24, 80);
+        QCOMPARE(standardCursor->text(), QStringLiteral("01/01"));
+
+        tabs->setCurrentIndex(0);
+        screen->moveCursor(23, 79);
+        QCOMPARE(standardCursor->text(), QStringLiteral("24/80"));
+        QCOMPARE(wideCursor->text(), QStringLiteral("001/001"));
+
+        // Removing the page can change the active tab while the old screen
+        // still exists and can emit cursorMoved.
+        const QPointer closingDisplay(screen);
+        bool movedDuringClose = false;
+        const auto moveOnTabChange = connect(tabs, &QTabWidget::currentChanged, &window, [&] {
+            if (closingDisplay) {
+                movedDuringClose = true;
+                closingDisplay->moveCursor(0, 0);
+            }
+        });
+        const bool closed = QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0));
+        disconnect(moveOnTabChange);
+        QVERIFY(closed);
+        QVERIFY(movedDuringClose);
+        QCOMPARE(tabs->count(), 1);
     }
 
     void operatorInformationUsesOnlyTheCurrentHostPresentation() {
