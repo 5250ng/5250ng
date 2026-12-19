@@ -71,6 +71,7 @@ void Q5250ScreenWidget::onCursorMoved(const QPoint &pos) {
         m_pendingFieldExit = QPoint(-1, -1);
     updateCursorWidget();
     update();
+    notifyTerminalStateChanged();
 }
 
 void Q5250ScreenWidget::onBlinkTimer() {

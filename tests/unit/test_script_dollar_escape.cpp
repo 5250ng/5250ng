@@ -45,6 +45,7 @@ class TestScriptDollarEscape : public QObject {
     void sendKeysKeepsDollar();
     void loginKeepsDollarInPassword();
     void waitForTextMatchesDollarLiterally();
+    void expectCursorWakesOnCursorMovementAlone();
     void waitForTextMatchesNullScreenCellsAsSpaces();
     void waitForTextTimeoutMessageKeepsDollar();
     void recordedMacroKeepsDollar();
@@ -157,6 +158,18 @@ void TestScriptDollarEscape::waitForTextMatchesDollarLiterally() {
     for (int i = 0; i < text.size(); ++i)
         screen->writeChar(10, 2 + i, core::EBCDIC::charToEBCDIC(text[i]));
     const QJsonObject result = call("wait_for_text", {{"text", text}, {"timeout", 1000}});
+    QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
+}
+
+void TestScriptDollarEscape::expectCursorWakesOnCursorMovementAlone() {
+    m_widget->moveCursor(0, 0);
+    QTimer::singleShot(50, this, [this] { m_widget->moveCursor(5, 19); });
+    const auto result = call("run_5250script", {{"script",
+        "GLOBAL EXPECT_TIMEOUT 500\n"
+        "EXPECT CURSOR AT 6 20\n"
+        "IF $EXPECT_RESULT == \"TIMEOUT\" THEN\n"
+        "    ABORT \"No cursor notification\"\n"
+        "ENDIF\n"}});
     QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
 }
 
