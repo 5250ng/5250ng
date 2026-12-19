@@ -16,6 +16,9 @@
 
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include <QBuffer>
+#include <QFontDatabase>
+#include <QFontMetrics>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -89,6 +92,52 @@ class TestThemedCapture : public QObject {
             }
         }
         QVERIFY(hasRed && hasGreen && hasBlue);
+    }
+
+    void videoFooterKeepsFullCursorPosition() {
+        Q5250ScreenWidget screen;
+        screen.setCursorEnabled(false);
+        TerminalTheme theme;
+        theme.footerCoordinatesColor = Qt::white;
+        screen.applyTerminalTheme(theme);
+
+        QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        font.setHintingPreference(QFont::PreferNoHinting);
+        screen.setFont(font);
+
+        TerminalCaptureFooter footer;
+        footer.coordinates = QStringLiteral("21/007");
+
+        // Font metrics vary by platform. Exercise a size where rounding the
+        // text advance makes Qt elide this string if one is available.
+        const QImage measurementDevice(1, 1, QImage::Format_ARGB32);
+        int pixelSize = 25;
+        for (int candidate = 10; candidate <= 64; ++candidate) {
+            font.setPixelSize(candidate);
+            const QFontMetrics metrics(font, &measurementDevice);
+            if (metrics.elidedText(footer.coordinates, Qt::ElideRight,
+                                   metrics.horizontalAdvance(footer.coordinates)) != footer.coordinates) {
+                pixelSize = candidate;
+                break;
+            }
+        }
+        font.setPixelSize(pixelSize);
+        const QSize size(1440, pixelSize * 36);
+        const auto style = screen.currentCaptureStyle();
+        const auto actual = screen.compositeScreenImage(size, style, &footer);
+        QCOMPARE(actual.size(), size);
+
+        const TerminalCaptureFooter blankFooter;
+        auto expected = screen.compositeScreenImage(size, style, &blankFooter);
+        const int footerHeight = QFontMetrics(font, &expected).height() + 6;
+        const QRect footerRect(0, size.height() - footerHeight, size.width(), footerHeight);
+        QPainter painter(&expected);
+        painter.setFont(font);
+        painter.setPen(theme.adjustColor(theme.footerCoordinatesColor));
+        painter.drawText(footerRect.adjusted(5, 0, -5, 0), Qt::AlignVCenter | Qt::AlignRight,
+                         footer.coordinates);
+        painter.end();
+        QCOMPARE(actual.copy(footerRect), expected.copy(footerRect));
     }
 
     void backgroundImageUsesCaptureSizeAndLayerOpacity() {

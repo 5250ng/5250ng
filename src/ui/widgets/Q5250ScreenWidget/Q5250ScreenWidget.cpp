@@ -32,6 +32,7 @@
 #include <QPaintEvent>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QtMath>
 
 namespace ui::widgets {
 
@@ -447,7 +448,9 @@ QImage Q5250ScreenWidget::compositeScreenImage(QSize pixelSize, const TerminalCa
         };
         painter.setFont(footerFont);
         const int right = qMax(5, pixelSize.width() - 5);
-        const int positionWidth = qMin(right - 5, footerMetrics.horizontalAdvance(footer->coordinates));
+        // Round up so fractional glyph advances fit before applying elision.
+        const QFontMetricsF preciseMetrics(footerFont, &image);
+        const int positionWidth = qMin(right - 5, qCeil(preciseMetrics.horizontalAdvance(footer->coordinates)));
         const int lineRight = qMax(5, right - positionWidth - 8);
         int x = 5;
         const int footerTop = screenSize.height();
