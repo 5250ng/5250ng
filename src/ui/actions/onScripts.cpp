@@ -436,7 +436,10 @@ void MainWindow::onRunScript(const QString &path) {
             if (execGuard.isNull()) return;
 
             QStringList values;
-            if (ui::dialogs::ScriptInputDialog::ask(labels, masked, &values, this))
+            const bool accepted = ui::dialogs::ScriptInputDialog::ask(labels, masked, &values, this);
+            if (execGuard.isNull() || !execGuard->isRunning())
+                return;
+            if (accepted)
                 execGuard->resumeAfterInput(varNames, values);
             else
                 execGuard->stop();
@@ -853,7 +856,10 @@ void MainWindow::runStartupScript(Session *s) {
             }
 
             QStringList values;
-            if (ui::dialogs::ScriptInputDialog::ask(labels, masked, &values, this))
+            const bool accepted = ui::dialogs::ScriptInputDialog::ask(labels, masked, &values, this);
+            if (execGuard.isNull() || !execGuard->isRunning())
+                return;
+            if (accepted)
                 execGuard->resumeAfterInput(varNames, values);
             else
                 execGuard->stop();
