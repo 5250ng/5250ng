@@ -18,6 +18,7 @@
 #include "network/tn5250_qt/telnet/options.h"
 #include "network/tn5250_qt/telnet/stream_reader.h"
 #include "tn5250/protocol_constants.h"
+#include "tn5250/telnet/record_nop.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -599,6 +600,7 @@ QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks,
     constexpr auto eorOption = static_cast<uint8_t>(telnet::TelnetOption::END_OF_RECORD);
     QVector<ReplayRecord> records;
     QByteArray current;
+    std::vector<std::size_t> nops;
     qint64 currentTs = 0;
     Framing framing = assumeEor ? Framing::AssumedEor : Framing::Unframed;
     bool resync = false;
@@ -611,6 +613,7 @@ QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks,
             // gap. Skip through the next real EOR before accepting data again.
             reader.reset();
             current.clear();
+            nops.clear();
             resync = true;
         }
 
@@ -618,8 +621,10 @@ QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks,
         while (const auto token = reader.next(resync || (framing != Framing::Unframed && !current.isEmpty()))) {
             if (token->kind == Kind::Command && token->byte == eor) {
                 if (!current.isEmpty()) {
+                    tn5250::protocol::discardInterleavedNops(current, nops);
                     records.append({chunk.tsUsec, telnet::repairGdsRecordLength(current)});
                     current.clear();
+                    nops.clear();
                 }
                 framing = Framing::Eor;
                 resync = false;
@@ -627,6 +632,11 @@ QVector<ReplayRecord> extractRecords(const QVector<StreamChunk> &chunks,
                        (token->byte == static_cast<uint8_t>(TelnetCommand::DO) ||
                         token->byte == static_cast<uint8_t>(TelnetCommand::WILL))) {
                 framing = Framing::Eor;
+            } else if (!resync && token->kind == Kind::AmbiguousNop) {
+                nops.push_back(current.size());
+                current.append(static_cast<char>(iac));
+                current.append(static_cast<char>(token->byte));
+                currentTs = chunk.tsUsec;
             } else if (!resync && (token->kind == Kind::Data || token->kind == Kind::UnescapedIac)) {
                 const auto byte = token->kind == Kind::Data ? token->byte : iac;
                 current.append(static_cast<char>(byte));

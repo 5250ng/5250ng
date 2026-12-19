@@ -711,6 +711,24 @@ class TestPcapReplay : public QObject {
         QCOMPARE(session.records[0].timestampUsec, completedAt);
     }
 
+    void testInterleavedNopKeepsEscapedData() {
+        ConversationBuilder conv;
+        conv.handshake();
+        conv.serverSends(telnetNegotiation());
+        const auto record = gdsRecord(QByteArray::fromHex("C1FFF1C2"));
+        const auto next = gdsRecord(QByteArray::fromHex("C3"));
+        const auto escaped = iacEscaped(record);
+        conv.serverSends(escaped.left(escaped.size() - 4) + QByteArray::fromHex("FF"));
+        conv.serverSends(QByteArray::fromHex("F1") + escaped.right(4)
+                         + QByteArray::fromHex("FFF1") + withEor(next));
+
+        ReplaySession session;
+        QString error;
+        QVERIFY2(PcapReplayLoader::loadData(buildClassicPcap(conv.packets), &session, &error), qPrintable(error));
+        QCOMPARE(session.records.size(), 1);
+        QCOMPARE(session.records[0].data, record + next);
+    }
+
     void testGdsLengthRepairedOnlyAtEor() {
         ConversationBuilder conv;
         conv.handshake();

@@ -53,6 +53,11 @@ std::optional<StreamReader::Token> StreamReader::next(bool midRecord) {
             continue;
         }
 
+        if (!m_subnegotiationOption && midRecord && following == static_cast<uint8_t>(TelnetCommand::NOP)) {
+            m_offset += 2;
+            return Token{Kind::AmbiguousNop, following, 0, {}};
+        }
+
         // HIS 2000 before KB Q327297 sent literal X'FF' without doubling it.
         if (!m_subnegotiationOption && (following < eor || (midRecord && following != eor))) {
             ++m_offset;

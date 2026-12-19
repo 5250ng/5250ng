@@ -31,6 +31,7 @@
 #include <QtNetwork/QTcpSocket>
 #include "core/pcap_recorder.h"
 #include <memory>
+#include <vector>
 
 #ifdef HAVE_QT6_SSL
 // moc registers the onSslErrors slot parameter (QList<QSslError>) in the
@@ -248,6 +249,7 @@ class TN5250Client : public QObject {
     // Application bytes of the current record, held until IAC EOR once EOR
     // is negotiated so each record reaches the decoder whole.
     QByteArray m_recordBuffer;
+    std::vector<std::size_t> m_recordNops;
 
     bool m_handshakeComplete;
     QByteArray m_handshakeBuffer;
