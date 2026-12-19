@@ -199,7 +199,7 @@ class Gddm5292Decoder {
                       int minimumPoints, QVector<QPoint> *out);
     void drawClosedOutline(const QVector<QPoint> &points, bool styled);
     // Offset along the current style for the interior PEL at (x, deviceY).
-    int stylePhase(int x, int deviceY) const;
+    int stylePhase(int x, int deviceY, int spanStartX) const;
     bool fail(Result &result, ErrorCode code, int offset, const QString &message);
     // Records a recoverable error. Unlike fail(), the block carries on with the
     // next byte and graphics mode survives; process() completes the block with
