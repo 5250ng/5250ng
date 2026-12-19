@@ -104,6 +104,21 @@ class HeadlessMcpTest(unittest.TestCase):
     def tool(self, name, **args):
         return self.rpc("tools/call", {"name": name, "arguments": args})[0]
 
+    def test_create_session_rejects_non_boolean_tls_before_connecting(self):
+        self.start()
+        with socket.socket() as host:
+            host.bind(("127.0.0.1", 0))
+            host.listen()
+            for value in ("true", 1, None):
+                with self.subTest(useTLS=value):
+                    result = self.tool("create_session", hostname="127.0.0.1",
+                                       port=host.getsockname()[1], useTLS=value)
+                    self.assertTrue(result["isError"], result)
+                    self.assertIn("useTLS must be a boolean", result["content"][0]["text"])
+            host.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                host.accept()
+
     def test_requires_mcp(self):
         process = subprocess.run(
             [BINARY, "--headless"], env=self.env, capture_output=True, text=True, timeout=5
