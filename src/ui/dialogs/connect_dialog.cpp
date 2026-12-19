@@ -27,6 +27,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
+#include "core/read_text_file.h"
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -1131,19 +1132,18 @@ void ConnectDialog::onDeviceComboChanged(int index) {
 }
 
 bool ConnectDialog::attachScriptFromFile(const QString &filePath, bool quiet) {
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    QString error;
+    const auto source = core::readToolTextFile(filePath, QStringLiteral("UTF-8"), error);
+    if (!source) {
         if (!quiet)
             qt_ui_style::StyledMessageBox::warning(this, "Attach Script",
-                QString("Failed to read script file:\n%1").arg(filePath));
+                QString("Failed to read script file:\n%1\n%2").arg(filePath, error));
         return false;
     }
-    QString source = QString::fromUtf8(file.readAll());
-    file.close();
 
     // Parse script and check for errors
     core::scripting::ScriptParser parser;
-    auto result = parser.parse(source);
+    auto result = parser.parse(*source);
     if (result.hasErrors()) {
         if (!quiet) {
             QStringList msgs;
@@ -1162,7 +1162,7 @@ bool ConnectDialog::attachScriptFromFile(const QString &filePath, bool quiet) {
         vars[it.key()] = it.value()->text();
     m_currentConfig.setSessionVariables(vars);
 
-    m_currentConfig.setStartupScriptSource(source);
+    m_currentConfig.setStartupScriptSource(*source);
     m_currentConfig.setStartupScriptName(QFileInfo(filePath).fileName());
     m_currentConfig.setStartupScriptPath(QFileInfo(filePath).absoluteFilePath());
     rebuildScriptVariableFields();

@@ -30,6 +30,7 @@
 #include <QApplication>
 #include <QDesktopServices>
 #include <QDir>
+#include "core/read_text_file.h"
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -670,19 +671,19 @@ void MainWindow::runStartupScript(Session *s) {
             initialVars[it.key()] = it.value();
     }
 
-    // A linked script is re-read from its file; the copy saved with the
-    // session is the fallback when the file is gone.
+    // A linked script is re-read from its file and falls back to the saved
+    // copy when the file is unavailable.
     QString scriptText = s->config.startupScriptSource();
     const QString scriptPath = s->config.startupScriptPath();
     if (s->config.startupScriptLinked() && !scriptPath.isEmpty()) {
-        QFile file(scriptPath);
-        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            scriptText = QString::fromUtf8(file.readAll());
+        QString error;
+        if (const auto source = core::readToolTextFile(scriptPath, QStringLiteral("UTF-8"), error)) {
+            scriptText = *source;
         } else {
-            LOG_WARNING(QString("Startup script: cannot read %1, using the saved copy").arg(scriptPath));
+            const QString message = QString("Cannot read %1: %2 Using the saved copy.").arg(scriptPath, error);
+            LOG_WARNING(QString("Startup script: %1").arg(message));
             if (s->sessionLogger)
-                s->sessionLogger->logEvent(
-                    QString("[SCRIPT] Cannot read %1, using the saved copy").arg(scriptPath));
+                s->sessionLogger->logEvent(QString("[SCRIPT] %1").arg(message));
         }
     }
 

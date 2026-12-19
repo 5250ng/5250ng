@@ -285,7 +285,19 @@ class HeadlessMcpTest(unittest.TestCase):
         self.assertFalse(wait_thread.is_alive())
 
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "Requires POSIX named pipes")
+    def test_linked_startup_script_falls_back_when_replaced_by_named_pipe(self):
+        linked = self.directory / "linked.5250script"
+        os.mkfifo(linked)
+        self.check_file_profile_runs_startup_script({
+            "startupScriptLinked": True,
+            "startupScriptPath": str(linked),
+        })
+
     def test_file_profile_runs_startup_script_without_dialogs(self):
+        self.check_file_profile_runs_startup_script({})
+
+    def check_file_profile_runs_startup_script(self, script_options):
         listener = socket.socket()
         self.addCleanup(listener.close)
         listener.bind(("127.0.0.1", 0))
@@ -317,6 +329,7 @@ class HeadlessMcpTest(unittest.TestCase):
             "hostname": "127.0.0.1",
             "port": listener.getsockname()[1],
             "startupScriptSource": "PAUSE\nPRESS ATTN",
+            **script_options,
         }), encoding="utf-8")
         self.start("-f", str(profile))
         self.assertTrue(pressed.wait(timeout=6), "The headless startup script did not send Attention")
