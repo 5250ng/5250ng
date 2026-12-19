@@ -23,6 +23,7 @@
 #include "ui/dialogs/pc_command_confirm_dialog.h"
 #include <QApplication>
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace ui::rendering {
@@ -164,10 +165,15 @@ void TN5250CommandHandler::connectDecoder(tn5250::client::DecoderAdapter *parser
             m_displayWidget->beginHostScreenUpdate();
     });
     connect(parser, &tn5250::client::DecoderAdapter::recordCompleted, this, [this] {
+        // Clear Unit and a write of blank cells may leave the screen unchanged.
+        const bool displayCommitted = std::exchange(m_explicitDisplayCommand, false);
+        m_writeToDisplayStarted = false;
         if (m_renderer)
             m_renderer->resetRecordWriteAddress();
         if (m_displayWidget)
             m_displayWidget->finishHostScreenRecord();
+        if (displayCommitted)
+            emit hostDisplayCommitted();
     });
     connect(parser, &tn5250::client::DecoderAdapter::parsingFinished, this, [this] {
         if (m_renderer)
@@ -310,6 +316,8 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
 
     bool cursorOverride = false;
     if (!data.isEmpty()) {
+        if (m_writeToDisplayStarted)
+            m_explicitDisplayCommand = true;
         m_displayWidget->hideOperatorErrorLine();
         // The application log is available over MCP. Display bytes can
         // contain values marked as non-display by the host.
@@ -401,6 +409,7 @@ void TN5250CommandHandler::handleRawScreenData(const QByteArray &data) {
 }
 
 void TN5250CommandHandler::onClearScreenRequested() {
+    m_explicitDisplayCommand = true;
     if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
         return;
     }
@@ -432,6 +441,7 @@ void TN5250CommandHandler::onKeyboardUnlockRequested() {
 }
 
 void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2) {
+    m_writeToDisplayStarted = true;
     applyCC1(cc1);
     m_pendingCC2 = cc2;
 }
@@ -833,6 +843,7 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
 }
 
 void TN5250CommandHandler::onClearScreenAlternateRequested() {
+    m_explicitDisplayCommand = true;
     if (!m_displayWidget) {
         return;
     }
@@ -913,6 +924,8 @@ void TN5250CommandHandler::setReplayMode(const QSize &geometryOverride) {
 }
 
 void TN5250CommandHandler::resetStreamState() {
+    m_explicitDisplayCommand = false;
+    m_writeToDisplayStarted = false;
     cancelPcCommand();
     m_gddmDecoder = Gddm5292Decoder();
     if (m_displayWidget)

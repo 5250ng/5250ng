@@ -153,6 +153,10 @@ void McpServer::onSessionClosed(const QString &sessionId) {
     m_registry->removeSession(sessionId);
 }
 
+void McpServer::onFirstDisplayReceived(const QString &sessionId) {
+    m_registry->markFirstDisplayReceived(sessionId);
+}
+
 void McpServer::updateSessionStatus(const QString &sessionId, McpConnectionState state,
                                     const QString &error) {
     MCP_LOG(QString("Session %1: %2").arg(sessionId, connectionStateName(state)));

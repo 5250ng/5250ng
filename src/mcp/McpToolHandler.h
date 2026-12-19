@@ -121,7 +121,7 @@ class McpToolHandler : public QObject {
     // Session lifecycle tools
     QJsonObject handleCreateSession(const QJsonObject &args, const Request &request);
     QJsonObject createSessionResult(const QString &sessionId, const McpSessionInfo &info,
-                                    bool waitRequested, bool expired) const;
+                                    bool waitRequested, bool expired, bool waitForDisplay = false) const;
     QJsonObject handleCloseSession(const QJsonObject &args);
     QJsonObject handleListSessions();
     QJsonObject handleListSavedSessions();

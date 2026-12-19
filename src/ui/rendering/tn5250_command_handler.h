@@ -47,6 +47,7 @@ class TN5250CommandHandler : public QObject {
     Q_OBJECT
 
   signals:
+    void hostDisplayCommitted();
     // The host asked for a Screen Copy (5292 order C1). Nothing is written
     // here: the application decides whether and where to export.
     void screenCopyRequested();
@@ -142,6 +143,8 @@ class TN5250CommandHandler : public QObject {
     Gddm5292Decoder m_gddmDecoder;
     SendToHostFn m_sendToHost;
     SendGDSFn m_sendGDS;
+    bool m_explicitDisplayCommand = false;
+    bool m_writeToDisplayStarted = false;
     uint8_t m_pendingCC2 = 0;
     // A Write Error Code arrived after the WTD whose CC2 is still pending:
     // that CC2 belongs before it and must not unlock the keyboard again

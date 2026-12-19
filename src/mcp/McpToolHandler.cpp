@@ -403,6 +403,13 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, const R
         return makeResult(QString("await_ready_seconds must be an integer between 0 and %1.")
                               .arg(agent::kMaxCreateSessionWaitSeconds), true);
     }
+    const QJsonValue firstDisplay = args.value("await_first_screen");
+    if (!firstDisplay.isUndefined() && !firstDisplay.isBool())
+        return makeResult("await_first_screen must be a boolean.", true);
+    const bool waitForDisplay = firstDisplay.toBool();
+    if (waitForDisplay && waitSeconds == 0)
+        return makeResult("await_first_screen requires a positive await_ready_seconds.", true);
+
     session::SessionConfig config;
     if (!profile.isEmpty()) {
         bool found = false;
@@ -451,20 +458,22 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, const R
         auto *timer = new QTimer(request.lifetime);
         timer->setSingleShot(true);
         timer->setTimerType(Qt::PreciseTimer);
-        const auto finish = [this, timer, request, sessionId](bool expired, bool cancelled) {
+        const auto finish = [this, timer, request, sessionId, waitForDisplay](bool expired, bool cancelled) {
             if (timer->property("finished").toBool())
                 return;
             const auto info = m_registry->session(sessionId);
             const bool ended = info.state == McpConnectionState::Failed || info.state == McpConnectionState::Disconnected;
+            const bool ready = info.state == McpConnectionState::Ready &&
+                (!waitForDisplay || info.firstDisplayReceived);
             if (!expired && !cancelled && !ended && !info.sessionId.isEmpty() &&
-                (!info.displayWidget || (info.state != McpConnectionState::Ready && info.connectionError.isEmpty())))
+                (!info.displayWidget || (!ready && info.connectionError.isEmpty())))
                 return;
 
             timer->setProperty("finished", true);
             timer->stop();
             timer->deleteLater();
             const auto result = cancelled ? makeResult("Connection readiness wait cancelled.", true)
-                                          : createSessionResult(sessionId, info, true, expired);
+                                          : createSessionResult(sessionId, info, true, expired, waitForDisplay);
             if ((expired || cancelled || ended) && !info.displayWidget)
                 m_registry->removeSession(sessionId);
             // The caller records the pending response after returning from
@@ -529,14 +538,15 @@ static QJsonObject connectionDetails(const McpSessionInfo &info) {
                         {"port", info.port},
                         {"tls", info.useTLS},
                         {"state", connectionStateName(info.state)},
-                        {"ready", info.state == McpConnectionState::Ready}};
+                        {"ready", info.state == McpConnectionState::Ready},
+                        {"display_ready", info.firstDisplayReceived}};
     if (!info.connectionError.isEmpty())
         details["error"] = info.connectionError;
     return details;
 }
 
 QJsonObject McpToolHandler::createSessionResult(const QString &sessionId, const McpSessionInfo &info,
-                                               bool waitRequested, bool expired) const {
+                                               bool waitRequested, bool expired, bool waitForDisplay) const {
     QJsonObject details = connectionDetails(info);
     QString text = QString("session_id: %1\n").arg(sessionId);
     QString status;
@@ -558,6 +568,12 @@ QJsonObject McpToolHandler::createSessionResult(const QString &sessionId, const 
         details["ready"] = false;
         details["error"] = "Session creation timed out.";
         text += details.value("error").toString();
+        isError = true;
+    } else if (expired && waitForDisplay && !info.firstDisplayReceived) {
+        status = "timeout";
+        const QString error = "Timed out waiting for the host's first display.";
+        details["error"] = error;
+        text += error;
         isError = true;
     } else if (info.state == McpConnectionState::Ready) {
         status = "ready";

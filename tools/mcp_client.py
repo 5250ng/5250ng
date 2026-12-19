@@ -299,12 +299,17 @@ class Client5250:
         *,
         profile: str | None = None,
         await_ready_seconds: int = 15,
+        await_first_screen: bool = False,
     ) -> dict[str, Any]:
-        """Open a tab and return the connection outcome after a bounded wait."""
+        """Open a tab and wait for negotiation and optionally the first host display."""
         if type(await_ready_seconds) is not int or not 1 <= await_ready_seconds <= 60:
             raise ValueError("await_ready_seconds must be an integer between 1 and 60")
+        if type(await_first_screen) is not bool:
+            raise ValueError("await_first_screen must be a boolean")
         args = self._create_session_arguments(hostname, port, use_tls, profile)
         args["await_ready_seconds"] = await_ready_seconds
+        if await_first_screen:
+            args["await_first_screen"] = True
         result = self._rpc("tools/call", {"name": "create_session", "arguments": args})
         outcome = result.get("_meta", {}).get("5250ng/connection")
         if outcome is None:
@@ -646,11 +651,14 @@ if __name__ == "__main__":
 
         if args.profile:
             print(f"[*] Opening saved profile {args.profile!r} ...")
-            session_id = client.create_session(profile=args.profile)
+            connection = client.create_session_and_wait(profile=args.profile, await_first_screen=True)
         else:
             port = 23 if args.port is None else args.port
             print(f"[*] Creating session to {args.hostname}:{port} (TLS={args.tls}) ...")
-            session_id = client.create_session(args.hostname, port, args.tls)
+            connection = client.create_session_and_wait(args.hostname, port, args.tls, await_first_screen=True)
+        session_id = connection.get("session_id")
+        if not session_id or not connection.get("ready") or not connection.get("display_ready"):
+            raise McpError(connection.get("error") or "The terminal has no confirmed host display.")
         print(f"    Session ID: {session_id}")
 
         if args.login or args.username:

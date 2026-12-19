@@ -1447,6 +1447,18 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     }
 
     session->commandHandler->connectDecoder(session->parser);
+    if (session->mcpControlled && m_mcpServer) {
+        const auto markFirstDisplay = [this, session, workerTabOpen] {
+            using State = tn5250::client::TN5250Client::ConnectionState;
+            if (workerTabOpen() && session->connectionStatus->state() == State::Connected &&
+                session->presentationGeneration == session->connectionGeneration)
+                m_mcpServer->onFirstDisplayReceived(session->mcpSessionId);
+        };
+        connect(session->commandHandler, &ui::rendering::TN5250CommandHandler::hostDisplayCommitted,
+                this, markFirstDisplay);
+        connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::hostPresentationChanged,
+                this, markFirstDisplay);
+    }
 
     // Notify MCP server that the session tab is ready
     if (session->mcpControlled && m_mcpServer) {
