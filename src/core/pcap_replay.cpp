@@ -25,6 +25,7 @@
 #include <QThread>
 #include <algorithm>
 #include <limits>
+#include <QtEndian>
 #include <optional>
 #ifdef Q_OS_UNIX
 #include <fcntl.h>
@@ -157,23 +158,50 @@ bool isPcapNg(const QByteArray &data) {
             || readU32(d + 8, false) == PCAPNG_BYTE_ORDER_MAGIC);
 }
 
-// A capture timestamp in microseconds, clamped to [0, INT64_MAX]: a 64-bit
-// tick count at a coarse resolution (if_tsresol) may not fit, and converting
-// an out-of-range value to an integer is undefined
-qint64 ticksToUsec(quint64 ticks, quint64 ticksPerSecond) {
-    if (ticksPerSecond == 1000000)
-        return ticks > quint64(std::numeric_limits<qint64>::max())
-                   ? std::numeric_limits<qint64>::max()
-                   : qint64(ticks);
-    const long double usec = (long double)ticks * 1000000.0L / (long double)ticksPerSecond;
-    if (!(usec < (long double)std::numeric_limits<qint64>::max()))
-        return std::numeric_limits<qint64>::max();
-    return qint64(usec);
+// Convert only after applying the signed offset. A raw timestamp or an
+// offset by itself can exceed the range while their sum still fits.
+qint64 ticksToUsec(quint64 ticks, quint64 ticksPerSecond, qint64 offsetSeconds) {
+    constexpr quint64 usecPerSecond = 1000000;
+    constexpr qint64 minimum = std::numeric_limits<qint64>::min();
+    constexpr qint64 maximum = std::numeric_limits<qint64>::max();
+    if (ticksPerSecond == usecPerSecond && offsetSeconds == 0)
+        return ticks > quint64(maximum) ? maximum : qint64(ticks);
+
+    const quint64 whole = ticks / ticksPerSecond;
+    const quint64 remainder = ticks % ticksPerSecond;
+    const quint64 fraction = remainder <= std::numeric_limits<quint64>::max() / usecPerSecond
+        ? remainder * usecPerSecond / ticksPerSecond
+        : qMin(usecPerSecond - 1, quint64(static_cast<long double>(remainder) * usecPerSecond / ticksPerSecond));
+
+    // Apply the signed whole-second offset in integer space. Even when
+    // either operand is huge, they can nearly cancel to a small timestamp.
+    if (offsetSeconds < 0) {
+        const quint64 offsetMagnitude = quint64(0) - quint64(offsetSeconds);
+        if (whole < offsetMagnitude) {
+            const quint64 secondsBeforeEpoch = offsetMagnitude - whole;
+            const quint64 maxMagnitude = quint64(maximum) + 1;
+            if (secondsBeforeEpoch > maxMagnitude / usecPerSecond + 1)
+                return minimum;
+            const quint64 magnitude = secondsBeforeEpoch * usecPerSecond - fraction;
+            return magnitude >= maxMagnitude ? minimum : -static_cast<qint64>(magnitude);
+        }
+        const quint64 seconds = whole - offsetMagnitude;
+        if (seconds > quint64(maximum) / usecPerSecond)
+            return maximum;
+        return static_cast<qint64>(qMin(quint64(maximum), seconds * usecPerSecond + fraction));
+    }
+
+    const quint64 maxSeconds = quint64(maximum) / usecPerSecond;
+    const quint64 offset = quint64(offsetSeconds);
+    if (offset > maxSeconds || whole > maxSeconds - offset)
+        return maximum;
+    return static_cast<qint64>(qMin(quint64(maximum), (whole + offset) * usecPerSecond + fraction));
 }
 
 struct PcapNgInterface {
     quint32 linkType = LINKTYPE_ETHERNET;
     quint64 ticksPerSecond = 1000000; // from if_tsresol, default 10^-6
+    qint64 offsetSeconds = 0;        // from if_tsoffset
 };
 
 bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, bool &incomplete, QString *error) {
@@ -217,7 +245,7 @@ bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, bool &incomple
         if (blockType == PCAPNG_IDB && bodyLen >= 8) {
             PcapNgInterface iface;
             iface.linkType = readU16(body, bigEndian);
-            // Walk options looking for if_tsresol (code 9, length 1)
+            // Read the interface clock resolution and offset.
             quint32 opt = 8;
             while (opt + 4 <= bodyLen) {
                 quint16 code = readU16(body + opt, bigEndian);
@@ -233,6 +261,10 @@ bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, bool &incomple
                         for (int i = 0; i < res && i < 19; ++i) ticks *= 10;
                     }
                     iface.ticksPerSecond = ticks;
+                } else if (code == 14 && len == 8) {
+                    const auto *offset = body + opt + 4;
+                    iface.offsetSeconds = bigEndian ? qFromBigEndian<qint64>(offset)
+                                                    : qFromLittleEndian<qint64>(offset);
                 }
                 opt += 4 + ((len + 3u) & ~3u);
             }
@@ -248,7 +280,7 @@ bool parsePcapNg(const QByteArray &data, QVector<RawPacket> *out, bool &incomple
                 PcapNgInterface iface = (ifId < quint32(interfaces.size()))
                     ? interfaces[ifId] : PcapNgInterface{};
                 RawPacket pkt;
-                pkt.tsUsec = ticksToUsec(ts, iface.ticksPerSecond);
+                pkt.tsUsec = ticksToUsec(ts, iface.ticksPerSecond, iface.offsetSeconds);
                 pkt.linkType = iface.linkType;
                 pkt.frame = QByteArray(reinterpret_cast<const char *>(body + 20), capLen);
                 out->append(pkt);

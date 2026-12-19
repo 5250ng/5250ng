@@ -29,6 +29,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QtNumeric>
 #include <limits>
 #include "network/tn5250_qt/devices/devices.h"
 
@@ -285,7 +286,9 @@ void PcapVideoJob::renderNext() {
     do {
         const auto &record = s.capture.records[s.processed];
         const qint64 time = qMax(s.lastCaptureTime, record.timestampUsec);
-        qint64 delta = time - s.lastCaptureTime;
+        qint64 delta;
+        if (qSubOverflow(time, s.lastCaptureTime, &delta))
+            delta = std::numeric_limits<qint64>::max();
         s.lastCaptureTime = time;
         if (s.options.maxIdleUsec)
             delta = qMin(delta, *s.options.maxIdleUsec);
