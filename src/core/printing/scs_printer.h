@@ -47,6 +47,7 @@ class ScsPrinter {
         QList<Underline> underlines = {};
         QList<LineDensity> lineDensities = {};
         qsizetype pageLengthStart = -1;
+        QList<qsizetype> doubleWidthOffsets = {}; // UTF-16 offsets in text
     };
 
     explicit ScsPrinter(CodePage::ID codePage, const QByteArray &dbcsEncoding = {});

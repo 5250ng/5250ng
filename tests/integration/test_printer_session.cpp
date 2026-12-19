@@ -208,6 +208,36 @@ class TestPrinterSession : public QObject {
         QCOMPARE(done.text, QStringLiteral("A日本B"));
     }
 
+    void doubleByteGlyphsUseTwoPrintPositions_data() {
+        QTest::addColumn<QByteArray>("bytes");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QList<qsizetype>>("offsets");
+        QTest::newRow("tab") << QByteArray::fromHex("C10E45620F05C2")
+            << QStringLiteral("A日     B") << QList<qsizetype>{1};
+        QTest::newRow("wrap") << QByteArray::fromHex("2BC10204C10E45620FC2C3")
+            << QStringLiteral("A日B\nC") << QList<qsizetype>{1};
+        QTest::newRow("early wide wrap") << QByteArray::fromHex("2BC10202C10E45620F")
+            << QStringLiteral("A\n日") << QList<qsizetype>{2};
+        QTest::newRow("overwrite half") << QByteArray::fromHex("C10E45620F16C2")
+            << QStringLiteral("A B") << QList<qsizetype>{};
+        QTest::newRow("shifted out backspace") << QByteArray::fromHex("C10E45621645660F")
+            << QStringLiteral("A本") << QList<qsizetype>{1};
+    }
+
+    void doubleByteGlyphsUseTwoPrintPositions() {
+        if (!ScsPrinter::supportsDbcs("ibm-930"))
+            QSKIP("This build has no ICU IBM-930 converter");
+        QFETCH(QByteArray, bytes);
+        QFETCH(QString, text);
+        QFETCH(QList<qsizetype>, offsets);
+        ScsPrinter printer(core::CodePage::ID::CP037, "ibm-930");
+        QVERIFY(printer.receive(printRecord(bytes)).error.isEmpty());
+        const auto result = printer.receive(printRecord({}));
+        QVERIFY(result.complete);
+        QCOMPARE(result.text, text);
+        QCOMPARE(result.doubleWidthOffsets, offsets);
+    }
+
     void displayAssociatesAnExistingPrinterInNewEnviron() {
         session::SessionConfig config;
         config.setHostname(QStringLiteral("127.0.0.1"));

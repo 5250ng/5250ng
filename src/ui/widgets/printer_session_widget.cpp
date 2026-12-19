@@ -45,6 +45,7 @@
 #include <QVBoxLayout>
 #include <QtEndian>
 #include <QtMath>
+#include <algorithm>
 
 namespace ui::widgets {
 
@@ -83,6 +84,11 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
     const auto hasHostPageLength = [&](qsizetype pageEnd) {
         return job.pageLengthStart >= 0 && job.pageLengthStart <= pageEnd;
     };
+    const auto wideOffsets = job.doubleWidthOffsets;
+    const auto wideOffset = [&](qsizetype position) {
+        return std::lower_bound(wideOffsets.cbegin(), wideOffsets.cend(), position);
+    };
+    const qreal columnWidth = metrics.horizontalAdvance(QLatin1Char(' '));
     qreal tallestHostPage = 0;
     qreal widestLine = 0;
     qsizetype position = 0;
@@ -93,7 +99,10 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
         const bool hostPage = hasHostPageLength(position + page.size());
         qreal y = 0;
         for (const auto &line : page.split(QLatin1Char('\n'))) {
-            widestLine = qMax(widestLine, metrics.horizontalAdvance(line));
+            const auto wideCount = wideOffset(position + line.size()) - wideOffset(position);
+            const qreal width = wideCount > 0 ? (line.size() + wideCount) * columnWidth
+                                              : metrics.horizontalAdvance(line);
+            widestLine = qMax(widestLine, width);
             applyDensity(position, index, spacing);
             if (hostPage && !line.isEmpty())
                 tallestHostPage = qMax(tallestHostPage, y + glyphHeight);
@@ -123,12 +132,36 @@ bool paintText(QPagedPaintDevice &device, int resolution, const core::printing::
             painter.save();
             painter.scale(horizontalScale, hostPage ? verticalScale : 1);
             const qreal baseline = metrics.ascent() + y;
-            painter.drawText(QPointF(0, baseline), lines[i]);
+            const auto &line = lines[i];
+            const auto firstWide = wideOffset(offset);
+            const auto lastWide = wideOffset(offset + line.size());
+            const auto advance = [&](qsizetype length) {
+                if (firstWide == lastWide)
+                    return metrics.horizontalAdvance(line.left(length));
+                return (length + (wideOffset(offset + length) - firstWide)) * columnWidth;
+            };
+            if (firstWide == lastWide) {
+                painter.drawText(QPointF(0, baseline), line);
+            } else {
+                // Place each wide glyph and following run at its SCS column.
+                // Font fallback does not necessarily give the CJK glyph two
+                // times the single-byte space width.
+                qsizetype start = 0;
+                for (auto item = firstWide; item != lastWide; ++item) {
+                    const qsizetype end = *item - offset;
+                    if (end > start)
+                        painter.drawText(QPointF(advance(start), baseline), line.mid(start, end - start));
+                    painter.drawText(QPointF(advance(end), baseline), line.mid(end, 1));
+                    start = end + 1;
+                }
+                if (start < line.size())
+                    painter.drawText(QPointF(advance(start), baseline), line.mid(start));
+            }
             while (underline < job.underlines.size() && job.underlines.at(underline).start < offset + lines[i].size()) {
                 const auto &range = job.underlines.at(underline++);
                 const auto start = range.start - offset;
-                const qreal left = metrics.horizontalAdvance(lines[i].left(start));
-                const qreal right = metrics.horizontalAdvance(lines[i].left(start + range.length));
+                const qreal left = advance(start);
+                const qreal right = advance(start + range.length);
                 const auto position = baseline + underlineOffset;
                 painter.fillRect(QRectF(left, position - underlineWidth / 2, right - left, underlineWidth),
                                  painter.pen().color());

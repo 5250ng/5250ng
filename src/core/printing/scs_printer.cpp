@@ -170,18 +170,29 @@ void ScsPrinter::decode(Result &result) const {
             result.lineDensities.append({output.size(), lineDensity});
             recordedDensity = lineDensity;
         }
-        for (qsizetype start = 0; start < line.size();) {
-            if (!underline.testBit(start)) {
-                ++start;
+        // A null cell is the second half of a DBCS glyph. It occupies a
+        // physical column, but contributes no character to the output.
+        qsizetype underlineStart = -1;
+        const auto closeUnderline = [&] {
+            if (underlineStart < 0)
+                return;
+            result.underlines.append({underlineStart, output.size() - underlineStart});
+            underlineStart = -1;
+        };
+        for (qsizetype pos = 0; pos < line.size(); ++pos) {
+            if (line.at(pos).isNull())
                 continue;
+            if (underline.testBit(pos)) {
+                if (underlineStart < 0)
+                    underlineStart = output.size();
+            } else {
+                closeUnderline();
             }
-            qsizetype end = start + 1;
-            while (end < line.size() && underline.testBit(end))
-                ++end;
-            result.underlines.append({output.size() + start, end - start});
-            start = end;
+            if (pos + 1 < line.size() && line.at(pos + 1).isNull())
+                result.doubleWidthOffsets.append(output.size());
+            output.append(line.at(pos));
         }
-        output.append(line);
+        closeUnderline();
         line.clear();
         underline.fill(false);
     };
@@ -211,20 +222,47 @@ void ScsPrinter::decode(Result &result) const {
         }
         ++lineCount;
     };
-    auto addCharacter = [&](QChar character) {
-        if (column >= lineWidth)
+    auto addCharacter = [&](QChar character, qsizetype width) {
+        if (width > lineWidth) {
+            *error = QStringLiteral("A double-byte printer glyph is wider than the configured line.");
+            return;
+        }
+        if (column + width > lineWidth)
             nextLine(QLatin1Char('\n'), false);
         beginLine();
-        if (column >= line.size()) {
-            line.append(QString(column - line.size(), QLatin1Char(' ')) + character);
-        } else if (character == QLatin1Char('_') && !line.at(column).isSpace() && line.at(column) != character) {
-            // SCS underlines a glyph by backing up and overprinting an underscore.
-            underline.setBit(column);
-        } else {
-            line[column] = character;
-            underline.clearBit(column);
+
+        const qsizetype end = column + width;
+        if (column < line.size() && width == 1 && character == QLatin1Char('_')) {
+            const qsizetype glyph = line.at(column).isNull() ? column - 1 : column;
+            if (!line.at(glyph).isSpace() && line.at(glyph) != character) {
+                underline.setBit(glyph);
+                column = end;
+                wordStart = column;
+                return;
+            }
         }
-        ++column;
+
+        // Overwriting either half of a DBCS glyph clears the other half.
+        // Leave an ordinary blank where the previous glyph extended beyond
+        // the new one so already-positioned text retains its columns.
+        if (column < line.size() && line.at(column).isNull()) {
+            line[column - 1] = QLatin1Char(' ');
+            underline.clearBit(column - 1);
+        }
+        if (end < line.size() && line.at(end).isNull()) {
+            line[end] = QLatin1Char(' ');
+            underline.clearBit(end);
+        }
+        if (end > line.size())
+            line.resize(end, QLatin1Char(' '));
+
+        line[column] = character;
+        underline.clearBit(column);
+        if (width == 2) {
+            line[column + 1] = QChar::Null;
+            underline.clearBit(column + 1);
+        }
+        column = end;
         if (character.isSpace() || character == QLatin1Char('_'))
             wordStart = column;
     };
@@ -261,7 +299,7 @@ void ScsPrinter::decode(Result &result) const {
             } else
 #endif
                 character = m_codePage.toUnicode(value);
-            addCharacter(character.isPrint() ? character : QLatin1Char(' '));
+            addCharacter(character.isPrint() ? character : QLatin1Char(' '), shiftedOut ? 2 : 1);
         } else {
             switch (value) {
             case 0x00: // Null
@@ -308,7 +346,10 @@ void ScsPrinter::decode(Result &result) const {
                     *error = QStringLiteral("Double-byte data requires a 5553 printer session.");
                 shiftedOut = value == 0x0e;
                 break;
-            case 0x16: // Backspace.
+            case 0x16: // Backspace follows the active shift width.
+                column = qMax<qsizetype>(0, column - (shiftedOut ? 2 : 1));
+                wordStart = column;
+                break;
             case 0x1a: // Unit backspace.
             case 0x36: // Numeric backspace.
                 if (column > 0) --column;
@@ -432,6 +473,7 @@ void ScsPrinter::decode(Result &result) const {
     } else {
         result.underlines.clear();
         result.lineDensities.clear();
+        result.doubleWidthOffsets.clear();
         result.pageLengthStart = -1;
     }
 }
