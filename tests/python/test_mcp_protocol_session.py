@@ -92,6 +92,71 @@ class McpProtocolSessionTest(unittest.TestCase):
             self.assertEqual(cleanup.args, ("DELETE", "/mcp"))
             self.assertEqual(cleanup.kwargs["headers"]["Mcp-Session-Id"], "cleanup-session")
 
+    def test_cli_closes_terminal_before_protocol_session_on_read_failure(self):
+        with patch("http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.side_effect = [
+                response(200, {"result": {"protocolVersion": "2025-03-26",
+                                          "serverInfo": {"name": "5250ng", "version": "test"}}},
+                         "cleanup-session"),
+                response(202),
+                response(200, {"result": {"isError": False, "content": [
+                    {"text": "session_id: fixture-terminal"},
+                ]}}),
+                response(200, {"result": {"isError": True, "content": [
+                    {"text": "Test screen read failure"},
+                ]}}),
+                response(200, {"result": {"isError": False, "content": []}}),
+                response(202),
+            ]
+            stderr = io.StringIO()
+            with patch.object(sys, "argv", ["mcp_client.py", "--profile", "Test"]):
+                with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as exit_status:
+                        runpy.run_path("tools/mcp_client.py", run_name="__main__")
+
+            self.assertEqual(exit_status.exception.code, 1)
+            self.assertIn("Test screen read failure", stderr.getvalue())
+            close_terminal, close_protocol = connection.request.call_args_list[-2:]
+            self.assertEqual(json.loads(close_terminal.kwargs["body"])["params"], {
+                "name": "close_session", "arguments": {"session_id": "fixture-terminal"},
+            })
+            self.assertEqual(close_protocol.args, ("DELETE", "/mcp"))
+
+    def test_cli_closes_protocol_even_when_terminal_cleanup_response_is_malformed(self):
+        malformed_cleanup = response(200)
+        malformed_cleanup.read.return_value = b"invalid json"
+        with patch("http.client.HTTPConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.side_effect = [
+                response(200, {"result": {"protocolVersion": "2025-03-26",
+                                          "serverInfo": {"name": "5250ng", "version": "test"}}},
+                         "cleanup-session"),
+                response(202),
+                response(200, {"result": {"isError": False, "content": [
+                    {"text": "session_id: fixture-terminal"},
+                ]}}),
+                response(200, {"result": {"isError": True, "content": [
+                    {"text": "Test screen read failure"},
+                ]}}),
+                malformed_cleanup,
+                response(202),
+            ]
+            stderr = io.StringIO()
+            with patch.object(sys, "argv", ["mcp_client.py", "--profile", "Test"]):
+                with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as exit_status:
+                        runpy.run_path("tools/mcp_client.py", run_name="__main__")
+
+            self.assertEqual(exit_status.exception.code, 1)
+            self.assertIn("Test screen read failure", stderr.getvalue())
+            self.assertIn("Invalid JSON in the MCP response", stderr.getvalue())
+            close_terminal, close_protocol = connection.request.call_args_list[-2:]
+            self.assertEqual(json.loads(close_terminal.kwargs["body"])["params"], {
+                "name": "close_session", "arguments": {"session_id": "fixture-terminal"},
+            })
+            self.assertEqual(close_protocol.args, ("DELETE", "/mcp"))
+
     def test_environment_token_is_used_on_every_request(self):
         with patch.dict(os.environ, {"MCP_5250NG_TOKEN": "synthetic-env-token"}):
             client = Client5250()
