@@ -213,7 +213,7 @@ bool ScreenHistory::exportJson(const QString &path, const QString &hostname, QSt
     }
     if (!writePart(file, "]}\n", error))
         return false;
-    if (!file.commit()) {
+    if (!file.flush() || !file.commit()) {
         error = file.errorString();
         return false;
     }

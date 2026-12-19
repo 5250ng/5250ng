@@ -26,6 +26,11 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using core::CodePage;
 using ui::widgets::CellAttributes;
 using ui::widgets::Q5250ScreenWidget;
@@ -155,6 +160,43 @@ class TestHistoryJson : public QObject {
         QVERIFY(!target.isViewingHistory());
         QCOMPARE(target.screenBuffer()->character(0, 0), uint8_t(0xD3));
     }
+
+#ifdef Q_OS_UNIX
+    void shortWritePreservesExistingExport() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath("history.json");
+
+        Q5250ScreenWidget widget;
+        record(widget, 0xC1);
+        QString error;
+        QVERIFY2(widget.screenHistory()->exportJson(path, "example.test", error), qPrintable(error));
+        QFile original(path);
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        const QByteArray expected = original.readAll();
+        original.close();
+        QVERIFY(expected.size() > 3);
+
+        struct rlimit originalLimit;
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &originalLimit), 0);
+        const struct rlimit shortLimit{static_cast<rlim_t>(expected.size() - 3),
+                                       originalLimit.rlim_max};
+        auto previousHandler = std::signal(SIGXFSZ, SIG_IGN);
+        QVERIFY(previousHandler != SIG_ERR);
+        const int limited = setrlimit(RLIMIT_FSIZE, &shortLimit);
+        const bool exported = limited == 0
+            && widget.screenHistory()->exportJson(path, "example.test", error);
+        const int restored = setrlimit(RLIMIT_FSIZE, &originalLimit);
+        std::signal(SIGXFSZ, previousHandler);
+
+        QCOMPARE(limited, 0);
+        QCOMPARE(restored, 0);
+        QVERIFY(!exported);
+        QVERIFY(!error.isEmpty());
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QCOMPARE(original.readAll(), expected);
+    }
+#endif
 
     void rejectsInvalidFilesWithoutReplacingHistory_data() {
         QTest::addColumn<QString>("part");
