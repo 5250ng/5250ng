@@ -825,6 +825,7 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID) 
             m_insertMode = false;
             notifyTerminalStateChanged();
         }
+        emit aidResponseSent();
     } else {
         if (m_keyboardState == KeyboardState::ErrorLocked)
             return;
@@ -1181,6 +1182,7 @@ void Q5250ScreenWidget::sendAutoEnter() {
         m_insertMode = false;
         notifyTerminalStateChanged();
     }
+    emit aidResponseSent();
 }
 
 bool Q5250ScreenWidget::aidSendsNoFieldData(const uint8_t mask[3], uint8_t aidByte) {

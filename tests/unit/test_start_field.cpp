@@ -181,11 +181,16 @@ class TestStartField : public QObject {
 
     void readInputUsesMasterMdtAndFixedScreenOrder() {
         ui::widgets::Q5250ScreenWidget widget;
-        // Define the later field first, then an earlier one with an embedded
-        // NUL and trailing NUL. The Read command follows the screen write.
-        present(widget, QByteArray::fromHex("1102051D4000200003C240401101011D4000200003C1000004420000"));
+        // Define the later field first, then an earlier one with nulls.
+        tn5250::client::DecoderAdapter decoder;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.connectDecoder(&decoder);
+        decoder.parseData(gdsRecord(tn5250::protocol::GDS_OPCODE_PUT_GET,
+            QByteArray::fromHex("041100001102051D4000200003C240401101011D4000200003C10000")));
         QSignalSpy reply(&widget, &ui::widgets::Q5250ScreenWidget::inputReady);
         const auto pressEnter = [&] {
+            decoder.parseData(gdsRecord(tn5250::protocol::GDS_OPCODE_PUT_GET, QByteArray::fromHex("04420000")));
             widget.moveCursor(0, 1);
             widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
             widget.dispatchMappedAction(core::MappedAction::Enter);
@@ -241,6 +246,73 @@ class TestStartField : public QObject {
         QCOMPARE(response, QByteArray::fromHex("010100C14040C24040"));
         QCOMPARE(widget.readType(), uint8_t(0x42));
         QVERIFY(widget.screenBuffer()->getField(0, 1).modified);
+    }
+
+    void applyReadControlsOnceAfterSendingAid_data() {
+        QTest::addColumn<QByteArray>("read");
+        QTest::addColumn<QByteArray>("response");
+        QTest::newRow("input fields") << QByteArray::fromHex("04424009") << QByteArray::fromHex("0102F1C14040");
+        QTest::newRow("MDT fields") << QByteArray::fromHex("04524009") << QByteArray::fromHex("0102F1110102C14040");
+        QTest::newRow("MDT alternate") << QByteArray::fromHex("04824009") << QByteArray::fromHex("0102F1110102C14040");
+    }
+
+    void applyReadControlsOnceAfterSendingAid() {
+        using namespace tn5250::protocol;
+        QFETCH(QByteArray, read);
+        QFETCH(QByteArray, response);
+        ui::widgets::Q5250ScreenWidget widget;
+        tn5250::client::DecoderAdapter decoder;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.connectDecoder(&decoder);
+        auto *screen = widget.screenBuffer();
+        decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET, QByteArray::fromHex("041100001101011D4800200003C1")));
+        widget.moveCursor(0, 1);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+
+        decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET, read));
+        QVERIFY(screen->getField(0, 1).modified);
+        QVERIFY(!widget.messageWaiting());
+        QByteArray sent;
+        bool modifiedAtSend = false;
+        connect(&widget, &ui::widgets::Q5250ScreenWidget::inputReady, this, [&](const QByteArray &payload) {
+            sent = payload;
+            modifiedAtSend = screen->getField(0, 1).modified;
+        });
+        widget.dispatchMappedAction(core::MappedAction::Enter);
+        QCOMPARE(sent, response);
+        QVERIFY(modifiedAtSend);
+        QVERIFY(!screen->getField(0, 1).modified);
+        QVERIFY(widget.messageWaiting());
+        QCOMPARE(widget.keyboardState(), ui::widgets::KeyboardState::Unlocked);
+
+        screen->markFieldModified(0, 1);
+        widget.dispatchMappedAction(core::MappedAction::Enter);
+        QVERIFY(screen->getField(0, 1).modified);
+        QCOMPARE(widget.keyboardState(), ui::widgets::KeyboardState::Locked);
+    }
+
+    void restoreReinstatesPendingReadAndControls() {
+        using namespace tn5250::protocol;
+        ui::widgets::Q5250ScreenWidget widget;
+        tn5250::client::DecoderAdapter decoder;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.connectDecoder(&decoder);
+        decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET,
+            QByteArray::fromHex("041100001101011D4800200003C113010204424009")));
+        const QByteArray saved = handler.buildSaveScreenResponse();
+        decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET, QByteArray::fromHex("0440")));
+        QCOMPARE(widget.readType(), uint8_t(CC_READ_MDT_FIELDS));
+        decoder.parseData(gdsRecord(GDS_OPCODE_RESTORE, saved));
+        QCOMPARE(widget.readType(), uint8_t(CC_READ_INPUT_FIELDS));
+
+        QSignalSpy reply(&widget, &ui::widgets::Q5250ScreenWidget::inputReady);
+        widget.dispatchMappedAction(core::MappedAction::Enter);
+        QCOMPARE(reply.size(), 1);
+        QCOMPARE(reply.takeFirst().first().toByteArray(), QByteArray::fromHex("0102F1C14040"));
+        QVERIFY(!widget.screenBuffer()->getField(0, 1).modified);
+        QVERIFY(widget.messageWaiting());
     }
 
     void readMdtAlternatePreservesLeadingAndEmbeddedNulls() {

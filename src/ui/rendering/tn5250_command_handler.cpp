@@ -96,8 +96,13 @@ TN5250CommandHandler::TN5250CommandHandler(QObject *parent)
     : QObject(parent) {}
 
 void TN5250CommandHandler::setDisplayWidget(ui::widgets::Q5250ScreenWidget *widget) {
+    QObject::disconnect(m_aidResponseConnection);
     m_displayWidget = widget;
     m_renderer = widget ? std::make_unique<TN5250StreamRenderer>(widget) : nullptr;
+    cancelPendingRead();
+    if (widget)
+        m_aidResponseConnection = connect(widget, &ui::widgets::Q5250ScreenWidget::aidResponseSent,
+                                          this, &TN5250CommandHandler::onAidResponseSent);
 }
 
 void TN5250CommandHandler::setSendToHostCallback(SendToHostFn fn) {
@@ -181,14 +186,12 @@ void TN5250CommandHandler::handleTN5250Command(tn5250::client::TN5250Command cmd
 
     switch (cmd) {
     case tn5250::client::TN5250Command::READ_MDT_FIELDS:
-        m_readType = 0x52;
-        if (m_displayWidget) m_displayWidget->setReadType(0x52);
-        logger::Logger::instance()->debug("CommandHandler: READ_MDT_FIELDS - awaiting user AID key");
-        break;
-
+    case tn5250::client::TN5250Command::READ_INPUT_FIELDS:
     case tn5250::client::TN5250Command::READ_MDT_FIELDS_ALT:
-        m_readType = tn5250::protocol::CC_READ_MDT_FIELDS_ALT;
-        if (m_displayWidget) m_displayWidget->setReadType(m_readType);
+        if (data.size() == 2) {
+            m_pendingReadControls = ReadControls{static_cast<uint8_t>(data[0]), static_cast<uint8_t>(data[1])};
+            m_displayWidget->setReadType(static_cast<uint8_t>(cmd));
+        }
         break;
 
     case tn5250::client::TN5250Command::READ_MODIFIED_IMMEDIATE_ALT:
@@ -204,12 +207,6 @@ void TN5250CommandHandler::handleTN5250Command(tn5250::client::TN5250Command cmd
     case tn5250::client::TN5250Command::READ_MODIFY:
     case tn5250::client::TN5250Command::READ_MODIFY_WRITE:
         logger::Logger::instance()->debug("CommandHandler: READ_MODIFY command (not yet implemented)");
-        break;
-
-    case tn5250::client::TN5250Command::READ_INPUT_FIELDS:
-        m_readType = 0x42;
-        if (m_displayWidget) m_displayWidget->setReadType(0x42);
-        logger::Logger::instance()->debug("CommandHandler: READ_INPUT_FIELDS - awaiting user AID key");
         break;
 
     case tn5250::client::TN5250Command::READ_IMMEDIATE:
@@ -366,6 +363,7 @@ void TN5250CommandHandler::onClearScreenRequested() {
     }
     if (m_renderer)
         m_renderer->resetRecordWriteAddress();
+    cancelPendingRead();
     // Clear Unit starts a new presentation space.  An Insert Cursor address
     // from the previous screen must not be reused when the new screen omits
     // an IC order (QSH does this); cursor selection then falls back to the
@@ -391,25 +389,17 @@ void TN5250CommandHandler::onKeyboardUnlockRequested() {
 }
 
 void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2) {
-    if (!m_displayWidget || !m_displayWidget->screenBuffer()) {
-        return;
-    }
-    auto *screen = m_displayWidget->screenBuffer();
+    applyCC1(cc1);
+    m_pendingCC2 = cc2;
+}
 
-    // CC1 top 3 bits (0xE0) control lock/MDT/field operations
-    // per SA21-9247 / lib5250 reference implementation
-    uint8_t cc1Hi = cc1 & 0xE0;
-    LOG_DEBUG(QString("CommandHandler: CC1=0x%1 CC2=0x%2 cc1Hi=0x%3"
-        " [CC2: msgOn=%4 msgOff=%5 alarm=%6 unlockKbd=%7 blinkOn=%8 blinkOff=%9 icUlock=%10]")
-        .arg(cc1, 2, 16, QChar('0')).arg(cc2, 2, 16, QChar('0'))
-        .arg(cc1Hi, 2, 16, QChar('0'))
-        .arg((cc2 & 0x01) ? "Y" : "N")
-        .arg((cc2 & 0x02) ? "Y" : "N")
-        .arg((cc2 & 0x04) ? "Y" : "N")
-        .arg((cc2 & 0x08) ? "Y" : "N")
-        .arg((cc2 & 0x10) ? "Y" : "N")
-        .arg((cc2 & 0x20) ? "Y" : "N")
-        .arg((cc2 & 0x40) ? "Y" : "N"));
+void TN5250CommandHandler::applyCC1(uint8_t cc1) {
+    if (!m_displayWidget || !m_displayWidget->screenBuffer())
+        return;
+
+    auto *screen = m_displayWidget->screenBuffer();
+    const uint8_t cc1Hi = cc1 & 0xE0;
+    LOG_DEBUG(QString("CommandHandler: CC1=0x%1").arg(cc1, 2, 16, QChar('0')));
 
     // CC1 top 3 bits determine lock + MDT/field operations
     // All values except 0x00 lock the keyboard
@@ -469,8 +459,6 @@ void TN5250CommandHandler::onControlCharactersReceived(uint8_t cc1, uint8_t cc2)
     if (lockKbd) {
         m_displayWidget->setKeyboardState(ui::widgets::KeyboardState::Locked);
     }
-
-    m_pendingCC2 = cc2;
 }
 
 void TN5250CommandHandler::processDeferredCC2(uint8_t cc2, bool cursorOverride) {
@@ -789,6 +777,15 @@ QByteArray TN5250CommandHandler::buildSaveScreenResponse() {
     out.append(static_cast<char>(curRow + 1));
     out.append(static_cast<char>(curCol + 1));
 
+    // Restore starts with Clear Unit. Reinstall the read and its controls
+    // after the saved Write to Display has restored the presentation space.
+    if (m_pendingReadControls) {
+        out.append(static_cast<char>(ESC));
+        out.append(static_cast<char>(m_displayWidget->readType()));
+        out.append(static_cast<char>(m_pendingReadControls->cc1));
+        out.append(static_cast<char>(m_pendingReadControls->cc2));
+    }
+
     return out;
 }
 
@@ -798,6 +795,7 @@ void TN5250CommandHandler::onClearScreenAlternateRequested() {
     }
     if (m_renderer)
         m_renderer->resetRecordWriteAddress();
+    cancelPendingRead();
     m_displayWidget->clearICAddress();
     m_displayWidget->setCmdKeyMask(0, 0, 0);
     const QSize size = m_replayGeometryOverride.isValid() ? m_replayGeometryOverride : QSize(132, 27);
@@ -876,7 +874,24 @@ void TN5250CommandHandler::resetReplayState() {
     m_pendingCC2 = 0;
     m_errorCodeAfterCC2 = false;
     m_errorCodeSetCursor = false;
-    m_readType = 0;
+    cancelPendingRead();
+}
+
+void TN5250CommandHandler::cancelPendingRead() {
+    m_pendingReadControls.reset();
+    if (m_displayWidget)
+        m_displayWidget->setReadType(tn5250::protocol::CC_READ_MDT_FIELDS);
+}
+
+void TN5250CommandHandler::onAidResponseSent() {
+    const auto controls = m_pendingReadControls;
+    if (!controls)
+        return;
+
+    cancelPendingRead();
+    applyCC1(controls->cc1);
+    if (controls->cc2)
+        processDeferredCC2(controls->cc2);
 }
 
 void TN5250CommandHandler::onCancelInviteReceived() {
