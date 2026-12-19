@@ -33,13 +33,14 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
 
     QByteArray processed;
     const bool printer = isPrinterTerminal();
-    const auto rejectPrinterInput = [this] {
+    const auto rejectOversizedInput = [this, printer] {
         m_telnetReader.reset();
         m_recordBuffer.clear();
         m_handshakeBuffer.clear();
         disconnectFromHost();
-        emit errorOccurred(QStringLiteral("The printer receive buffer exceeded the %1 MiB limit before the Telnet block ended.")
-                               .arg(maxPrinterReceiveBytes / (1024 * 1024)));
+        emit errorOccurred(QStringLiteral("The %1 receive buffer exceeded the %2 MiB limit before the Telnet block ended.")
+                               .arg(printer ? QStringLiteral("printer") : QStringLiteral("display"))
+                               .arg(maxReceiveBytes / (1024 * 1024)));
     };
 
     // Once EOR is negotiated, application bytes are collected per record and
@@ -47,7 +48,7 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
     // wrong cannot swallow the records that follow it.
     auto framing = [this]() { return m_handshakeComplete && m_eorNegotiated; };
     auto appendData = [&](uint8_t b) {
-        if (printer && m_recordBuffer.size() + m_handshakeBuffer.size() + processed.size() >= maxPrinterReceiveBytes)
+        if (m_recordBuffer.size() + m_handshakeBuffer.size() + processed.size() >= maxReceiveBytes)
             return false;
         if (framing()) {
             if (!processed.isEmpty()) {
@@ -66,7 +67,7 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
         switch (token->kind) {
         case Kind::Data:
             if (!appendData(token->byte)) {
-                rejectPrinterInput();
+                rejectOversizedInput();
                 return;
             }
             break;
@@ -74,7 +75,7 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
             logger::Logger::instance()->warning(
                 "[TN5250->Client]: Unescaped IAC byte in the stream, treating it as data");
             if (!appendData(static_cast<uint8_t>(TelnetCommand::IAC))) {
-                rejectPrinterInput();
+                rejectOversizedInput();
                 return;
             }
             break;
@@ -86,8 +87,8 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
             handleTelnetCommand(token->byte, token->option);
             break;
         case Kind::Subnegotiation:
-            if (printer && token->payload.size() > maxPrinterReceiveBytes) {
-                rejectPrinterInput();
+            if (token->payload.size() > maxReceiveBytes) {
+                rejectOversizedInput();
                 return;
             }
             if (!printer && token->payload.size() <= 65536) {
@@ -123,8 +124,8 @@ void TN5250Client::processTelnetData(const QByteArray &data) {
         }
     }
 
-    if (printer && m_telnetReader.pendingSubnegotiationBytes() > maxPrinterReceiveBytes) {
-        rejectPrinterInput();
+    if (m_telnetReader.pendingSubnegotiationBytes() > maxReceiveBytes) {
+        rejectOversizedInput();
         return;
     }
 

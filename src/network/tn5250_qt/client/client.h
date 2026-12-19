@@ -162,7 +162,7 @@ class TN5250Client : public QObject {
 
   private:
     // Bound a printer application batch independently of the SCS job size.
-    static constexpr qsizetype maxPrinterReceiveBytes = 4 * 1024 * 1024;
+    static constexpr qsizetype maxReceiveBytes = 4 * 1024 * 1024;
     static constexpr qint64 printerSocketReadBufferBytes = 64 * 1024;
 
     // State management
