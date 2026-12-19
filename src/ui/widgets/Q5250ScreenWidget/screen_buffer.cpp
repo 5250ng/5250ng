@@ -526,6 +526,12 @@ QByteArray ScreenBuffer::getFieldData(const Field &field) const {
 
 QByteArray ScreenBuffer::getInboundFieldData(const Field &field) const {
     QByteArray data = getFieldData(field);
+    // The high byte of each FCW identifies the operation. Transparent
+    // input sends every field byte, including trailing and embedded nulls.
+    for (qsizetype i = 0; i + 1 < field.controlWords.size(); i += 2) {
+        if (static_cast<uint8_t>(field.controlWords.at(i)) == 0x84)
+            return data;
+    }
     if (isSignedNumeric(field) && data.size() == field.length) {
         const bool negative = static_cast<uint8_t>(data.back()) == 0x60;
         data.chop(1);
