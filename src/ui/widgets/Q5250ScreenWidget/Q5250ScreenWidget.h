@@ -303,6 +303,7 @@ class Q5250ScreenWidget : public QWidget {
     // Inject a single character as if typed into the active field (used by
     // the virtual keyboard widget). Respects read-only/keyboard-lock state.
     void dispatchCharacter(QChar ch, bool recordText = false);
+    void dispatchScriptAction(core::MappedAction action);
     // Select a menu option as a clicked menu hotspot does: put `number` in
     // the menu's selection field (the input field where the host placed the
     // cursor, else the one under the cursor), replacing what is there, and

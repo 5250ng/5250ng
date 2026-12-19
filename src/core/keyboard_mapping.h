@@ -102,6 +102,8 @@ inline uint qHash(const KeyChord &c, uint seed = 0) noexcept {
 class KeyboardMapping {
   public:
     static KeyboardMapping &instance();
+    // ScriptExecutor emits chords from the standard bindings.
+    static MappedAction scriptAction(int key, Qt::KeyboardModifiers modifiers);
 
     // Persistence (uses QSettings group "KeyboardMapping").
     void load();

@@ -416,6 +416,18 @@ void Q5250ScreenWidget::dispatchMappedAction(core::MappedAction action) {
     }
 }
 
+void Q5250ScreenWidget::dispatchScriptAction(core::MappedAction action) {
+    if (action == core::MappedAction::None || !acceptsInput(action))
+        return;
+
+    // AIDs are recorded from the terminal response itself.
+    const QPointer<Q5250ScreenWidget> display(this);
+    if (action > core::MappedAction::SysReq)
+        emit logicalKeyRecorded(action);
+    if (display)
+        dispatchMappedAction(action);
+}
+
 void Q5250ScreenWidget::dispatchCharacter(QChar ch, bool recordText) {
     if (!m_screenBuffer || !m_encoder) return;
     if (m_readOnly && !m_mcpInjecting) return;
