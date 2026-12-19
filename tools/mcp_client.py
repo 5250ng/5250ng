@@ -121,9 +121,16 @@ class Client5250:
         if not data:
             return None
 
-        result = json.loads(data)
+        try:
+            result = json.loads(data)
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise McpError("Invalid JSON in the MCP response") from error
+        if not isinstance(result, dict):
+            raise McpError("Expected a JSON object in the MCP response")
         if "error" in result:
             err = result["error"]
+            if not isinstance(err, dict):
+                raise McpError("Invalid JSON-RPC error in the MCP response")
             raise McpError(err.get("message", str(err)), err.get("code"))
 
         if method == "initialize":
@@ -139,12 +146,17 @@ class Client5250:
             "name": name,
             "arguments": arguments or {},
         })
-        # Extract text from the MCP content array
-        is_error = result.get("isError", False)
+        if not isinstance(result, dict):
+            raise McpError("Expected a tool result in the MCP response")
         content_list = result.get("content", [])
-        text = "\n".join(c.get("text", "") for c in content_list)
+        if not isinstance(content_list, list) or not all(
+            isinstance(item, dict) and isinstance(item.get("text", ""), str)
+            for item in content_list
+        ):
+            raise McpError("Invalid tool content in the MCP response")
+        text = "\n".join(item.get("text", "") for item in content_list)
 
-        if is_error:
+        if result.get("isError", False):
             raise McpError(text)
         return text
 
@@ -573,6 +585,7 @@ if __name__ == "__main__":
         parser.error("--password requires --username")
 
     client = None
+    session_id = None
     try:
         client = Client5250(args.mcp_host, args.mcp_port)
         print("[*] Initializing MCP session ...")
@@ -608,13 +621,19 @@ if __name__ == "__main__":
 
         print("[*] Closing session ...")
         client.close_session(session_id)
+        session_id = None
         print("[*] Done.")
 
-    except McpError as error:
+    except (McpError, OSError, http.client.HTTPException) as error:
         print(f"    ERROR: {error}", file=sys.stderr)
         sys.exit(1)
     finally:
         if client is not None:
+            if session_id is not None:
+                try:
+                    client.close_session(session_id)
+                except (McpError, OSError, http.client.HTTPException) as error:
+                    print(f"    Could not close terminal: {error}", file=sys.stderr)
             try:
                 client.close()
             except (McpError, OSError, http.client.HTTPException):
