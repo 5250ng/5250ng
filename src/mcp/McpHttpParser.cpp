@@ -162,18 +162,10 @@ bool McpHttpParser::feed(const QByteArray &data) {
         m_headersParsed = true;
     }
 
-    // Check if we have the full body
-    if (m_headersParsed) {
-        int available = m_buffer.size() - m_bodyStart;
-        if (available > kMaxBodySize) {
-            m_error = true;
-            m_errorMessage = QStringLiteral("Request body exceeds maximum size");
-            return false;
-        }
-        if (available >= m_contentLength) {
-            m_request.body = m_buffer.mid(m_bodyStart, m_contentLength);
-            return true;
-        }
+    // Bytes beyond Content-Length belong to the next request.
+    if (m_buffer.size() - m_bodyStart >= m_contentLength) {
+        m_request.body = m_buffer.mid(m_bodyStart, m_contentLength);
+        return true;
     }
 
     return false;
