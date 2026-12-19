@@ -61,6 +61,8 @@ class TestSaveSessionProfileEdits : public QObject {
     void cleanup();
 
     void saveAsksBeforeReplacingEditedProfile();
+    void saveAsSameNameAsksOnlyWhenProfileChanged();
+    void saveAsChecksForProfileCreatedDuringNamePrompt();
     void saveAsCompletesAfterClosingOriginatingTab();
     void overwriteCompletesAfterClosingOriginatingTab();
     void editBeforeQuickThemeStillAsks();
@@ -184,6 +186,56 @@ void TestSaveSessionProfileEdits::saveAsksBeforeReplacingEditedProfile() {
     QCOMPARE(savedUser(), QStringLiteral("ORIGINAL"));
     save();
     QCOMPARE(m_questions.size(), 2);
+}
+
+void TestSaveSessionProfileEdits::saveAsSameNameAsksOnlyWhenProfileChanged() {
+    const auto saveAs = [&] {
+        QTimer::singleShot(0, m_window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *name = dialog ? dialog->findChild<QLineEdit *>() : nullptr;
+            QVERIFY(name);
+            QCOMPARE(name->text(), m_name);
+        });
+        QVERIFY(QMetaObject::invokeMethod(m_window, "onSaveSessionAs"));
+    };
+
+    saveAs();
+    QCOMPARE(m_questions.size(), 0);
+    editProfile();
+    saveAs();
+    QCOMPARE(m_questions.size(), 1);
+    QVERIFY(m_questions.first().contains("changed since this tab opened"));
+    QCOMPARE(savedUser(), QStringLiteral("EDITED"));
+
+    m_answer = QStringLiteral("Yes");
+    saveAs();
+    QCOMPARE(m_questions.size(), 2);
+    QCOMPARE(savedUser(), QStringLiteral("ORIGINAL"));
+    saveAs();
+    QCOMPARE(m_questions.size(), 2);
+}
+
+void TestSaveSessionProfileEdits::saveAsChecksForProfileCreatedDuringNamePrompt() {
+    const QString name = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    session::SessionManager manager;
+    const auto remove = qScopeGuard([&] { manager.deleteSession(name); });
+    QTimer::singleShot(0, m_window, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        auto *edit = dialog ? dialog->findChild<QLineEdit *>() : nullptr;
+        QVERIFY(edit);
+        session::SessionConfig stored;
+        stored.setName(name);
+        stored.setHostname(QStringLiteral("another-profile.example"));
+        QVERIFY(manager.saveSession(stored));
+        edit->setText(name);
+    });
+
+    QVERIFY(QMetaObject::invokeMethod(m_window, "onSaveSessionAs"));
+    QCOMPARE(m_questions.size(), 1);
+    QVERIFY(m_questions.first().contains(name));
+    session::SessionConfig saved;
+    QVERIFY(manager.loadSession(name, saved));
+    QCOMPARE(saved.hostname(), QStringLiteral("another-profile.example"));
 }
 
 void TestSaveSessionProfileEdits::saveAsCompletesAfterClosingOriginatingTab() {

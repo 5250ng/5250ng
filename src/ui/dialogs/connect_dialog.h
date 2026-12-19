@@ -37,6 +37,7 @@
 #include <QHash>
 #include <QPointer>
 #include <QVector>
+#include <optional>
 
 namespace ui::themes { class TerminalThemeManager; }
 
@@ -63,9 +64,10 @@ class ConnectDialog : public qt_ui_style::BaseFramelessDialog {
     static bool isSavedSessionName(const QString &name);
 
     // Prompt for a session name and save `config` under it, asking before
-    // overwriting a different saved session. On success `config` carries the
-    // chosen name and true is returned.
-    static bool promptSaveSessionAs(QWidget *parent, session::SessionConfig &config);
+    // overwriting a different saved session or replacing a changed
+    // profile when given the original tab's profile snapshot.
+    static bool promptSaveSessionAs(QWidget *parent, session::SessionConfig &config,
+                                    std::optional<QByteArray> profileSnapshot = std::nullopt);
 
   signals:
     void connectRequested(const session::SessionConfig &config);
