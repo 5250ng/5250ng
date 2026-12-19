@@ -1103,9 +1103,13 @@ void ConnectDialog::onSessionComboChanged(const QString &sessionName) {
         loadSession(sessionName);
         m_deleteSessionButton->setEnabled(true);
     } else {
-        // Keep the current field values as a starting point, but detach
-        // them from the previously loaded session.
+        // Keep connection settings for the new session. Sign-on credentials
+        // are specific to the saved profile and must be entered again.
         m_savedSessionName.clear();
+        m_currentConfig.setUsername({});
+        m_currentConfig.setPassword({});
+        m_usernameEdit->clear();
+        m_passwordEdit->clear();
         m_deleteSessionButton->setEnabled(false);
     }
 }
