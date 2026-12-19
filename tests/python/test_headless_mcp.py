@@ -119,6 +119,18 @@ class HeadlessMcpTest(unittest.TestCase):
             with self.assertRaises(BlockingIOError):
                 host.accept()
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Checks Linux display discovery")
+    def test_help_and_version_without_display(self):
+        for display in ({}, {"DISPLAY": ":9999", "WAYLAND_DISPLAY": "missing-socket"}):
+            for option, expected in (("--help", "--enable-mcp-server"), ("-h", "Usage:"),
+                                     ("--help-all", "Usage:"), ("--version", "5250ng"),
+                                     ("-v", "5250ng")):
+                with self.subTest(option=option, display=display):
+                    result = subprocess.run([BINARY, option], env={**self.env, **display},
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(expected, result.stdout)
+
     def test_requires_mcp(self):
         process = subprocess.run(
             [BINARY, "--headless"], env=self.env, capture_output=True, text=True, timeout=5

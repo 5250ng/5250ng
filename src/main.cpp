@@ -87,11 +87,14 @@ int main(int argc, char *argv[]) {
     bool headless = false;
     bool offlineVideo = false;
     bool platformOverride = false;
+    bool informationOnly = false;
     // Qt selects its platform before QCommandLineParser processes the app's
     // options. Detect the documented switch before constructing QApplication.
     for (int i = 1; i < argc && std::strcmp(argv[i], "--") != 0; ++i) {
         const QByteArrayView arg(argv[i]);
         headless |= arg == "--headless";
+        informationOnly |= arg == "--help" || arg == "-h" || arg == "--help-all"
+            || arg == "--version" || arg == "-v";
         offlineVideo |= arg == "--render-pcap" || arg.startsWith("--render-pcap=");
         platformOverride |= arg == "-platform" || arg == "--platform"
             || arg.startsWith("-platform=") || arg.startsWith("--platform=");
@@ -112,6 +115,17 @@ int main(int argc, char *argv[]) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
         qputenv("QT_QPA_OFFSCREEN_NO_GLX", "1");
     }
+
+    // Qt's built-in help and version options exit before creating a window.
+    // On Linux they still need a platform plugin for QApplication itself.
+#if defined(Q_OS_LINUX)
+    if (informationOnly && !platformOverride && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        qputenv("QT_QPA_OFFSCREEN_NO_GLX", "1");
+    }
+#else
+    Q_UNUSED(informationOnly);
+#endif
 
     QApplication app(argc, argv);
     if (offscreen)
