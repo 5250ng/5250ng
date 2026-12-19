@@ -422,12 +422,16 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, const R
         if (!parseTcpPort(args.value("port"), &port)) {
             return makeResult("Port must be an integer between 1 and 65535.", true);
         }
+        const QJsonValue tlsOption = args.value("useTLS");
+        if (!tlsOption.isUndefined() && !tlsOption.isBool())
+            return makeResult("useTLS must be a boolean.", true);
+
         QString deviceType = args.value("deviceType").toString("IBM-3179-2").trimmed();
         if (deviceType.isEmpty())
             return makeResult("Device type must not be empty.", true);
         config.setHostname(hostname);
         config.setPort(port);
-        config.setUseTLS(args.value("useTLS").toBool(false));
+        config.setUseTLS(tlsOption.toBool());
         config.setDeviceType(deviceType);
     }
     quint16 port = config.port();
