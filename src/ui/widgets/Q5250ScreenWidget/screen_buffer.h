@@ -125,7 +125,7 @@ class ScreenBuffer : public QObject {
     // nulls as blanks. A signed numeric field's sign position is not sent; a
     // '-' there sets the D zone of the last digit (5494 Functions Reference,
     // FFW "Signed numeric" and READ INPUT FIELDS)
-    enum class InboundFieldFormat { Modified, FixedWidth };
+    enum class InboundFieldFormat { Modified, ModifiedAlternate, FixedWidth };
     QByteArray getInboundFieldData(const Field &field,
                                   InboundFieldFormat format = InboundFieldFormat::Modified) const;
     QByteArray getOrderedInputData() const;

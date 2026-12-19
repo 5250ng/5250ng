@@ -541,13 +541,12 @@ QByteArray ScreenBuffer::getInboundFieldData(const Field &field, InboundFieldFor
         if (negative && last >= 0xF0 && last <= 0xF9)
             data.back() = static_cast<char>(0xD0 | (last & 0x0F));
     }
-    if (format == InboundFieldFormat::Modified) {
+    if (format != InboundFieldFormat::FixedWidth) {
         while (!data.isEmpty() && data.back() == '\0')
             data.chop(1);
     }
-    for (char &ch : data) {
-        if (ch == '\0') ch = static_cast<char>(0x40);
-    }
+    if (format != InboundFieldFormat::ModifiedAlternate)
+        data.replace('\0', static_cast<char>(0x40));
     return data;
 }
 

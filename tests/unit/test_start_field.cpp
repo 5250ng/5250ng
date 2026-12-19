@@ -210,6 +210,44 @@ class TestStartField : public QObject {
         QVERIFY(widget.screenBuffer()->getField(0, 1).modified);
     }
 
+    void readMdtAlternatePreservesLeadingAndEmbeddedNulls() {
+        using namespace tn5250::protocol;
+        ui::widgets::Q5250ScreenWidget widget;
+        tn5250::client::DecoderAdapter decoder;
+        ui::rendering::TN5250CommandHandler handler;
+        handler.setDisplayWidget(&widget);
+        handler.connectDecoder(&decoder);
+        decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET,
+            QByteArray::fromHex("041100001101011D480020000600C100C200001102011D4000200003C3")));
+        widget.moveCursor(1, 1);
+        QByteArray immediate;
+        handler.setSendToHostCallback([&](const QByteArray &response) { immediate = response; });
+        const auto read = [&](const char *bytes) {
+            decoder.parseData(gdsRecord(GDS_OPCODE_PUT_GET, QByteArray::fromHex(bytes)));
+        };
+
+        read("04420000");
+        read("0483");
+        QCOMPARE(immediate, QByteArray::fromHex("02020011010200C100C2"));
+        QCOMPARE(widget.readType(), uint8_t(CC_READ_INPUT_FIELDS));
+
+        read("04820000");
+        QCOMPARE(widget.readType(), uint8_t(CC_READ_MDT_FIELDS_ALT));
+        QSignalSpy reply(&widget, &ui::widgets::Q5250ScreenWidget::inputReady);
+        const auto pressEnter = [&] {
+            widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+            widget.dispatchMappedAction(core::MappedAction::Enter);
+        };
+        pressEnter();
+        QCOMPARE(reply.size(), 1);
+        QCOMPARE(reply.takeFirst().first().toByteArray(), QByteArray::fromHex("0202F111010200C100C2"));
+
+        read("04520000");
+        pressEnter();
+        QCOMPARE(reply.size(), 1);
+        QCOMPARE(reply.takeFirst().first().toByteArray(), QByteArray::fromHex("0202F111010240C140C2"));
+    }
+
     void saveRestoreKeepsOutputFieldsAndHiddenData() {
         using namespace tn5250::protocol;
         ui::widgets::Q5250ScreenWidget widget;

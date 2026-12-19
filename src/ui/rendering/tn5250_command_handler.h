@@ -96,7 +96,9 @@ class TN5250CommandHandler : public QObject {
 
     void sendNegResponse(uint8_t category, uint8_t modifier, uint8_t uByte1, uint8_t uByte2);
 
-    QByteArray buildFieldResponse(uint8_t aidByte, bool includeModifiedFields = true);
+    QByteArray buildFieldResponse(
+        uint8_t aidByte, bool includeModifiedFields = true,
+        ui::widgets::ScreenBuffer::InboundFieldFormat format = ui::widgets::ScreenBuffer::InboundFieldFormat::Modified);
     QByteArray buildReadScreenResponse(bool includeAttributes);
     QByteArray buildReadScreenWithExtendedAttributesResponse();
     QByteArray buildQueryResponse();
