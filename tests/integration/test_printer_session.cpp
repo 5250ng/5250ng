@@ -415,9 +415,20 @@ class TestPrinterSession : public QObject {
         QFETCH(bool, checkFullPage);
         QFETCH(bool, batchRecords);
         QFETCH(int, jobErrorAtEof);
-        const auto extractor = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
-        if (checkFixedPitch && extractor.isEmpty())
-            QSKIP("PDF bounding-box extraction requires pdftotext.");
+        QString extractor;
+        if (checkFixedPitch) {
+            extractor = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
+            if (extractor.isEmpty())
+                QSKIP("PDF bounding-box extraction requires pdftotext with -bbox support.");
+            QProcess help;
+            help.setProcessChannelMode(QProcess::MergedChannels);
+            help.start(extractor, {QStringLiteral("-h")});
+            QVERIFY2(help.waitForFinished(5000), qPrintable(help.errorString()));
+            QCOMPARE(help.exitStatus(), QProcess::NormalExit);
+            static const QRegularExpression bboxOption(QStringLiteral(R"((?:^|\s)-bbox(?:\s|$))"));
+            if (!bboxOption.match(QString::fromLocal8Bit(help.readAll())).hasMatch())
+                QSKIP("The installed pdftotext does not support -bbox.");
+        }
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         QTcpServer host;
@@ -653,7 +664,8 @@ class TestPrinterSession : public QObject {
             QProcess process;
             process.start(extractor, {QStringLiteral("-bbox"), handle.fileName(), QStringLiteral("-")});
             QVERIFY(process.waitForFinished(5000));
-            QCOMPARE(process.exitCode(), 0);
+            const auto errors = process.readAllStandardError();
+            QVERIFY2(process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0, errors.constData());
             QXmlStreamReader xml(process.readAllStandardOutput());
             QList<qreal> advances;
             while (!xml.atEnd()) {
