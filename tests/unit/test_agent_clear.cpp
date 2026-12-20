@@ -1579,9 +1579,22 @@ class TestAgentClear : public QObject {
         QVERIFY(transcript->anchorAt(copyIcon).startsWith("agent-copy:"));
         moveMouse(copyIcon);
         QCOMPARE(viewport->cursor().shape(), Qt::PointingHandCursor);
-        const QPoint spot = copyBounds.topLeft() + QPoint(-19, -2);
-        QVERIFY(transcript->anchorAt(spot).isEmpty());
-        QCOMPARE(copy.currentTable()->cellAt(transcript->cursorForPosition(spot)).column(), 1);
+        // Find blank space in the copy cell using the current text layout.
+        auto *copyTable = copy.currentTable();
+        QVERIFY(copyTable);
+        const auto copyCell = copyTable->cellAt(copy);
+        QVERIFY(copyCell.isValid());
+        QPoint spot(-1, -1);
+        for (int x = 0; x < viewport->width(); ++x) {
+            const QPoint candidate(x, copyIcon.y());
+            const auto hit = transcript->cursorForPosition(candidate);
+            if (hit.currentTable() == copyTable && copyTable->cellAt(hit) == copyCell
+                && transcript->anchorAt(candidate).isEmpty()) {
+                spot = candidate;
+                break;
+            }
+        }
+        QVERIFY(viewport->rect().contains(spot));
         auto *clipboard = QApplication::clipboard();
         const auto saved = clipboard->text();
         const auto restore = qScopeGuard([&] { clipboard->setText(saved); });
