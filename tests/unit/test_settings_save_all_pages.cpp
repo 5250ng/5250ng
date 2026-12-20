@@ -90,7 +90,8 @@ class TestSettingsSaveAllPages : public QObject {
             QVERIFY(theme.setCurrentTheme(name));
             QMenu menu;
             menu.setStyle(fusion.get());
-            menu.addAction(QIcon(swatch), "With icon");
+            // Some platform themes hide menu icons by default.
+            menu.addAction(QIcon(swatch), "With icon")->setIconVisibleInMenu(true);
             menu.addAction("Without icon");
             menu.resize(menu.sizeHint());
             const QPixmap rendered = menu.grab();

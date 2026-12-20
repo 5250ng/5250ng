@@ -288,17 +288,27 @@ class TestPcapReplayControls : public QObject {
         QTRY_COMPARE(tabs->count(), 1);
         const QSize imageSize = tabs->widget(0)->grab().size();
         bool closedTab = false;
+        QStringList selectedFiles;
         QTimer::singleShot(0, &window, [&] {
             auto *picker = window.findChild<QFileDialog *>();
             if (!picker)
                 return;
+            auto *fileName = picker->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
             closedTab = QMetaObject::invokeMethod(&window, "onCloseTabRequested", Q_ARG(int, 0));
-            picker->selectFile(screenshot);
-            static_cast<QDialog *>(picker)->accept();
+            // selectFile() leaves the name unchanged while the editor has focus.
+            if (fileName) {
+                fileName->setText(screenshot);
+                selectedFiles = picker->selectedFiles();
+            }
+            if (selectedFiles == QStringList{screenshot})
+                static_cast<QDialog *>(picker)->accept();
+            else
+                picker->reject();
         });
         QVERIFY(QMetaObject::invokeMethod(&window, "onTakeScreenshot"));
         QVERIFY(closedTab);
         QCOMPARE(tabs->count(), 0);
+        QCOMPARE(selectedFiles, QStringList{screenshot});
         const QImage saved(screenshot);
         QVERIFY(!saved.isNull());
         QCOMPARE(saved.size(), imageSize);

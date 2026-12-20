@@ -17,6 +17,7 @@
 #include "markdown_converter.h"
 #include "transcript_code_area.h"
 #include <QColor>
+#include <QFontDatabase>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTextBlock>
@@ -169,8 +170,12 @@ static QString markdownWithNumberedFences(const QString &markdown, const QTextDo
 }
 
 static bool isMonospace(const QTextCharFormat &format) {
+    // Qt's Markdown importer uses the system fixed font for fenced code.
+    // Its family can be platform-specific and its fixed-pitch flag can be unset.
+    const auto families = format.fontFamilies().toStringList();
     return format.fontFixedPitch() ||
-        format.fontFamilies().toStringList().contains(QStringLiteral("monospace"));
+        families.contains(QStringLiteral("monospace")) ||
+        families.contains(QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
 }
 
 static QSet<int> findInlineCodeListItems(const QString &markdown, const QTextDocument &original,
