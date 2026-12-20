@@ -22,6 +22,7 @@
 #include "ui/themes/terminal_theme_manager.h"
 #include "ui/widgets/QConnectionStatusWidget/QConnectionStatusWidget.h"
 
+#include <QtUiStyle/StyledInputDialog.h>
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
@@ -84,6 +85,7 @@ class TestSaveSessionProfileEdits : public QObject {
     QTimer *m_responder = nullptr;
     QString m_answer;          // button clicked on a Yes/No question
     QStringList m_questions;   // text of each question asked
+    QStringList m_promptedNames;
 };
 
 void TestSaveSessionProfileEdits::init() {
@@ -112,6 +114,7 @@ void TestSaveSessionProfileEdits::init() {
     // Answer every message box: questions with m_answer, the rest with OK
     m_answer = QStringLiteral("No");
     m_questions.clear();
+    m_promptedNames.clear();
     m_responder = new QTimer(this);
     connect(m_responder, &QTimer::timeout, this, [this]() {
         QWidget *modal = QApplication::activeModalWidget();
@@ -128,6 +131,10 @@ void TestSaveSessionProfileEdits::init() {
         for (QPushButton *b : buttons) {
             const QString t = b->text().remove('&');
             if ((isQuestion && t == m_answer) || (!isQuestion && t == QStringLiteral("OK"))) {
+                if (qobject_cast<qt_ui_style::StyledInputDialog *>(modal)) {
+                    const auto *name = modal->findChild<QLineEdit *>();
+                    m_promptedNames.append(name ? name->text() : QString());
+                }
                 b->click();
                 return;
             }
@@ -190,13 +197,9 @@ void TestSaveSessionProfileEdits::saveAsksBeforeReplacingEditedProfile() {
 
 void TestSaveSessionProfileEdits::saveAsSameNameAsksOnlyWhenProfileChanged() {
     const auto saveAs = [&] {
-        QTimer::singleShot(0, m_window, [&] {
-            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            auto *name = dialog ? dialog->findChild<QLineEdit *>() : nullptr;
-            QVERIFY(name);
-            QCOMPARE(name->text(), m_name);
-        });
+        m_promptedNames.clear();
         QVERIFY(QMetaObject::invokeMethod(m_window, "onSaveSessionAs"));
+        QCOMPARE(m_promptedNames, QStringList{m_name});
     };
 
     saveAs();
