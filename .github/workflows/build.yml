@@ -31,6 +31,7 @@ jobs:
             "$serial_dev" \
             libgl1-mesa-dev \
             libssl-dev \
+            libkrb5-dev \
             libxkbcommon-dev \
             libxkbcommon-x11-0 \
             xvfb \

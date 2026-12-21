@@ -23,11 +23,13 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDebug>
+#include <QDesktopServices>
 #include <QFocusEvent>
 #include <QFontMetrics>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMouseEvent>
+#include <QMessageBox>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QMenu>
@@ -90,6 +92,26 @@ bool Q5250ScreenWidget::event(QEvent *ev) {
     return QWidget::event(ev);
 }
 
+bool Q5250ScreenWidget::eventFilter(QObject *watched, QEvent *event) {
+    if (rect().contains(m_hoverPosition)) {
+        if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+            const auto *key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Control && !key->isAutoRepeat()) {
+                const bool down = event->type() == QEvent::KeyPress;
+                if (down != m_hoverControl) {
+                    m_hoverControl = down;
+                    updateHoverCursor();
+                }
+            }
+        } else if (event->type() == QEvent::ApplicationStateChange && m_hoverControl
+                   && QApplication::applicationState() != Qt::ApplicationActive) {
+            m_hoverControl = false;
+            updateHoverCursor();
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void Q5250ScreenWidget::paintEvent(QPaintEvent *event) {
     Q_UNUSED(event);
     QPainter painter(this);
@@ -105,13 +127,14 @@ void Q5250ScreenWidget::paintEvent(QPaintEvent *event) {
     }
 
     // Render screen content
-    renderScreen(painter);
+    renderScreen(painter, {}, m_linksEnabled && !m_paintingCapture);
 }
 
 void Q5250ScreenWidget::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
     // Recalculate cell size to fit the new window size
     calculateCellSize();
+    updateHoverCursor();
     updateCursorWidget();
     update(); // Trigger repaint with new cell sizes
     emit cellSizeChanged();
@@ -543,6 +566,8 @@ void Q5250ScreenWidget::activateMenuOption(const QString &number) {
 }
 
 void Q5250ScreenWidget::mousePressEvent(QMouseEvent *event) {
+    m_hoverPosition = QPoint(-1, -1);
+    updateHoverCursor();
     if (event->button() == Qt::RightButton) {
         QMenu menu(this);
         QAction *copyAction = menu.addAction("Copy");
@@ -568,8 +593,16 @@ void Q5250ScreenWidget::mousePressEvent(QMouseEvent *event) {
         return;
     }
     if (event->button() == Qt::LeftButton) {
+        m_linkPressCell = QPoint(-1, -1);
         QPoint cellPos = screenToCell(event->pos());
         if (cellPos.x() >= 0 && cellPos.y() >= 0) {
+            if (m_linksEnabled && event->modifiers() == Qt::ControlModifier) {
+                m_pressedLink = linkAt(cellPos);
+                if (!m_pressedLink.isEmpty()) {
+                    m_linkPressCell = cellPos;
+                    m_modifierTap = {};
+                }
+            }
             if (m_selectionEnabled) {
                 // Prepare for click-or-drag: start selection at pressed cell
                 m_selecting = true;
@@ -580,12 +613,18 @@ void Q5250ScreenWidget::mousePressEvent(QMouseEvent *event) {
                 event->accept();
                 return;
             }
+            if (m_linkPressCell == cellPos) {
+                event->accept();
+                return;
+            }
         }
     }
     QWidget::mousePressEvent(event);
 }
 
 void Q5250ScreenWidget::mouseMoveEvent(QMouseEvent *event) {
+    if (m_linkPressCell.x() >= 0 && screenToCell(event->pos()) != m_linkPressCell)
+        m_linkPressCell = QPoint(-1, -1);
     if (m_selectionEnabled && m_selecting && (event->buttons() & Qt::LeftButton)) {
         QPoint cellPos = screenToCell(event->pos());
         if (cellPos.x() >= 0 && cellPos.y() >= 0) {
@@ -593,20 +632,49 @@ void Q5250ScreenWidget::mouseMoveEvent(QMouseEvent *event) {
             update(); // Repaint to show updated selection
         }
     }
-    // Hotspot hover cursor
-    if (m_hotspotDetector.isEnabled() && !isViewingHistory() && !(event->buttons() & Qt::LeftButton)) {
-        QPoint cellPos = screenToCell(event->pos());
-        if (cellPos.x() >= 0 && cellPos.y() >= 0) {
-            const core::Hotspot *hs = core::HotspotDetector::hotspotAt(
-                m_hotspots, cellPos.y(), cellPos.x());
-            setCursor(hs ? Qt::PointingHandCursor : Qt::IBeamCursor);
-        }
-    }
+    m_hoverPosition = event->buttons() == Qt::NoButton ? event->pos() : QPoint(-1, -1);
+    m_hoverControl = event->modifiers().testFlag(Qt::ControlModifier);
+    updateHoverCursor();
     QWidget::mouseMoveEvent(event);
 }
 
+void Q5250ScreenWidget::updateHoverCursor() {
+    const QPoint cell = rect().contains(m_hoverPosition) ? screenToCell(m_hoverPosition) : QPoint(-1, -1);
+    if (m_linksEnabled && m_hoverControl && !linkAt(cell).isEmpty()) {
+        setCursor(Qt::PointingHandCursor);
+        return;
+    }
+    if (m_hotspotDetector.isEnabled() && !isViewingHistory() && cell.x() >= 0) {
+        const auto *hotspot = m_selectionEnabled && !m_readOnly
+            ? core::HotspotDetector::hotspotAt(m_hotspots, cell.y(), cell.x()) : nullptr;
+        setCursor(hotspot ? Qt::PointingHandCursor : Qt::IBeamCursor);
+        return;
+    }
+    if (testAttribute(Qt::WA_SetCursor))
+        unsetCursor();
+}
+
+void Q5250ScreenWidget::leaveEvent(QEvent *event) {
+    m_hoverPosition = QPoint(-1, -1);
+    updateHoverCursor();
+    QWidget::leaveEvent(event);
+}
+
 void Q5250ScreenWidget::mouseReleaseEvent(QMouseEvent *event) {
+    m_hoverPosition = event->buttons() == Qt::NoButton ? event->pos() : QPoint(-1, -1);
+    m_hoverControl = event->modifiers().testFlag(Qt::ControlModifier);
+    updateHoverCursor();
     if (event->button() == Qt::LeftButton) {
+        const QPoint linkCell = std::exchange(m_linkPressCell, QPoint(-1, -1));
+        const QUrl pressedLink = std::exchange(m_pressedLink, QUrl());
+        if (linkCell.x() >= 0 && m_hoverControl && linkCell == screenToCell(event->pos())
+            && pressedLink == linkAt(linkCell)) {
+            m_modifierTap = {};
+            clearSelection();
+            event->accept();
+            openLink(pressedLink);
+            return;
+        }
         if (m_selecting && !m_selectSingleCell && m_selectionEnabled && m_screenBuffer) {
             // An unmodified single click retains normal cursor and hotspot behavior.
             if (m_selectionStart == m_selectionEnd &&
@@ -639,6 +707,18 @@ void Q5250ScreenWidget::mouseReleaseEvent(QMouseEvent *event) {
         update(); // Final repaint (either cursor moved or selection finalized)
     }
     QWidget::mouseReleaseEvent(event);
+}
+
+void Q5250ScreenWidget::openLink(const QUrl &url) {
+    if (m_linkOpenConfirm) {
+        QMessageBox prompt(QMessageBox::Question, tr("Open terminal link"), url.toString(QUrl::FullyEncoded),
+                           QMessageBox::Open | QMessageBox::Cancel, this);
+        prompt.setTextFormat(Qt::PlainText);
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        if (prompt.exec() != QMessageBox::Open)
+            return;
+    }
+    QDesktopServices::openUrl(url);
 }
 
 void Q5250ScreenWidget::wheelEvent(QWheelEvent *event) {

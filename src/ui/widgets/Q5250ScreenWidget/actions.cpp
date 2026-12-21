@@ -60,6 +60,8 @@ void Q5250ScreenWidget::refreshMatchReplaceOverlay() {
 void Q5250ScreenWidget::onScreenChanged() {
     if (m_hotspotDetector.isEnabled())
         refreshHotspots();
+    else if (m_linksEnabled && m_hoverControl)
+        updateHoverCursor();
     // The match-and-replace overlay is rebuilt once, before the next
     // paint, not once per written cell
     m_matchReplaceDirty = true;

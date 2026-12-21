@@ -113,10 +113,11 @@ qint64 captureTimestamp() {
 
 } // namespace
 
-qint64 TN5250Client::writeSocket(const QByteArray &data, bool negotiation) {
+qint64 TN5250Client::writeSocket(const QByteArray &data, bool negotiation, QByteArrayView captureData) {
+    Q_ASSERT(captureData.isEmpty() || captureData.size() == data.size());
     const qint64 queued = m_socket->write(data);
     if (queued > 0) {
-        const auto accepted = QByteArrayView(data).first(queued);
+        const auto accepted = (captureData.isEmpty() ? QByteArrayView(data) : captureData).first(queued);
         if (negotiation)
             rememberNegotiation(false, accepted);
         captureTraffic(false, accepted);

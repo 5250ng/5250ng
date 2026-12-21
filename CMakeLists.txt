@@ -77,10 +77,12 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS
     Core
+    Concurrent
     Widgets
     Svg
     Network
     PrintSupport
+    Sql
     Multimedia
     SerialPort
 )
@@ -123,6 +125,32 @@ if(NOT TARGET QtUiStyle::Dialogs)
     FetchContent_MakeAvailable(QtUiStyle)
 endif()
 
+include(FetchContent)
+enable_language(C)
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.18)
+    set(spreadsheet_miniz_options SOURCE_SUBDIR src)
+endif()
+FetchContent_Declare(spreadsheet_miniz
+    GIT_REPOSITORY https://github.com/richgel999/miniz.git
+    GIT_TAG d10b03cc73475af673df40f06e5cefd1d5f940d9 # 3.1.1
+    ${spreadsheet_miniz_options}
+)
+if(CMAKE_VERSION VERSION_LESS 3.18)
+    FetchContent_Populate(spreadsheet_miniz)
+else()
+    FetchContent_MakeAvailable(spreadsheet_miniz)
+endif()
+file(WRITE "${spreadsheet_miniz_BINARY_DIR}/miniz_export.h" "#pragma once\n#define MINIZ_EXPORT\n")
+configure_file("${spreadsheet_miniz_SOURCE_DIR}/LICENSE" "${CMAKE_BINARY_DIR}/miniz-LICENSE.txt" COPYONLY)
+add_library(spreadsheet_zip STATIC
+    "${spreadsheet_miniz_SOURCE_DIR}/miniz.c"
+    "${spreadsheet_miniz_SOURCE_DIR}/miniz_tdef.c"
+    "${spreadsheet_miniz_SOURCE_DIR}/miniz_tinfl.c"
+    "${spreadsheet_miniz_SOURCE_DIR}/miniz_zip.c"
+)
+target_include_directories(spreadsheet_zip PUBLIC "${spreadsheet_miniz_SOURCE_DIR}" "${spreadsheet_miniz_BINARY_DIR}")
+target_compile_definitions(spreadsheet_zip PUBLIC MINIZ_NO_STDIO MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+
 # Avoid a Homebrew-only libcrypto path in distributable macOS bundles.  The
 # application uses OpenSSL::Crypto directly; linking that dependency statically
 # leaves Qt's own TLS backend to use the platform/backend libraries it deploys.
@@ -131,6 +159,27 @@ if(APPLE)
 endif()
 find_package(OpenSSL REQUIRED)
 find_package(ICU QUIET COMPONENTS uc)
+
+add_library(5250ng_kerberos INTERFACE)
+target_link_libraries(5250ng_kerberos INTERFACE Qt6::Concurrent)
+if(WIN32)
+    target_link_libraries(5250ng_kerberos INTERFACE secur32)
+elseif(APPLE)
+    find_library(GSS_FRAMEWORK GSS)
+    if(GSS_FRAMEWORK)
+        target_link_libraries(5250ng_kerberos INTERFACE "${GSS_FRAMEWORK}")
+        target_compile_definitions(5250ng_kerberos INTERFACE HAVE_GSSAPI)
+    endif()
+else()
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(GSSAPI QUIET IMPORTED_TARGET krb5-gssapi)
+        if(GSSAPI_FOUND)
+            target_link_libraries(5250ng_kerberos INTERFACE PkgConfig::GSSAPI)
+            target_compile_definitions(5250ng_kerberos INTERFACE HAVE_GSSAPI)
+        endif()
+    endif()
+endif()
 
 # TLS support gate. QSslSocket ships inside Qt6::Network (there is no
 # separate Qt6::Ssl module), but some Qt builds are compiled without SSL.
@@ -253,11 +302,21 @@ set(TN5250_ADAPTER_SOURCES
     src/network/tn5250_qt/client/client_tls.cpp
     src/network/tn5250_qt/client/ibmrseed.cpp
     src/network/tn5250_qt/client/ibmrseed.h
+    src/network/tn5250_qt/client/kerberos.cpp
+    src/network/tn5250_qt/client/kerberos.h
     src/network/tn5250_qt/client/decoder_adapter.h
     src/network/tn5250_qt/client/decoder_adapter.cpp
 )
 
 set(HOSTSERVER_SOURCES
+    src/network/hostserver/ibmi_spreadsheet.cpp
+    src/network/hostserver/ibmi_spreadsheet.h
+    src/network/hostserver/ods.cpp
+    src/network/hostserver/ods.h
+    src/network/hostserver/ibmi_database.cpp
+    src/network/hostserver/ibmi_database.h
+    src/network/hostserver/ibmi_spool.cpp
+    src/network/hostserver/ibmi_spool.h
     src/network/hostserver/host_constants.h
     src/network/hostserver/host_data_stream.cpp
     src/network/hostserver/host_data_stream.h
@@ -433,6 +492,9 @@ set(UI_SOURCES
     src/ui/actions/onAbout.cpp
     src/ui/actions/onCloseTabRequested.cpp
     src/ui/actions/onConnect.cpp
+    src/ui/actions/onOpenConsole.cpp
+    src/ui/actions/onBrowseSpool.cpp
+    src/ui/actions/onTransferSpreadsheet.cpp
     src/ui/actions/onScanBarcode.cpp
     src/ui/actions/onConnectRequested.cpp
     src/ui/actions/onCurrentTabChanged.cpp
@@ -538,6 +600,11 @@ add_executable(5250ng
     ${MACOS_RESOURCES}
 )
 
+if(APPLE)
+    target_sources(5250ng PRIVATE "${CMAKE_BINARY_DIR}/miniz-LICENSE.txt")
+    set_source_files_properties("${CMAKE_BINARY_DIR}/miniz-LICENSE.txt" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+endif()
+
 target_link_libraries(5250ng
     PRIVATE
         Qt6::Core
@@ -545,10 +612,14 @@ target_link_libraries(5250ng
         Qt6::Svg
         Qt6::Network
         Qt6::PrintSupport
+        Qt6::Sql
+        Qt6::Concurrent
         OpenSSL::Crypto
         tn5250::tn5250
         5250script
         QtUiStyle::Dialogs
+        5250ng_kerberos
+        spreadsheet_zip
         barcode_input
 )
 
@@ -606,12 +677,15 @@ if(BUILD_TESTS)
         ${THEME_SOURCES}
     )
     target_link_libraries(tn5250_core
+        PRIVATE spreadsheet_zip 5250ng_kerberos
         PUBLIC
             Qt6::Core
             Qt6::Network
             Qt6::Widgets
             Qt6::Svg
             Qt6::PrintSupport
+            Qt6::Sql
+            Qt6::Concurrent
             OpenSSL::Crypto
             tn5250::tn5250
             5250script
@@ -667,6 +741,7 @@ if(BUILD_TESTS)
     add_tn5250_test(test_wheel_roll tests/unit/test_wheel_roll.cpp)
     add_tn5250_test(test_script_local_keys tests/unit/test_script_local_keys.cpp)
     add_tn5250_test(test_session_config tests/unit/test_session_config.cpp)
+    add_tn5250_test(test_ibmi_spreadsheet tests/unit/test_ibmi_spreadsheet.cpp)
     add_tn5250_test(test_barcode_input tests/unit/test_barcode_input.cpp)
     add_tn5250_test(test_session_save_atomic tests/unit/test_session_save_atomic.cpp)
     add_tn5250_test(test_script_editor tests/unit/test_script_editor.cpp)

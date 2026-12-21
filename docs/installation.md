@@ -12,7 +12,8 @@ Linux release archives target Ubuntu 24.04 LTS on x64 and arm64. On Ubuntu
 the included `5250ng` binary.
 
 ```bash
-sudo apt install libicu74 libssl3t64 libqt6network6t64 libqt6printsupport6t64 libqt6svg6 \
+sudo apt install libicu74 libssl3t64 libgssapi-krb5-2 libqt6network6t64 \
+  libqt6printsupport6t64 libqt6sql6t64 libqt6concurrent6t64 libqt6svg6 \
   libqt6multimedia6 libqt6serialport6 qt6-qpa-plugins
 ```
 
@@ -49,7 +50,8 @@ require a working Qt Network SSL backend at runtime.
 
 ```bash
 sudo apt install build-essential cmake qt6-base-dev qt6-base-dev-tools qt6-svg-dev \
-  qt6-multimedia-dev libqt6serialport6-dev libgl1-mesa-dev libicu-dev libssl-dev libxkbcommon-dev libxkbcommon-x11-0
+  qt6-multimedia-dev qt6-serialport-dev libgl1-mesa-dev libicu-dev libssl-dev \
+  libkrb5-dev libxkbcommon-dev libxkbcommon-x11-0
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./build/bin/5250ng
@@ -75,8 +77,9 @@ regenerated with [`scripts/generate_dmg_background.py`](../scripts/generate_dmg_
 ### Windows
 
 Install [Qt 6](https://www.qt.io/download-qt-installer) with a MinGW or
-MSVC 2022 kit, CMake, and Ninja. For MSVC, install Visual Studio C++ Build
-Tools. Install a Win64 OpenSSL distribution with development headers.
+MSVC 2022 kit, Qt Multimedia, Qt Serial Port, CMake, and Ninja. For MSVC,
+install Visual Studio C++ Build Tools. Install a Win64 OpenSSL distribution
+with development headers.
 
 ```cmd
 build.bat release
