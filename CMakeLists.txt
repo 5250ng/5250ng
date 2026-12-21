@@ -77,10 +77,12 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS
     Core
+    Concurrent
     Widgets
     Svg
     Network
     PrintSupport
+    Sql
 )
 
 find_package(QtUiStyle 0.1.2 CONFIG QUIET)
@@ -230,6 +232,10 @@ set(TN5250_ADAPTER_SOURCES
 )
 
 set(HOSTSERVER_SOURCES
+    src/network/hostserver/ibmi_database.cpp
+    src/network/hostserver/ibmi_database.h
+    src/network/hostserver/ibmi_spool.cpp
+    src/network/hostserver/ibmi_spool.h
     src/network/hostserver/host_constants.h
     src/network/hostserver/host_data_stream.cpp
     src/network/hostserver/host_data_stream.h
@@ -405,6 +411,7 @@ set(UI_SOURCES
     src/ui/actions/onAbout.cpp
     src/ui/actions/onCloseTabRequested.cpp
     src/ui/actions/onConnect.cpp
+    src/ui/actions/onBrowseSpool.cpp
     src/ui/actions/onConnectRequested.cpp
     src/ui/actions/onCurrentTabChanged.cpp
     src/ui/actions/onDisconnect.cpp
@@ -516,6 +523,8 @@ target_link_libraries(5250ng
         Qt6::Svg
         Qt6::Network
         Qt6::PrintSupport
+        Qt6::Sql
+        Qt6::Concurrent
         OpenSSL::Crypto
         tn5250::tn5250
         5250script
@@ -573,6 +582,8 @@ if(BUILD_TESTS)
             Qt6::Widgets
             Qt6::Svg
             Qt6::PrintSupport
+            Qt6::Sql
+            Qt6::Concurrent
             OpenSSL::Crypto
             tn5250::tn5250
             5250script

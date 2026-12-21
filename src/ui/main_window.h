@@ -125,6 +125,7 @@ class MainWindow : public MainWindowBase {
     void onTakeScreenshot();
     void onPrintScreen();
     void onNewPrinterSession();
+    void onBrowseSpool();
     void onToggleCursorRules();
     void onToggleFieldProtection();
     void onToggleInputFields();

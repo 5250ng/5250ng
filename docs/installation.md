@@ -12,7 +12,8 @@ Linux release archives target Ubuntu 24.04 LTS on x64 and arm64. On Ubuntu
 the included `5250ng` binary.
 
 ```bash
-sudo apt install libicu74 libssl3t64 libqt6network6t64 libqt6printsupport6t64 libqt6svg6 qt6-qpa-plugins
+sudo apt install libicu74 libssl3t64 libqt6network6t64 libqt6printsupport6t64 \
+  libqt6sql6t64 libqt6concurrent6t64 libqt6svg6 qt6-qpa-plugins
 ```
 
 The v1.3.0 Linux x64 archive requires newer ICU and Qt libraries. If that
