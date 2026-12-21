@@ -15,9 +15,11 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "network/tn5250_qt/client/client.h"
+#include "network/tn5250_qt/client/kerberos.h"
 #include "network/tn5250_qt/telnet/commands.h"
 #include "network/tn5250_qt/telnet/options.h"
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QtTest/QtTest>
 
 using namespace tn5250::client;
@@ -40,6 +42,8 @@ class TestTelnetSubnegotiation : public QObject {
     void testRecordsDeliveredAtEor();
     void testGdsLengthRepairedAtEor();
     void testNopBetweenRecordsIsCommand();
+    void testKerberosTicketIsEscapedAndRedacted();
+    void testKerberosRequiresVerifiedTls();
 
   private:
     static QByteArray makeFrame(std::initializer_list<uint8_t> bytes) {
@@ -48,6 +52,75 @@ class TestTelnetSubnegotiation : public QObject {
         return b;
     }
 };
+
+void TestTelnetSubnegotiation::testKerberosTicketIsEscapedAndRedacted() {
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, server.serverPort());
+    QTRY_VERIFY(server.hasPendingConnections());
+    auto *peer = server.nextPendingConnection();
+    QVERIFY(peer);
+    QTRY_COMPARE(socket.state(), QAbstractSocket::ConnectedState);
+
+    TN5250Client client;
+    client.m_socket = &socket;
+    SignOnOptions signOn;
+    signOn.kerberos = true;
+    client.setSignOnOptions(signOn);
+    client.setCredentials("LOCALUSER", "unused");
+    client.setDeviceName("KERBEROS");
+    client.setState(TN5250Client::ConnectionState::Negotiating);
+    client.armConnectTimeout();
+    const QSignalSpy connected(&client, &TN5250Client::connected);
+    client.processTelnetData(QByteArray::fromHex("fffd27fffd18fffa1801fff0"));
+    QCOMPARE(connected.size(), 0);
+    QVERIFY(client.m_connectTimeoutTimer->isActive());
+
+    // Send a stand-in for the locally acquired ticket to check the wire at
+    // this boundary independently of the workstation's Kerberos cache.
+    client.m_serverSeed = QByteArray::fromHex("7d3e488f18080404");
+    const QByteArray token = QByteArray("TOKEN") + QByteArray::fromHex("00010203ff");
+    const QByteArray escaped = QByteArray("TOKEN") + QByteArray::fromHex("0200020102020203ffff");
+    client.sendNewEnviron(true, false, token);
+    client.checkHandshakeComplete();
+    QCOMPARE(connected.size(), 1);
+    QVERIFY(!client.m_connectTimeoutTimer->isActive());
+    const auto marker = QByteArray::fromHex("03") + "IBMTICKET" + QByteArray::fromHex("01");
+    const auto ticketField = marker + escaped + QByteArray::fromHex("fff0");
+    QTRY_VERIFY(peer->peek(peer->bytesAvailable()).endsWith(ticketField));
+    const QByteArray wire = peer->readAll();
+    QVERIFY(!wire.contains("IBMSUBSPW"));
+    QVERIFY(!wire.contains("LOCALUSER"));
+    QVERIFY(!client.m_negotiationCapture.isEmpty());
+    const auto &captured = client.m_negotiationCapture.last().data;
+    QCOMPARE(captured.size(), wire.size() - wire.lastIndexOf(QByteArray::fromHex("fffa2700")));
+    QVERIFY(captured.endsWith(marker + QByteArray(escaped.size(), 'X') + QByteArray::fromHex("fff0")));
+    QVERIFY(!captured.contains("TOKEN"));
+}
+
+void TestTelnetSubnegotiation::testKerberosRequiresVerifiedTls() {
+    if (!kerberosAvailable())
+        QSKIP("This build has no Kerberos provider");
+    SignOnOptions signOn;
+    signOn.kerberos = true;
+
+    TN5250Client plain;
+    plain.setSignOnOptions(signOn);
+    const QSignalSpy plainError(&plain, &TN5250Client::errorOccurred);
+    plain.connectToHost("ibmi.example.test", 23, false);
+    QCOMPARE(plainError.size(), 1);
+    QVERIFY(plainError.first().first().toString().contains("certificate verification"));
+    QVERIFY(!plain.m_socket);
+
+    TN5250Client unverified;
+    unverified.setSignOnOptions(signOn);
+    unverified.setAllowInvalidCertificates(true);
+    const QSignalSpy unverifiedError(&unverified, &TN5250Client::errorOccurred);
+    unverified.connectToHost("ibmi.example.test", 992, true);
+    QCOMPARE(unverifiedError.size(), 1);
+    QVERIFY(!unverified.m_socket);
+}
 
 // Regression test for the IAC-IAC routing bug in
 // TN5250Client::processTelnetData: escaped 0xFF bytes belong to the seed

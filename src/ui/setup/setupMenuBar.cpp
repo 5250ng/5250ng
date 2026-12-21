@@ -45,6 +45,7 @@ void MainWindow::setupMenuBar() {
     m_printScreenAction = fileMenu->addAction(tr("&Print Screen…"), this, &MainWindow::onPrintScreen);
     m_printScreenAction->setShortcut(QKeySequence::Print);
     fileMenu->addAction(tr("New Printer Session"), this, &MainWindow::onNewPrinterSession);
+    fileMenu->addAction(tr("IBM i &Console…"), this, &MainWindow::onOpenConsole);
     fileMenu->addAction(tr("Browse IBM i S&pooled Files…"), this, &MainWindow::onBrowseSpool);
     fileMenu->addAction(tr("Transfer Db2 &Spreadsheet…"), this, &MainWindow::onTransferSpreadsheet);
     fileMenu->addSeparator();
@@ -216,6 +217,8 @@ void MainWindow::setupMenuBar() {
     toolsMenu->addAction("&Take a Screenshot", this, &MainWindow::onTakeScreenshot);
     m_cursorRulesAction = toolsMenu->addAction("Show &cursor rules", this, &MainWindow::onToggleCursorRules);
     m_cursorRulesAction->setCheckable(true);
+    m_linksAction = toolsMenu->addAction(tr("Highlight &links"), this, &MainWindow::onToggleLinks);
+    m_linksAction->setCheckable(true);
     m_sessionLoggingAction = toolsMenu->addAction("Session &Logging", this, &MainWindow::onToggleSessionLogging);
     m_sessionLoggingAction->setCheckable(true);
     auto *logDetail = toolsMenu->addMenu(tr("Session Log Detail"));

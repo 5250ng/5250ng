@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "client.h"
+#include "kerberos.h"
 #include "logger/logger.h"
 #include <QHostAddress>
 #include <QString>
@@ -40,6 +41,21 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
         return;
     }
 
+    if (m_signOnOptions.kerberos && !isPrinterTerminal()) {
+        QString error;
+        if (!kerberosAvailable())
+            error = tr("Kerberos sign-on is unavailable in this build.");
+        else if (!useTLS || m_allowInvalidCertificates)
+            error = tr("Kerberos sign-on requires TLS with certificate verification enabled.");
+        else if (QHostAddress().setAddress(hostname))
+            error = tr("Enter the IBM i hostname registered for Kerberos sign-on.");
+        if (!error.isEmpty()) {
+            setState(ConnectionState::Error);
+            emit errorOccurred(error);
+            return;
+        }
+    }
+
     m_hostname = hostname;
     m_port = port;
     m_useTLS = useTLS;
@@ -53,6 +69,8 @@ void TN5250Client::connectToHost(const QString &hostname, quint16 port, bool use
     m_terminalTypeSent = false;
     m_deviceNameSent = false;
     m_deviceNameRetries = 0;
+    m_kerberosRequestPending = false;
+    m_kerberosTicketSent = false;
     m_optionsHim.clear();
     m_optionsUs.clear();
     m_telnetReader.reset();
@@ -149,7 +167,12 @@ void TN5250Client::armConnectTimeout() {
 void TN5250Client::onConnectTimeout() {
     QString error;
     if (m_state == ConnectionState::Negotiating) {
-        error = QStringLiteral("Telnet negotiation timed out");
+        if (m_kerberosRequestPending)
+            error = tr("Timed out waiting for the Kerberos service ticket.");
+        else if (m_signOnOptions.kerberos && !m_kerberosTicketSent && !isPrinterTerminal())
+            error = tr("The IBM i host did not request Kerberos sign-on before the connection timed out.");
+        else
+            error = QStringLiteral("Telnet negotiation timed out");
     } else if (m_state == ConnectionState::Connecting) {
         error = m_useTLS ? QStringLiteral("TLS handshake timed out")
                          : QStringLiteral("Connection timed out");

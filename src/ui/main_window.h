@@ -125,9 +125,11 @@ class MainWindow : public MainWindowBase {
     void onTakeScreenshot();
     void onPrintScreen();
     void onNewPrinterSession();
+    void onOpenConsole();
     void onBrowseSpool();
     void onTransferSpreadsheet();
     void onToggleCursorRules();
+    void onToggleLinks();
     void onToggleFieldProtection();
     void onToggleInputFields();
     void onToggleCellGrid();
@@ -395,6 +397,7 @@ class MainWindow : public MainWindowBase {
     QAction *m_pcapRecordingAction = nullptr;
     QAction *m_videoRecordingAction = nullptr;
     QAction *m_cursorRulesAction;
+    QAction *m_linksAction = nullptr;
     QAction *m_showFieldProtectionAction;
     QAction *m_showInputFieldsAction;
     QAction *m_showCellGridAction;

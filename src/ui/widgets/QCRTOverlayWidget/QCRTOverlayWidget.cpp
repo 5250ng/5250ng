@@ -15,11 +15,13 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "QCRTOverlayWidget.h"
+#include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include <QPainter>
 
 namespace ui::widgets {
 
-QCRTOverlayWidget::QCRTOverlayWidget(QWidget *parent) : QWidget(parent) {
+QCRTOverlayWidget::QCRTOverlayWidget(QWidget *parent, Q5250ScreenWidget *display)
+    : QWidget(parent), m_display(display) {
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setAttribute(Qt::WA_TranslucentBackground);
     setFocusPolicy(Qt::NoFocus);
@@ -63,7 +65,7 @@ void QCRTOverlayWidget::invalidateBloom() {
     m_bloomDirty = true;
 }
 
-// The live tab uses its existing widget composition as the bloom source.
+// Keep link highlights out of the cached bloom shared by live and captured paint.
 QImage QCRTOverlayWidget::grabForBloom() {
     QWidget *parent = parentWidget();
     if (!parent)
@@ -71,7 +73,7 @@ QImage QCRTOverlayWidget::grabForBloom() {
 
     m_painting = true;
     hide();
-    const QImage content = parent->grab().toImage();
+    const QImage content = (m_display ? m_display->grabSessionImage(*parent) : parent->grab()).toImage();
     show();
     raise();
     m_painting = false;

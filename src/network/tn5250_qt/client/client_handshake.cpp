@@ -16,9 +16,13 @@
 
 #include "client.h"
 #include "ibmrseed.h"
+#include "kerberos.h"
 #include "logger/logger.h"
 
 #include <QRegularExpression>
+#include <QFutureWatcher>
+#include <QPointer>
+#include <QtConcurrentRun>
 #include <algorithm>
 
 namespace tn5250::client {
@@ -93,7 +97,32 @@ bool isAsciiValue(const QString &value, qsizetype limit) {
 
 } // namespace
 
-void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
+void TN5250Client::requestKerberosTicket() {
+    if (!m_socket || m_kerberosRequestPending)
+        return;
+    m_kerberosRequestPending = true;
+    const QPointer<QAbstractSocket> socket(m_socket);
+    auto *request = new QFutureWatcher<QByteArray>(m_socket);
+    connect(request, &QFutureWatcher<QByteArray>::finished, this, [this, request, socket] {
+        const QByteArray ticket = request->result();
+        request->deleteLater();
+        if (!socket || socket != m_socket || socket->state() != QAbstractSocket::ConnectedState)
+            return;
+        m_kerberosRequestPending = false;
+        if (ticket.isEmpty()) {
+            disconnectFromHost();
+            emit errorOccurred(tr("Kerberos could not obtain a service ticket for this IBM i host. "
+                                  "Check your sign-in, ticket cache, and the host's Kerberos registration."));
+            return;
+        }
+        sendNewEnviron(false, false, ticket);
+        if (m_kerberosTicketSent)
+            checkHandshakeComplete();
+    });
+    request->setFuture(QtConcurrent::run([hostname = m_hostname] { return kerberosServiceTicket(hostname); }));
+}
+
+void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly, const QByteArray &ticket) {
     if (!m_socket)
         return;
 
@@ -111,6 +140,7 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
     };
     QString requestedDevice = deviceNameForAttempt();
     if (deviceNameOnly && m_deviceNameSent && !m_deviceName.isEmpty()) {
+        m_kerberosTicketSent = false;
         do {
             m_deviceNameRetries = qMin(m_deviceNameRetries + 1, maxDeviceRetries + 1);
             requestedDevice = deviceNameForAttempt();
@@ -130,6 +160,8 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
     };
 
     bool encrypted = false;
+    qsizetype ticketStart = 0;
+    qsizetype ticketEnd = 0;
     if (deviceNameOnly) {
         append("DEVNAME", requestedDevice.toUtf8());
     } else if (isPrinterTerminal()) {
@@ -140,7 +172,8 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
             append("IBMIGCFEAT", m_printerIgcFeature);
     } else {
         const QString user = m_username.toUpper();
-        const bool validUser = includeUser && isAsciiValue(user, 10) && !user.contains(QLatin1Char(' '));
+        const bool validUser = !m_signOnOptions.kerberos && includeUser && isAsciiValue(user, 10)
+            && !user.contains(QLatin1Char(' '));
         if (validUser)
             append("USER", user.toLatin1(), true);
         append("DEVNAME", requestedDevice.toUtf8());
@@ -157,7 +190,7 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
                 encrypted = true;
             }
         }
-        if (!encrypted) {
+        if (!encrypted && !m_signOnOptions.kerberos) {
             append("IBMRSEED", {});
             if (includeUser && m_serverSeed.size() == 8)
                 LOG_WARNING("[TN5250->Client]: Password substitute unavailable; continuing with manual sign-on");
@@ -185,11 +218,32 @@ void TN5250Client::sendNewEnviron(bool includeUser, bool deviceNameOnly) {
         append("CHARSET", QByteArray::number(core::CodePage::characterSet(m_codePage)));
         // Request the actual device and system names (RFC 4777 §10).
         append("IBMSENDCONFREC", QByteArrayLiteral("YES"));
+        if (!ticket.isEmpty()) {
+            negotiation.append(char(3)); // USERVAR
+            negotiation.append("IBMTICKET");
+            negotiation.append(char(1)); // VALUE
+            ticketStart = negotiation.size();
+            negotiation.append(IBMRSeed::escapeNewEnviron(ticket));
+            ticketEnd = negotiation.size();
+        }
     }
 
     negotiation.append(static_cast<uint8_t>(TelnetCommand::IAC));
     negotiation.append(static_cast<uint8_t>(TelnetCommand::SE));
-    writeSocket(negotiation, true);
+    QByteArray captured;
+    if (ticketEnd > ticketStart) {
+        captured = negotiation;
+        std::fill(captured.begin() + ticketStart, captured.begin() + ticketEnd, 'X');
+    }
+    const auto queued = writeSocket(negotiation, true, captured);
+    if (!ticket.isEmpty()) {
+        if (queued != negotiation.size()) {
+            disconnectFromHost();
+            emit errorOccurred(tr("The Kerberos service ticket could not be sent."));
+            return;
+        }
+        m_kerberosTicketSent = true;
+    }
     m_deviceNameSent = true;
     emit deviceNameRequested(requestedDevice);
     LOG_DEBUG(QString("[TN5250->Client]: Sent NEW_ENVIRON (device name only=%1, password substitute=%2)")
@@ -241,6 +295,10 @@ void TN5250Client::processHandshakeData(const QByteArray &data) {
 }
 
 void TN5250Client::checkHandshakeComplete() {
+    // IBM i can request NEW-ENVIRON after TERMINAL-TYPE. Keep the connect
+    // timeout active until Kerberos has supplied the initial service ticket.
+    if (m_signOnOptions.kerberos && !isPrinterTerminal() && !m_kerberosTicketSent)
+        return;
     // Handshake is complete when:
     // 1. Binary mode is negotiated (required)
     // 2. We've either sent terminal type OR received data OR server didn't
