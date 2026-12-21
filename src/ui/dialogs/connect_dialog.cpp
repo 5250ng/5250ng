@@ -448,6 +448,10 @@ void ConnectDialog::setupUI() {
     pcCmdLayout->addWidget(m_pcCmdAllowAlwaysRadio);
     // Default selection mirrors the SessionConfig default (DenyAndAlert).
     m_pcCmdDenyAlertRadio->setChecked(true);
+    m_linkOpenConfirmCheck = new QCheckBox(tr("Confirm before opening terminal links"), pcCmdGroup);
+    m_linkOpenConfirmCheck->setObjectName("linkOpenConfirm");
+    m_linkOpenConfirmCheck->setToolTip(tr("Applies when Tools > Highlight links is enabled."));
+    pcCmdLayout->addWidget(m_linkOpenConfirmCheck);
     pcCmdGroup->setLayout(pcCmdLayout);
     const int pcCommandsPage = addPage(pcCmdGroup);
 
@@ -638,6 +642,7 @@ void ConnectDialog::updateUI() {
     m_portSpin->setValue(m_currentConfig.port());
     m_tlsCheck->setChecked(m_currentConfig.useTLS());
     m_allowInvalidCertsCheck->setChecked(m_currentConfig.allowInvalidCertificates());
+    m_linkOpenConfirmCheck->setChecked(m_currentConfig.linkOpenConfirm());
     switch (m_currentConfig.pcCommandPolicy()) {
     case session::PcCommandPolicy::Deny:
         m_pcCmdDenyRadio->setChecked(true);
@@ -740,6 +745,7 @@ session::SessionConfig ConnectDialog::getSessionConfig() const {
     config.setPort(static_cast<quint16>(m_portSpin->value()));
     config.setUseTLS(m_tlsCheck->isChecked());
     config.setAllowInvalidCertificates(m_allowInvalidCertsCheck->isChecked());
+    config.setLinkOpenConfirm(m_linkOpenConfirmCheck->isChecked());
     if (m_pcCmdAllowAlwaysRadio->isChecked()) {
         config.setPcCommandPolicy(session::PcCommandPolicy::AllowAlways);
     } else if (m_pcCmdPromptRadio->isChecked()) {

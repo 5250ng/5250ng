@@ -34,7 +34,9 @@ void MainWindow::onTakeScreenshot() {
         qt_ui_style::StyledMessageBox::information(this, "Screenshot", "No active session tab to capture.");
         return;
     }
-    const QPixmap pixmap = m_sessions[m_activeIndex]->container->grab();
+    const auto *session = m_sessions[m_activeIndex];
+    const QPixmap pixmap = session->displayWidget
+        ? session->displayWidget->grabSessionImage(*session->container) : session->container->grab();
     QString defaultPath = QDir::homePath() + "/tn5250ng-screenshot.png";
     QString fileName = QFileDialog::getSaveFileName(
         this, "Save Screenshot", defaultPath, "PNG Images (*.png)"

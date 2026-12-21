@@ -58,6 +58,23 @@ class TestSessionConfig : public QObject {
     void testMcpAllowedDefaultsOff();
     void testMcpAllowedRoundTrip();
     void testPcCommandPolicyDefaults();
+    void terminalLinkPreferencesRoundTrip() {
+        SessionConfig config;
+        QVERIFY(config.fromJson({{"hostname", "example.invalid"}}));
+        QVERIFY(!config.viewOptions().links.has_value());
+        QVERIFY(config.linkOpenConfirm());
+        config.setViewOption(&SessionViewOptions::links, true);
+        config.setLinkOpenConfirm(false);
+        SessionConfig copied(config);
+        QVERIFY(!copied.linkOpenConfirm());
+        SessionConfig assigned;
+        assigned = copied;
+        QVERIFY(!assigned.linkOpenConfirm());
+        SessionConfig loaded;
+        QVERIFY(loaded.fromJson(assigned.toJson()));
+        QVERIFY(loaded.viewOptions().links.value_or(false));
+        QVERIFY(!loaded.linkOpenConfirm());
+    }
     void testPcCommandPolicyRoundTrip();
     void testPcCommandPolicyLegacyConfigCompat();
     void testStartupScriptOptionsDefaults();
@@ -858,6 +875,7 @@ void TestSessionConfig::testPortableSessionProfile() {
     m_config->setMcpAllowed(true);
     m_config->setAllowInvalidCertificates(true);
     m_config->setPcCommandPolicy(PcCommandPolicy::AllowAlways);
+    m_config->setLinkOpenConfirm(false);
 
     SessionManager manager;
     QVERIFY(manager.saveSession(*m_config));
@@ -871,7 +889,7 @@ void TestSessionConfig::testPortableSessionProfile() {
     file.close();
     for (const char *privateField : {"username", "password", "sessionVariables",
                                      "startupScriptSource", "mcpAllowed",
-                                     "allowInvalidCertificates", "pcCommandPolicy"}) {
+                                     "allowInvalidCertificates", "pcCommandPolicy", "linkOpenConfirm"}) {
         QVERIFY(!exported.contains(QLatin1String(privateField)));
     }
 
@@ -906,6 +924,7 @@ void TestSessionConfig::testPortableSessionProfile() {
         QVERIFY(!imported.mcpAllowed());
         QVERIFY(!imported.allowInvalidCertificates());
         QCOMPARE(imported.pcCommandPolicy(), PcCommandPolicy::DenyAndAlert);
+        QVERIFY(imported.linkOpenConfirm());
         QCOMPARE(dependencies, (QStringList{
             "Startup script: /original/startup.5250script",
             "TLS CA certificate: /original/ca.pem",

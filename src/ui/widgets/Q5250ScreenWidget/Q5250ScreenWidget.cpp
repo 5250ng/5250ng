@@ -31,6 +31,7 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QResizeEvent>
 #include <QtMath>
 
@@ -382,8 +383,14 @@ QImage Q5250ScreenWidget::compositeScreenImage() {
     if (image.isNull())
         return image;
     image.fill(m_appearance.background);
+    const QScopedValueRollback capture(m_paintingCapture, true);
     render(&image);
     return image;
+}
+
+QPixmap Q5250ScreenWidget::grabSessionImage(QWidget &container) {
+    const QScopedValueRollback capture(m_paintingCapture, true);
+    return container.grab();
 }
 
 TerminalCaptureStyle Q5250ScreenWidget::currentCaptureStyle() const {
@@ -534,7 +541,7 @@ void Q5250ScreenWidget::setGddmGraphicsOpacity(qreal opacity) {
  * Draws cells (with theme/attributes), contiguous underlines, optional cell grid,
  * selection border, hotspot underlines, and cursor rules overlay when enabled.
  */
-void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize) {
+void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize, bool includeLinks) {
     if (m_matchReplaceDirty && m_matchReplace && m_matchReplace->isEnabled())
         refreshMatchReplaceOverlay();
     painter.setFont(m_font);
@@ -552,6 +559,7 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize) {
     const ScreenBuffer *buffer = displayedBuffer();
     int rows = buffer->rows();
     int cols = buffer->cols();
+    const auto links = includeLinks ? detectLinks(*buffer) : QVector<ScreenLink>{};
     const QImage graphicsPlane = buffer == m_historyBuffer
         ? m_screenHistory.at(m_historyIndex).graphicsPlane
         : (m_gddmGraphicsVisible ? m_gddmGraphicsPlane : QImage());
@@ -574,10 +582,14 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize) {
         painter.restore();
     }
 
+    auto link = links.cbegin();
     for (int row = 0; row < rows; ++row) {
         for (int col = 0; col < cols; ++col) {
             const ScreenCell &cell = buffer->cell(row, col);
-            renderCell(painter, row, col, cell);
+            const qsizetype index = row * cols + col;
+            while (link != links.cend() && index >= link->end)
+                ++link;
+            renderCell(painter, row, col, cell, link != links.cend() && index >= link->start);
         }
     }
 
@@ -605,6 +617,28 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize) {
             } else {
                 ++col;
             }
+        }
+    }
+
+    const QColor linkColor = getColorForCode(9);
+    const bool useSelectionColor = hasSelection() && m_appearance.selectionForeground.alpha() > 0;
+    for (const auto &span : links) {
+        auto index = span.start;
+        while (index < span.end) {
+            const int row = index / cols;
+            const int col = index % cols;
+            const auto selected = [this, useSelectionColor, row](int column) {
+                return useSelectionColor && isCellSelected(row, column);
+            };
+            const bool useSelection = selected(col);
+            const auto rowEnd = qMin(span.end, qsizetype(row + 1) * cols);
+            do {
+                ++index;
+            } while (index < rowEnd && selected(index % cols) == useSelection);
+            const QRect first = cellRect(row, col);
+            const QRect last = cellRect(row, (index - 1) % cols);
+            painter.setPen(useSelection ? m_appearance.selectionForeground : linkColor);
+            painter.drawLine(first.left(), first.bottom(), last.right(), last.bottom());
         }
     }
 
@@ -652,7 +686,7 @@ void Q5250ScreenWidget::renderScreen(QPainter &painter, QSize pixelSize) {
  * Handles color scheme, reverse video, field protection/input overlays, selection,
  * non-display (password) fields, match-replace overlay, blink, and column separator.
  */
-void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const ScreenCell &cell) {
+void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const ScreenCell &cell, bool isLink) {
     QRect cellRect = this->cellRect(row, col);
 
     // Get colors based on attributes
@@ -673,6 +707,8 @@ void Q5250ScreenWidget::renderCell(QPainter &painter, int row, int col, const Sc
         qSwap(bgColor, fgColor);
         painter.fillRect(cellRect, bgColor);
     }
+    if (isLink)
+        fgColor = getColorForCode(9);
 
     // Field protection overlay
     if (m_showFieldProtection) {
@@ -1030,6 +1066,60 @@ void Q5250ScreenWidget::refreshHotspots() {
     updateHoverCursor();
 }
 
+void Q5250ScreenWidget::setLinksEnabled(bool enabled) {
+    if (m_linksEnabled == enabled)
+        return;
+    m_linksEnabled = enabled;
+    if (enabled) {
+        qApp->installEventFilter(this);
+        m_hoverControl = QApplication::keyboardModifiers().testFlag(Qt::ControlModifier);
+    } else {
+        qApp->removeEventFilter(this);
+        m_linkPressCell = QPoint(-1, -1);
+        m_pressedLink.clear();
+    }
+    updateHoverCursor();
+    update();
+}
+
+QVector<Q5250ScreenWidget::ScreenLink> Q5250ScreenWidget::detectLinks(const ScreenBuffer &buffer) const {
+    // Consecutive screen cells remain consecutive at the right margin. A
+    // non-display cell breaks a candidate without exposing the underlying byte.
+    const int cols = buffer.cols();
+    QString text(buffer.rows() * cols, QLatin1Char(' '));
+    for (int row = 0; row < buffer.rows(); ++row) {
+        for (int col = 0; col < cols; ++col) {
+            if (!buffer.cell(row, col).attributes.nonDisplay)
+                text[row * cols + col] = displayedCodePage().toUnicode(buffer.displayedCharacter(row, col));
+        }
+    }
+
+    static const QRegularExpression urlPattern(
+        QStringLiteral(R"((?:https?|ftp)://[a-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    QVector<ScreenLink> links;
+    auto matches = urlPattern.globalMatch(text);
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        const QUrl url(match.captured(), QUrl::StrictMode);
+        if (url.isValid() && !url.host().isEmpty())
+            links.append(ScreenLink{match.capturedStart(), match.capturedEnd(), url});
+    }
+    return links;
+}
+
+QUrl Q5250ScreenWidget::linkAt(const QPoint &cell) {
+    if (!m_linksEnabled || cell.x() < 0 || cell.y() < 0)
+        return {};
+    const auto *buffer = displayedBuffer();
+    const qsizetype index = cell.y() * buffer->cols() + cell.x();
+    for (const auto &link : detectLinks(*buffer)) {
+        if (index >= link.start && index < link.end)
+            return link.url;
+    }
+    return {};
+}
+
 /**
  * @brief Draws dashed underlines for each detected hotspot.
  * @param painter Painter in translated screen coordinates.
@@ -1256,11 +1346,11 @@ void Q5250ScreenWidget::notifyHistoryViewChanged() {
 void Q5250ScreenWidget::viewHistoryScreen(int index) {
     if (index < 0 || index >= m_screenHistory.count()) return;
     m_historyIndex = index;
-    updateHoverCursor();
     const auto codePage = m_screenHistory.at(index).codePage;
     if (!m_historyCodePage || m_historyCodePage->id() != codePage)
         m_historyCodePage = std::make_unique<core::CodePage>(codePage);
     calculateCellSize();
+    updateHoverCursor();
     updateGeometry();
     updateCursorWidget();
     emit cellSizeChanged();
