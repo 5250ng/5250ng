@@ -51,7 +51,7 @@ require a working Qt Network SSL backend at runtime.
 ```bash
 sudo apt install build-essential cmake qt6-base-dev qt6-base-dev-tools qt6-svg-dev \
   qt6-multimedia-dev qt6-serialport-dev libgl1-mesa-dev libicu-dev libssl-dev \
-  libkrb5-dev libxkbcommon-dev libxkbcommon-x11-0
+  libkrb5-dev pkg-config libxkbcommon-dev libxkbcommon-x11-0
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./build/bin/5250ng
