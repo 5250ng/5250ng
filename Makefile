@@ -43,7 +43,12 @@ clean:
 # Install dependencies (Linux)
 install-deps-linux:
 	@echo "Installing dependencies for Linux..."
-	@sudo apt install qt6-base-dev qt6-svg-dev cmake g++ libxkbcommon-dev libssl-dev
+	@serial_dev=qt6-serialport-dev; \
+	if ! apt-cache show "$$serial_dev" >/dev/null 2>&1; then \
+		serial_dev=libqt6serialport6-dev; \
+	fi; \
+	sudo apt install qt6-base-dev qt6-svg-dev qt6-multimedia-dev "$$serial_dev" \
+		cmake g++ libxkbcommon-dev libssl-dev libkrb5-dev pkg-config
 
 # Install dependencies (macOS)
 install-deps-macos:

@@ -35,6 +35,7 @@
 #include <QWidget>
 #include <functional>
 #include <memory>
+#include <optional>
 #include "Q5250Cursor.h"
 
 namespace ui::widgets {
@@ -290,7 +291,8 @@ class Q5250ScreenWidget : public QWidget {
     void updateScreen();
     // Input processing (integrated)
     void processKeyEvent(QKeyEvent *event);
-    void processEncodedInput(const QByteArray &data, bool isAID = false, bool recordText = false);
+    void processEncodedInput(const QByteArray &data, bool isAID = false, bool recordText = false,
+                             bool advanceOnFull = true);
     void moveToNextField();
     void moveToPreviousField();
     void moveToFieldStart();
@@ -450,6 +452,8 @@ class Q5250ScreenWidget : public QWidget {
         CursorSelectNeedsExit = 36,
         CursorSelectUnavailable = 37
     };
+    std::optional<OperatorError> characterError(const ScreenBuffer::Field &field, const QPoint &cursor,
+                                                uint8_t byte, bool enteringHex) const;
     void raiseOperatorError(OperatorError error);
     void captureErrorLine();
     void restoreErrorLine();
@@ -466,6 +470,8 @@ class Q5250ScreenWidget : public QWidget {
     void handleFieldMinus();
   public:
     void handlePaste();
+    enum class ScanCompletion { Stay, Tab, Enter };
+    QString enterBarcode(const QString &text, ScanCompletion completion);
   private:
     void rightAdjustField(int row, int col);
 

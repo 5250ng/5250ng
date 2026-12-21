@@ -219,6 +219,7 @@ void MainWindow::setupMenuBar() {
     m_cursorRulesAction->setCheckable(true);
     m_linksAction = toolsMenu->addAction(tr("Highlight &links"), this, &MainWindow::onToggleLinks);
     m_linksAction->setCheckable(true);
+    m_scanBarcodeAction = toolsMenu->addAction(tr("Scan &Barcode…"), this, &MainWindow::onScanBarcode);
     m_sessionLoggingAction = toolsMenu->addAction("Session &Logging", this, &MainWindow::onToggleSessionLogging);
     m_sessionLoggingAction->setCheckable(true);
     auto *logDetail = toolsMenu->addMenu(tr("Session Log Detail"));

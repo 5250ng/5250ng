@@ -88,6 +88,18 @@ values before uploading. Empty cells bind as SQL NULL. If Db2 rejects a row,
 the dialog identifies the spreadsheet row and rolls back the batch. The
 transfer supports up to one million cells and 64 MiB of spreadsheet XML.
 
+## Barcode entry
+
+Place the cursor in the destination field and choose **Tools → Scan Barcode…**.
+Choose a camera or a serial scanner, then choose whether the scan stays in
+the field, presses Tab, or sends Enter. Terminal field restrictions still
+apply. A host field configured for auto-enter submits when filled.
+
+For a serial scanner, use USB virtual COM or RS-232 mode with UTF-8 or ASCII
+output and a CR or LF suffix. Select the baud rate configured on the scanner.
+The serial connection uses 8 data bits, no parity, and one stop bit. A scanner
+in keyboard-wedge mode can still type directly into the terminal.
+
 ## Themes and navigation
 
 Switch terminal themes from **Session → Theme**. In **Settings → Appearance →

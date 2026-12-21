@@ -1649,6 +1649,7 @@ void MainWindow::syncSessionActions(Session *s) {
     set(m_historyImportAction, display, false);
     set(m_cursorRulesAction, display, display && display->showCursorRules());
     set(m_linksAction, display, display && display->linksEnabled());
+    set(m_scanBarcodeAction, display && !display->isReadOnly(), false);
     set(m_showFieldProtectionAction, display, display && display->showFieldProtection());
     set(m_showInputFieldsAction, display, display && display->showInputFields());
     set(m_showCellGridAction, display, display && display->showCellGrid());
