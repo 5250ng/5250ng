@@ -67,6 +67,7 @@ Q5250ScreenWidget::Q5250ScreenWidget(QWidget *parent)
 
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
+    setMouseTracking(true);
 
     // Initialize color scheme (standard 5250 colors)
     m_appearance.colors.resize(16);
@@ -995,7 +996,10 @@ void Q5250ScreenWidget::toggleCellGrid() {
 void Q5250ScreenWidget::setHotspotsEnabled(bool enabled) {
     m_hotspotDetector.setEnabled(enabled);
     if (enabled) refreshHotspots();
-    else m_hotspots.clear();
+    else {
+        m_hotspots.clear();
+        updateHoverCursor();
+    }
     update();
 }
 
@@ -1023,6 +1027,7 @@ void Q5250ScreenWidget::refreshHotspots() {
         for (int c = 0; c < cols; ++c)
             text[r * cols + c] = m_codePage.toUnicode(m_screenBuffer->displayedCharacter(r, c));
     m_hotspots = m_hotspotDetector.detect(text, rows, cols);
+    updateHoverCursor();
 }
 
 /**
@@ -1251,6 +1256,7 @@ void Q5250ScreenWidget::notifyHistoryViewChanged() {
 void Q5250ScreenWidget::viewHistoryScreen(int index) {
     if (index < 0 || index >= m_screenHistory.count()) return;
     m_historyIndex = index;
+    updateHoverCursor();
     const auto codePage = m_screenHistory.at(index).codePage;
     if (!m_historyCodePage || m_historyCodePage->id() != codePage)
         m_historyCodePage = std::make_unique<core::CodePage>(codePage);
@@ -1309,6 +1315,7 @@ void Q5250ScreenWidget::exitHistoryView() {
     m_historyIndex = -1;
     m_historyCodePage.reset();
     calculateCellSize();
+    updateHoverCursor();
     updateGeometry();
     updateCursorWidget();
     emit cellSizeChanged();

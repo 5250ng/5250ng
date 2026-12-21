@@ -202,7 +202,7 @@ class Q5250ScreenWidget : public QWidget {
     int cursorBlinkRate() const { return m_cursorBlinkRate; }
     void setCursorEnabled(bool enabled);
     bool isCursorEnabled() const { return m_cursorEnabled; }
-    void setSelectionEnabled(bool enabled) { m_selectionEnabled = enabled; update(); }
+    void setSelectionEnabled(bool enabled) { m_selectionEnabled = enabled; updateHoverCursor(); update(); }
     bool isSelectionEnabled() const { return m_selectionEnabled; }
 
     QRect cursorCellRect() const;
@@ -213,6 +213,7 @@ class Q5250ScreenWidget : public QWidget {
     void setReadOnly(bool readOnly) {
         if (m_readOnly == readOnly) return;
         m_readOnly = readOnly;
+        updateHoverCursor();
         notifyTerminalStateChanged();
     }
     bool isReadOnly() const { return m_readOnly; }
@@ -350,6 +351,7 @@ class Q5250ScreenWidget : public QWidget {
 
   protected:
     bool event(QEvent *event) override;
+    void leaveEvent(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
@@ -533,6 +535,8 @@ class Q5250ScreenWidget : public QWidget {
     // Hotspot detection
     core::HotspotDetector m_hotspotDetector;
     QVector<core::Hotspot> m_hotspots;
+    QPoint m_hoverPosition{-1, -1};
+    void updateHoverCursor();
     void refreshHotspots();
     void renderHotspots(QPainter &painter);
 
