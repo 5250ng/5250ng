@@ -429,6 +429,7 @@ set(UI_SOURCES
     src/ui/actions/onAbout.cpp
     src/ui/actions/onCloseTabRequested.cpp
     src/ui/actions/onConnect.cpp
+    src/ui/actions/onOpenConsole.cpp
     src/ui/actions/onConnectRequested.cpp
     src/ui/actions/onCurrentTabChanged.cpp
     src/ui/actions/onDisconnect.cpp
