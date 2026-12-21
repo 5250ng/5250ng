@@ -21,10 +21,14 @@
 #include "ui/main_window.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include "ui/widgets/QCRTOverlayWidget/QCRTOverlayWidget.h"
 
 #include <QAction>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
 #include <QEvent>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -377,7 +381,7 @@ class TestMenuCheckState : public QObject {
         const auto removeProfile = qScopeGuard([&] { manager.deleteSession(name); });
 
         const QStringList firstTabToggles{
-            "&Hotspots", "Show &cursor rules", "Show &field protection",
+            "&Hotspots", "Show &cursor rules", "Highlight &links", "Show &field protection",
             "Show cell &grid", "&Agent Panel", "&Read-Only Screen",
         };
         QHash<QString, bool> expected;
@@ -409,6 +413,7 @@ class TestMenuCheckState : public QObject {
             // its toggles must also leave the first tab's saved toggles alone.
             tabs->setCurrentIndex(1);
             QVERIFY(!action(window, "Show &cursor rules")->isChecked());
+            QVERIFY(!action(window, "Highlight &links")->isChecked());
             QVERIFY(!action(window, "&Read-Only Screen")->isChecked());
             auto *inputFields = action(window, "Show &input fields");
             QVERIFY(inputFields && !inputFields->isChecked());
@@ -429,6 +434,161 @@ class TestMenuCheckState : public QObject {
             QVERIFY2(toggle && toggle->isEnabled(), qPrintable(it.key()));
             QCOMPARE(toggle->isChecked(), it.value());
         }
+    }
+
+    void consoleLaunchUsesTheAcsSystemAndBundle() {
+#ifdef Q_OS_WIN
+        QSKIP("The mock Java executable in this test is a POSIX script");
+#else
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QVERIFY(QDir(directory.path()).mkdir("bin"));
+        QFile java(directory.filePath("bin/java"));
+        QVERIFY(java.open(QIODevice::WriteOnly));
+        QVERIFY(java.write("#!/bin/sh\n"
+                           "if [ \"$3\" = /PLUGIN=checkversion ]; then\n"
+                           "    if [ -f reject-version ]; then echo 'Java startup failed' >&2; exit 1; fi\n"
+                           "    if [ -f slow-version ]; then echo 'running' > started.txt; exec sleep 5; fi\n"
+                           "    echo 1.1.9.12\n"
+                           "else\n"
+                           "    printf '%s\\n' \"$@\" > console-args.txt\n"
+                           "fi\n") > 0);
+        QVERIFY(java.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        java.close();
+        QFile jar(directory.filePath("My ACS Bundle.jar"));
+        QVERIFY(jar.open(QIODevice::WriteOnly));
+        jar.close();
+        QFile rejectVersion(directory.filePath("reject-version"));
+        QVERIFY(rejectVersion.open(QIODevice::WriteOnly));
+        rejectVersion.close();
+
+        const auto oldJavaHome = qgetenv("JAVA_HOME");
+        qputenv("JAVA_HOME", directory.path().toLocal8Bit());
+        QSettings settings;
+        const auto oldJar = settings.value("Console/acsJar");
+        const auto oldSystem = settings.value("Console/acsSystem");
+        const auto restore = qScopeGuard([&] {
+            if (oldJavaHome.isNull())
+                qunsetenv("JAVA_HOME");
+            else
+                qputenv("JAVA_HOME", oldJavaHome);
+            settings.remove("Console/acsJar");
+            settings.remove("Console/acsSystem");
+            if (oldJar.isValid())
+                settings.setValue("Console/acsJar", oldJar);
+            if (oldSystem.isValid())
+                settings.setValue("Console/acsSystem", oldSystem);
+        });
+
+        MainWindow window;
+        auto *console = action(window, "IBM i &Console…");
+        QVERIFY(console && console->isEnabled());
+        bool failureReported = false;
+        QTimer poll;
+        connect(&poll, &QTimer::timeout, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            auto *status = dialog->findChild<QLabel *>("acsConsoleStatus");
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            if (status && buttons && status->text().contains("Java startup failed")) {
+                failureReported = settings.value("Console/acsJar") == oldJar && rejectVersion.remove();
+                poll.stop();
+                if (failureReported)
+                    buttons->button(QDialogButtonBox::Open)->click();
+                else
+                    dialog->reject();
+            }
+        });
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            auto *bundle = dialog->findChild<QLineEdit *>("acsConsoleJar");
+            auto *system = dialog->findChild<QLineEdit *>("acsConsoleSystem");
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            if (!bundle || !system || !buttons) {
+                dialog->reject();
+                return;
+            }
+            bundle->setText(jar.fileName());
+            system->setText("Test HMC Partition");
+            buttons->button(QDialogButtonBox::Open)->click();
+            poll.start(10);
+        });
+        QTimer deadline;
+        deadline.setSingleShot(true);
+        connect(&deadline, &QTimer::timeout, &window, [] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                dialog->reject();
+        });
+        deadline.start(3000);
+        console->trigger();
+        QVERIFY(failureReported);
+
+        QFile args(directory.filePath("console-args.txt"));
+        QTRY_VERIFY(args.size() > 0);
+        QVERIFY(args.open(QIODevice::ReadOnly));
+        QCOMPARE(args.readAll(), QByteArray("-jar\n") + jar.fileName().toLocal8Bit()
+            + "\n/PLUGIN=console\n/SYSTEM=Test HMC Partition\n");
+        QCOMPARE(settings.value("Console/acsJar").toString(), jar.fileName());
+        QCOMPARE(settings.value("Console/acsSystem").toString(), QStringLiteral("Test HMC Partition"));
+
+        QFile slowVersion(directory.filePath("slow-version"));
+        QVERIFY(slowVersion.open(QIODevice::WriteOnly));
+        slowVersion.close();
+        bool cancelledDuringCheck = false;
+        QTimer waitToCancel;
+        connect(&waitToCancel, &QTimer::timeout, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (dialog && QFile::exists(directory.filePath("started.txt"))) {
+                cancelledDuringCheck = true;
+                waitToCancel.stop();
+                dialog->reject();
+            }
+        });
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            auto *system = dialog ? dialog->findChild<QLineEdit *>("acsConsoleSystem") : nullptr;
+            auto *buttons = dialog ? dialog->findChild<QDialogButtonBox *>() : nullptr;
+            if (system && buttons) {
+                system->setText("Cancelled Partition");
+                buttons->button(QDialogButtonBox::Open)->click();
+                waitToCancel.start(10);
+            }
+        });
+        deadline.start(3000);
+        console->trigger();
+        QVERIFY(cancelledDuringCheck);
+        QCOMPARE(settings.value("Console/acsSystem").toString(), QStringLiteral("Test HMC Partition"));
+#endif
+    }
+
+    void terminalScreenshotOmitsLinksFromCrtBloom() {
+        QWidget container;
+        container.resize(640, 384);
+        ui::widgets::Q5250ScreenWidget display(&container);
+        display.setGeometry(container.rect());
+        display.setGridMode(ui::themes::TerminalTheme::Wide);
+        display.setCursorEnabled(false);
+        ui::widgets::QCRTOverlayWidget crt(&container, &display);
+        crt.setGeometry(container.rect());
+        crt.setPhosphorBloom(0.9);
+        crt.setEnabled(true);
+
+        const QString url = QStringLiteral("https://example.test/terminal");
+        for (int col = 0; col < url.size(); ++col)
+            display.screenBuffer()->writeChar(0, col, core::EBCDIC::charToEBCDIC(url[col]));
+        container.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&container));
+
+        const auto plain = container.grab().toImage();
+        display.setLinksEnabled(true);
+        crt.invalidateBloom();
+        QVERIFY(container.grab().toImage() != plain);
+        QCOMPARE(display.grabSessionImage(container).toImage(), plain);
+        display.setLinksEnabled(false);
+        QCOMPARE(container.grab().toImage(), plain);
     }
 
     void spoolBrowserValidatesTheDataSourceBeforeConnecting() {

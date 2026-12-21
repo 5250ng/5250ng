@@ -52,6 +52,7 @@ enum class StartupScriptTrigger {
 struct SessionViewOptions {
     std::optional<bool> hotspots;
     std::optional<bool> cursorRules;
+    std::optional<bool> links;
     std::optional<bool> fieldProtection;
     std::optional<bool> inputFields;
     std::optional<bool> cellGrid;
@@ -171,6 +172,8 @@ class SessionConfig : public QObject {
     // CVE-2005-0868. See the PcCommandPolicy enum for the four states.
     PcCommandPolicy pcCommandPolicy() const { return m_pcCommandPolicy; }
     void setPcCommandPolicy(PcCommandPolicy policy) { m_pcCommandPolicy = policy; }
+    bool linkOpenConfirm() const { return m_linkOpenConfirm; }
+    void setLinkOpenConfirm(bool confirm) { m_linkOpenConfirm = confirm; }
 
     // Seconds to wait for the TCP connection (and TLS handshake) before
     // giving up. Default 30.
@@ -278,6 +281,7 @@ class SessionConfig : public QObject {
     tn5250::client::SignOnOptions m_signOnOptions;
     bool m_mcpAllowed = false;
     PcCommandPolicy m_pcCommandPolicy = PcCommandPolicy::DenyAndAlert;
+    bool m_linkOpenConfirm = true;
     int m_connectTimeoutSeconds = kDefaultConnectTimeoutSeconds;
     int m_keepaliveIntervalSeconds = kDefaultKeepaliveIntervalSeconds;
     bool m_autoReconnect = false;

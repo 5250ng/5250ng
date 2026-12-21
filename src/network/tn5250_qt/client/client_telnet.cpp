@@ -373,6 +373,7 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
     case TelnetOption::NEW_ENVIRON: {
         bool includeUser = data.size() <= 1;
         bool deviceNameOnly = false;
+        bool kerberosRequested = false;
         // Handle NEW_ENVIRON subnegotiation (RFC 1572 / RFC 4777)
         // Server may send:
         // - IAC SB NEW_ENVIRON SEND (0x01) [USERVAR name]... IAC SE
@@ -420,6 +421,8 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
                             rawName.size() == ibmrseedTag.size() + 8) {
                             m_serverSeed = rawName.mid(ibmrseedTag.size());
                         }
+                        if (sb == 0x03 && rawName == "IBMTICKET")
+                            kerberosRequested = true;
                         si = nameEnd - 1; // loop will increment
                     }
                 }
@@ -454,8 +457,13 @@ void TN5250Client::handleSubnegotiation(TelnetOption opt, const QByteArray &data
         // variables. Answering an unsolicited IS or INFO would also mark
         // DEVNAME as sent before the real SEND arrives. A SEND is answered
         // even without DO NEW-ENVIRON first, as tn5250j does.
-        if (data.isEmpty() || static_cast<uint8_t>(data[0]) == 0x01)
-            sendNewEnviron(includeUser, deviceNameOnly);
+        if (data.isEmpty() || static_cast<uint8_t>(data[0]) == 0x01) {
+            if (m_signOnOptions.kerberos && !isPrinterTerminal() && !m_kerberosTicketSent
+                && !deviceNameOnly && (kerberosRequested || m_serverSeed.size() == 8))
+                requestKerberosTicket();
+            else
+                sendNewEnviron(includeUser, deviceNameOnly);
+        }
         break;
     }
 

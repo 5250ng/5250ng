@@ -55,6 +55,7 @@ jobs:
             libgl1-mesa-dev \
             libicu-dev \
             libssl-dev \
+            libkrb5-dev \
             libxkbcommon-dev \
             libxkbcommon-x11-0 \
             cmake \
@@ -226,8 +227,8 @@ jobs:
             ubuntu:24.04 bash -euc '
               apt-get update -qq
               apt-get install -y --no-install-recommends \
-                libicu74 libssl3t64 libqt6network6t64 libqt6printsupport6t64 libqt6svg6 \
-                libqt6sql6t64 libqt6concurrent6t64 qt6-qpa-plugins
+                libicu74 libssl3t64 libgssapi-krb5-2 libqt6network6t64 libqt6printsupport6t64 \
+                libqt6sql6t64 libqt6concurrent6t64 libqt6svg6 qt6-qpa-plugins
               cd /tmp
               tar xzf /5250ng.tar.gz
               QT_QPA_PLATFORM=offscreen ./5250ng --version

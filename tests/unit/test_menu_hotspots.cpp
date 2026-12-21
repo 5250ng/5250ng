@@ -33,6 +33,7 @@ class TestMenuHotspots : public QObject {
 
   private slots:
     void testFunctionKeyUsesTheWholeLabel();
+    void testHotspotHoverWithoutMouseButtons();
     void testTwoColumnMenuHasOneHotspotPerOption();
     void testIbmiMenuWithCommandColumn();
     void testOptionGoesIntoSelectionField();
@@ -237,6 +238,55 @@ void TestMenuHotspots::testReadOnlyDoesNothing() {
     QSignalSpy sent(&widget, &Q5250ScreenWidget::inputReady);
     widget.activateMenuOption(QStringLiteral("5"));
     QCOMPARE(sent.count(), 0);
+}
+
+void TestMenuHotspots::testHotspotHoverWithoutMouseButtons() {
+    Q5250ScreenWidget widget;
+    widget.setHotspotsEnabled(true);
+    widget.resize(800, 480);
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+    widget.overrideCellWidth(10);
+    widget.overrideCellHeight(20);
+
+    widget.beginHostScreenUpdate();
+    const QString label = QStringLiteral("F3=Exit");
+    for (int col = 0; col < label.size(); ++col)
+        widget.screenBuffer()->writeChar(0, col, core::EBCDIC::charToEBCDIC(label[col]));
+    widget.endHostScreenUpdate();
+    QCOMPARE(widget.hotspots().size(), 1);
+
+    QTest::mouseMove(widget.windowHandle(), QPoint(25, 10));
+    QTRY_COMPARE(widget.cursor().shape(), Qt::PointingHandCursor);
+    QTest::mouseMove(widget.windowHandle(), QPoint(105, 10));
+    QTRY_COMPARE(widget.cursor().shape(), Qt::IBeamCursor);
+
+    QTest::mouseMove(widget.windowHandle(), QPoint(25, 10));
+    QTRY_COMPARE(widget.cursor().shape(), Qt::PointingHandCursor);
+    QTest::mousePress(widget.windowHandle(), Qt::LeftButton, Qt::NoModifier, QPoint(25, 10));
+    QTest::mouseMove(widget.windowHandle(), QPoint(105, 10));
+    QTest::mouseRelease(widget.windowHandle(), Qt::LeftButton, Qt::NoModifier, QPoint(105, 10));
+    QTRY_COMPARE(widget.cursor().shape(), Qt::IBeamCursor);
+
+    QTest::mouseMove(widget.windowHandle(), QPoint(25, 10));
+    QTRY_COMPARE(widget.cursor().shape(), Qt::PointingHandCursor);
+    widget.setReadOnly(true);
+    QCOMPARE(widget.cursor().shape(), Qt::IBeamCursor);
+    widget.setReadOnly(false);
+    QCOMPARE(widget.cursor().shape(), Qt::PointingHandCursor);
+    widget.setHotspotsEnabled(false);
+    QCOMPARE(widget.cursor().shape(), Qt::ArrowCursor);
+
+    widget.setHotspotsEnabled(true);
+    QTest::mouseMove(widget.windowHandle(), QPoint(35, 10));
+    QTRY_COMPARE(widget.cursor().shape(), Qt::PointingHandCursor);
+    widget.viewHistoryScreen(0);
+    QVERIFY(widget.isViewingHistory());
+    QCOMPARE(widget.cursor().shape(), Qt::ArrowCursor);
+    widget.exitHistoryView();
+    QCOMPARE(widget.cursor().shape(), Qt::PointingHandCursor);
+    widget.screenBuffer()->clear();
+    QCOMPARE(widget.cursor().shape(), Qt::IBeamCursor);
 }
 
 QTEST_MAIN(TestMenuHotspots)

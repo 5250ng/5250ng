@@ -726,7 +726,7 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     session->terminalContainer->setLayout(tabLayout);
 
     // CRT overlay covers the terminal container (screen + hrule + footer)
-    session->crtOverlay = new ui::widgets::QCRTOverlayWidget(session->terminalContainer);
+    session->crtOverlay = new ui::widgets::QCRTOverlayWidget(session->terminalContainer, session->displayWidget);
     session->crtOverlay->setVisible(false);
     session->crtOverlay->raise();
     if (session->replayControls)
@@ -1171,6 +1171,8 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
     applySavedMatchReplace(session);
 
     auto *display = session->displayWidget;
+    display->setLinksEnabled(viewOptions.links.value_or(false));
+    display->setLinkOpenConfirm(config.linkOpenConfirm());
     session->videoRecorder = new core::VideoRecorder(session->container);
     connect(display, &ui::widgets::Q5250ScreenWidget::screenContentsChanged,
             session->videoRecorder, &core::VideoRecorder::screenChanged);
@@ -1514,6 +1516,14 @@ void MainWindow::onToggleCursorRules() {
     }
 }
 
+void MainWindow::onToggleLinks() {
+    if (!m_displayWidget)
+        return;
+    const bool enabled = m_linksAction->isChecked();
+    m_displayWidget->setLinksEnabled(enabled);
+    persistViewOption(&session::SessionViewOptions::links, enabled);
+}
+
 void MainWindow::onToggleFieldProtection() {
     if (m_displayWidget) {
         m_displayWidget->toggleFieldProtection();
@@ -1638,6 +1648,7 @@ void MainWindow::syncSessionActions(Session *s) {
     set(m_historyExportAction, display, false);
     set(m_historyImportAction, display, false);
     set(m_cursorRulesAction, display, display && display->showCursorRules());
+    set(m_linksAction, display, display && display->linksEnabled());
     set(m_showFieldProtectionAction, display, display && display->showFieldProtection());
     set(m_showInputFieldsAction, display, display && display->showInputFields());
     set(m_showCellGridAction, display, display && display->showCellGrid());
