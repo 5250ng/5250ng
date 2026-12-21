@@ -25,6 +25,7 @@ jobs:
             qt6-svg-dev \
             libgl1-mesa-dev \
             libssl-dev \
+            libkrb5-dev \
             libxkbcommon-dev \
             libxkbcommon-x11-0 \
             xvfb \
