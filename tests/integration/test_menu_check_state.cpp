@@ -591,6 +591,49 @@ class TestMenuCheckState : public QObject {
         QCOMPARE(container.grab().toImage(), plain);
     }
 
+    void spoolBrowserValidatesTheDataSourceBeforeConnecting() {
+        MainWindow window;
+        auto *browse = action(window, "Browse IBM i S&pooled Files…");
+        QVERIFY(browse && browse->isEnabled());
+        bool rejected = false;
+        QTimer poll;
+        connect(&poll, &QTimer::timeout, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            const auto *label = dialog->findChild<QLabel *>("spoolStatus");
+            if (label && label->text().contains("configured IBM i ODBC data source")) {
+                rejected = true;
+                dialog->reject();
+            }
+        });
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            auto *source = dialog->findChild<QLineEdit *>("spoolDataSource");
+            auto *queue = dialog->findChild<QLineEdit *>("spoolQueue");
+            auto *list = dialog->findChild<QPushButton *>("listSpooledFiles");
+            if (!source || !queue || !list || list->isEnabled()) {
+                dialog->reject();
+                return;
+            }
+            source->setText("sample;SYSTEM=unwanted");
+            queue->setText("QPRINT");
+            list->click();
+            poll.start(10);
+        });
+        QTimer deadline;
+        deadline.setSingleShot(true);
+        connect(&deadline, &QTimer::timeout, &window, [] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                dialog->reject();
+        });
+        deadline.start(2000);
+        browse->trigger();
+        QVERIFY(rejected);
+    }
+
     void sessionMenuGroupsConnectionActionsAndKeepsBothShortcuts() {
         MainWindow window;
         QMenu *sessionMenu = nullptr;

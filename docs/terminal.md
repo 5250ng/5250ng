@@ -54,6 +54,25 @@ Use `--port` to override the default of 23 for plain TN5250 or 992 with TLS.
 Run `5250ng --help` for all options. From a source build, use the executable
 under `build/bin/`.
 
+## IBM i spooled files
+
+Use **File → Browse IBM i Spooled Files…** and enter an IBM i Access ODBC data
+source, your credentials, and the library and name of the output queue. The
+data source determines the host and its transport settings. Qt's ODBC driver
+must be available. On Ubuntu, install `libqt6sql6-odbc` as well as the IBM i
+Access ODBC driver.
+Use a driver built for your platform. IBM's Linux packages cover amd64 and
+ppc64el. The macOS DMG includes Qt ODBC and unixODBC. Install IBM's driver
+separately. Set `ODBCSYSINI` to the configuration directory when it differs
+from Homebrew's default.
+
+Choose a file by name, number, and qualified job. **Preview** reads the first
+part of its text and **Save as Text…** downloads all its records as UTF-8. The
+host must provide `QSYS2.OUTPUT_QUEUE_ENTRIES` and `SYSTOOLS.SPOOLED_FILE_DATA`
+and authorize your profile for the queue and file. The text service handles
+print data that IBM i can copy to database records, including SCS and LINE.
+[IBM spool file data](https://www.ibm.com/docs/en/i/7.4.0?topic=services-spooled-file-data-table-function)
+
 ## Themes and navigation
 
 Switch terminal themes from **Session → Theme**. In **Settings → Appearance →

@@ -52,13 +52,17 @@ if [[ -n "${MACOS_EXPECTED_ARCH:-}" ]]; then
     fi
 fi
 
-if [[ -n "${MACOS_EXPECTED_MIN_VERSION:-}" ]]; then
-    minimum_version="$(otool -l "$app_path/Contents/MacOS/5250ng" \
-        | awk '/LC_BUILD_VERSION/{build=1} build && /minos/{print $2; exit}')"
-    if [[ "$minimum_version" != "$MACOS_EXPECTED_MIN_VERSION" ]]; then
-        echo "error: expected macOS deployment target $MACOS_EXPECTED_MIN_VERSION, found $minimum_version" >&2
-        exit 1
-    fi
+deployment_version() {
+    otool -l "$1" | awk '/LC_BUILD_VERSION/{build=1} build && /minos/ && !version {version=$2} END {print version}'
+}
+minimum_version="$(deployment_version "$app_path/Contents/MacOS/5250ng")"
+if [[ -z "$minimum_version" ]]; then
+    echo "error: could not read the app's macOS deployment target" >&2
+    exit 1
+fi
+if [[ -n "${MACOS_EXPECTED_MIN_VERSION:-}" && "$minimum_version" != "$MACOS_EXPECTED_MIN_VERSION" ]]; then
+    echo "error: expected macOS deployment target $MACOS_EXPECTED_MIN_VERSION, found $minimum_version" >&2
+    exit 1
 fi
 
 macdeployqt_bin="${MACDEPLOYQT:-$(command -v macdeployqt || true)}"
@@ -75,10 +79,54 @@ fi
 
 mkdir -p "$(dirname "$output_dmg")"
 
+package_dir="$(mktemp -d "${TMPDIR:-/tmp}/5250ng-package.XXXXXX")"
+mount_dir="$package_dir/mount"
+dmg_mounted=false
+cleanup() {
+    if [[ "$dmg_mounted" == true ]]; then
+        hdiutil detach "$mount_dir" >/dev/null 2>&1 || return
+    fi
+    rm -rf -- "${package_dir:?}"
+}
+trap cleanup EXIT
+
+# Override only the deployment tool's plugin directory. Keep the Qt SDK
+# untouched and let macdeployqt select non-SQL plugins as usual.
+qt_bin="$(cd "$(dirname "$macdeployqt_bin")" && pwd)"
+qt_prefix="$("$qt_bin/qtpaths" --query QT_INSTALL_PREFIX)"
+qt_libs="$("$qt_bin/qtpaths" --query QT_INSTALL_LIBS)"
+qt_plugins="$("$qt_bin/qtpaths" --query QT_INSTALL_PLUGINS)"
+deploy_bin="$package_dir/bin"
+deploy_plugins="$package_dir/plugins"
+mkdir -p "$deploy_bin" "$deploy_plugins/sqldrivers"
+cp "$macdeployqt_bin" "$deploy_bin/macdeployqt"
+cp "$qt_bin/qtpaths" "$deploy_bin/qtpaths"
+ln -s "$qt_libs" "$package_dir/lib"
+printf '[Paths]\nPrefix = %s\nLibraries = %s\nPlugins = %s\n' \
+    "$qt_prefix" "$qt_libs" "$deploy_plugins" > "$deploy_bin/qt.conf"
+if [[ "$("$deploy_bin/qtpaths" --query QT_INSTALL_PLUGINS)" != "$deploy_plugins" ]]; then
+    echo "error: Qt deployment tools did not use the staged plugin directory" >&2
+    exit 1
+fi
+for plugin_group in "$qt_plugins"/*; do
+    if [[ -d "$plugin_group" && "${plugin_group##*/}" != sqldrivers ]]; then
+        ln -s "$plugin_group" "$deploy_plugins/${plugin_group##*/}"
+    fi
+done
+if [[ -f "$qt_plugins/sqldrivers/libqsqlite.dylib" ]]; then
+    cp "$qt_plugins/sqldrivers/libqsqlite.dylib" "$deploy_plugins/sqldrivers/"
+fi
+
+mkdir -p "$app_path/Contents/Resources"
+architectures="$(lipo -archs "$app_path/Contents/MacOS/5250ng")"
+bash "$repo_root/scripts/build_macos_odbc.sh" "$qt_bin" "$package_dir/odbc-build" \
+    "$architectures" "$minimum_version" \
+    "$deploy_plugins/sqldrivers" "$app_path/Contents/Resources"
+rm -rf -- "$app_path/Contents/PlugIns/sqldrivers"
+
 echo "Deploying Qt frameworks and plugins into $app_path"
 # macdeployqt selects Cocoa by default. Include the headless platform and
 # pass it to macdeployqt so it can rewrite library paths and sign the plugin.
-qt_plugins="$("$(dirname "$macdeployqt_bin")/qtpaths" --query QT_INSTALL_PLUGINS)"
 offscreen_path="$app_path/Contents/PlugIns/platforms/libqoffscreen.dylib"
 mkdir -p "$(dirname "$offscreen_path")"
 cp "$qt_plugins/platforms/libqoffscreen.dylib" "$offscreen_path"
@@ -90,7 +138,7 @@ else
     echo "No Developer ID identity supplied; applying an ad-hoc signature"
     deploy_options+=("-codesign=-")
 fi
-"$macdeployqt_bin" "$app_path" "${deploy_options[@]}"
+"$deploy_bin/macdeployqt" "$app_path" "${deploy_options[@]}"
 
 plutil -lint "$app_path/Contents/Info.plist"
 codesign --verify --deep --strict --verbose=2 "$app_path"
@@ -118,6 +166,30 @@ while IFS= read -r -d '' candidate; do
     fi
 done < <(find "$app_path" -type f -print0)
 
+echo "Loading the packaged Qt ODBC driver"
+odbc_plugin="$app_path/Contents/PlugIns/sqldrivers/libqsqlodbc.dylib"
+odbc_library="$app_path/Contents/Frameworks/libodbc.2.dylib"
+for architecture in $architectures; do
+    lipo "$odbc_plugin" -verify_arch "$architecture"
+    lipo "$odbc_library" -verify_arch "$architecture"
+done
+if [[ "$(deployment_version "$odbc_plugin")" != "$minimum_version" ||
+      "$(deployment_version "$odbc_library")" != "$minimum_version" ]]; then
+    echo "error: Qt ODBC and unixODBC must match the app's macOS deployment target" >&2
+    exit 1
+fi
+if ! otool -L "$odbc_plugin" | awk 'NR > 1 {print $1}' | grep -Eq '^@.*/libodbc\.2\.dylib$'; then
+    echo "error: the packaged Qt ODBC driver does not link to the bundled unixODBC library" >&2
+    exit 1
+fi
+"$dmgbuild_python" - "$odbc_plugin" <<'PY'
+import ctypes
+import os
+import sys
+
+ctypes.CDLL(os.path.abspath(sys.argv[1]), mode=os.RTLD_NOW)
+PY
+
 echo "Running packaged application smoke test"
 version_output="$("$app_path/Contents/MacOS/5250ng" --version 2>&1)"
 if [[ "$version_output" != *"5250ng"* ]]; then
@@ -133,15 +205,7 @@ if [[ "$headless_version" != *"5250ng"* ]]; then
     exit 1
 fi
 
-mount_dir="$(mktemp -d "${TMPDIR:-/tmp}/5250ng-dmg-mount.XXXXXX")"
-dmg_mounted=false
-cleanup() {
-    if [[ "$dmg_mounted" == true ]]; then
-        hdiutil detach "$mount_dir" >/dev/null 2>&1 || true
-    fi
-    rm -rf -- "${mount_dir:?}"
-}
-trap cleanup EXIT
+mkdir -p "$mount_dir"
 
 # dmgbuild writes the drag-to-Applications Finder layout (background, icon
 # positions and size) directly into .DS_Store, so it works without a

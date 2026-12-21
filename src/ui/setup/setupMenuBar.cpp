@@ -46,6 +46,7 @@ void MainWindow::setupMenuBar() {
     m_printScreenAction->setShortcut(QKeySequence::Print);
     fileMenu->addAction(tr("New Printer Session"), this, &MainWindow::onNewPrinterSession);
     fileMenu->addAction(tr("IBM i &Console…"), this, &MainWindow::onOpenConsole);
+    fileMenu->addAction(tr("Browse IBM i S&pooled Files…"), this, &MainWindow::onBrowseSpool);
     fileMenu->addSeparator();
     QAction *settingsAction =
         fileMenu->addAction("&Settings...", this, &MainWindow::onOpenSettings);
