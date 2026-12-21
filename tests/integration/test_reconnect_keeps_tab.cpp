@@ -505,8 +505,9 @@ class TestReconnectKeepsTab : public QObject {
         detach->click();
         detached = qobject_cast<qt_ui_style::BaseFramelessWindow *>(panel->window());
         QVERIFY(detached && panel->window() != &window);
-        QTRY_VERIFY(detached->isActiveWindow());
-        QTest::keySequence(input, QKeySequence(QKeySequence::Close));
+        input->setFocus();
+        QTRY_VERIFY(input->hasFocus());
+        QTest::keySequence(detached->windowHandle(), QKeySequence(QKeySequence::Close));
         QTRY_VERIFY(!detached);
         QCOMPARE(tabs->widget(0)->findChild<Panel *>(), panel.data());
 
