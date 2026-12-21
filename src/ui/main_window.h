@@ -126,6 +126,7 @@ class MainWindow : public MainWindowBase {
     void onPrintScreen();
     void onNewPrinterSession();
     void onBrowseSpool();
+    void onTransferSpreadsheet();
     void onToggleCursorRules();
     void onToggleFieldProtection();
     void onToggleInputFields();

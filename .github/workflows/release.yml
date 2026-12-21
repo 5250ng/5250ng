@@ -216,6 +216,7 @@ jobs:
         run: |
           mkdir -p release
           cp build/bin/5250ng release/
+          cp build/miniz-LICENSE.txt release/
           cd release && tar czf ../5250ng-linux-${{ matrix.arch }}.tar.gz *
 
       - name: Smoke test Linux archive on Ubuntu 24.04
@@ -257,6 +258,7 @@ jobs:
           # Create deployment directory
           mkdir deploy\5250ng
           copy build\bin\Release\5250ng.exe deploy\5250ng\
+          copy build\miniz-LICENSE.txt deploy\5250ng\
           windeployqt --release --no-compiler-runtime --include-plugins qoffscreen deploy\5250ng\5250ng.exe
           if ($LASTEXITCODE -ne 0) {
             throw "windeployqt failed with exit code $LASTEXITCODE"

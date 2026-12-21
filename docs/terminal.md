@@ -47,6 +47,21 @@ and authorize your profile for the queue and file. The text service handles
 print data that IBM i can copy to database records, including SCS and LINE.
 [IBM spool file data](https://www.ibm.com/docs/en/i/7.4.0?topic=services-spooled-file-data-table-function)
 
+## Db2 for i spreadsheets
+
+Choose **File → Transfer Db2 Spreadsheet…** to download a table to an
+OpenDocument spreadsheet (`.ods`) or append spreadsheet rows to a table. Enter
+an IBM i ODBC data source and the Db2 schema and table names. The same driver
+requirements as the spool browser apply. The selected Db2 table must allow the
+requested read or insert, and uploads need a table configured for transactions.
+
+Downloads write the table's column names in the first row and store values as
+text to preserve leading zeros and exact decimal strings. For uploads, the
+first row of the first sheet names the target columns. Replace formulas with
+values before uploading. Empty cells bind as SQL NULL. If Db2 rejects a row,
+the dialog identifies the spreadsheet row and rolls back the batch. The
+transfer supports up to one million cells and 64 MiB of spreadsheet XML.
+
 ## Themes and navigation
 
 Switch terminal themes from **Session → Theme**. In **Settings → Appearance →
