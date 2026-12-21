@@ -447,6 +447,63 @@ void Q5250ScreenWidget::dispatchCharacter(QChar ch, bool recordText) {
     if (!encoded.isEmpty()) processEncodedInput(encoded, /*isAID=*/false, recordText);
 }
 
+QString Q5250ScreenWidget::enterBarcode(const QString &text, ScanCompletion completion) {
+    using core::MappedAction;
+    if (!m_screenBuffer || m_readOnly || isViewingHistory() || !acceptsInput(MappedAction::None))
+        return tr("The terminal is not accepting input.");
+    if (m_hexDigitsRemaining > 0)
+        return tr("Finish hexadecimal entry before scanning a barcode.");
+
+    const QPoint start = m_screenBuffer->cursorPosition();
+    const auto field = m_screenBuffer->getField(start.y(), start.x());
+    if (field.length <= 0 || m_screenBuffer->isProtected(start.y(), start.x()))
+        return tr("Place the cursor in an editable terminal field.");
+    const int columns = m_screenBuffer->cols();
+    const int startAddress = start.y() * columns + start.x();
+    const int fieldEnd = field.startRow * columns + field.startCol + ScreenBuffer::inputLength(field);
+    if (text.isEmpty() || text.size() > fieldEnd - startAddress)
+        return tr("The barcode does not fit in the active terminal field.");
+
+    QByteArray encoded;
+    encoded.reserve(text.size());
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar character = text.at(i);
+        const auto byte = m_codePage.fromUnicode(character);
+        if (!character.isPrint() || m_codePage.toUnicode(byte) != character)
+            return tr("The barcode contains a character this session cannot type.");
+        const int address = startAddress + i;
+        if (characterError(field, QPoint(address % columns, address / columns), byte, false))
+            return tr("The barcode contains input the active field does not accept.");
+        if (m_insertMode) {
+            const int last = fieldEnd - 1 - i;
+            const auto occupied = m_screenBuffer->character(last / columns, last % columns);
+            if (occupied != 0x00 && occupied != 0x40)
+                return tr("There is insufficient space to insert the barcode into the field.");
+        }
+        encoded.append(char(byte));
+    }
+
+    for (char byte : encoded)
+        processEncodedInput(QByteArray(1, byte), false, true, false);
+
+    if (m_keyboardState == KeyboardState::ErrorLocked)
+        return tr("The barcode was entered, but the terminal rejected the completion key.");
+    // A host-defined auto-enter field can already have submitted the screen.
+    if (!acceptsInput(MappedAction::None))
+        return {};
+    if (completion == ScanCompletion::Stay) {
+        if (m_pendingFieldExit.x() < 0)
+            moveCursor(start.y(), start.x());
+    } else {
+        const auto key = completion == ScanCompletion::Tab ? MappedAction::Tab : MappedAction::Enter;
+        emit logicalKeyRecorded(key);
+        dispatchMappedAction(key);
+        if (m_keyboardState == KeyboardState::ErrorLocked)
+            return tr("The barcode was entered, but the terminal rejected the completion key.");
+    }
+    return {};
+}
+
 void Q5250ScreenWidget::activateMenuOption(const QString &number) {
     if (!m_screenBuffer || number.isEmpty()) return;
     if (!acceptsInput(core::MappedAction::Enter)) return;
@@ -809,7 +866,53 @@ void Q5250ScreenWidget::raiseOperatorError(OperatorError error) {
     updateCursorWidget();
 }
 
-void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID, bool recordText) {
+std::optional<Q5250ScreenWidget::OperatorError> Q5250ScreenWidget::characterError(
+        const ScreenBuffer::Field &field, const QPoint &cursor, uint8_t byte, bool enteringHex) const {
+    if (m_screenBuffer->isProtected(cursor.y(), cursor.x()))
+        return OperatorError::Protected;
+    if (enteringHex && field.shiftType != 0 && field.shiftType != 2 && field.shiftType != 4)
+        return OperatorError::InvalidHex;
+    if (field.shiftType == 6)
+        return OperatorError::InputOutputField;
+    if (field.fieldExitReq && cursor == m_pendingFieldExit)
+        return OperatorError::FieldExitRequired;
+
+    const int columns = m_screenBuffer->cols();
+    if (ScreenBuffer::isSignedNumeric(field) && cursor.y() * columns + cursor.x() >=
+            field.startRow * columns + field.startCol + ScreenBuffer::inputLength(field))
+        return OperatorError::SignPosition;
+    if (byte == 0x1E)
+        return (field.ffw1 & 0x10) ? std::nullopt : std::optional{OperatorError::DupDisallowed};
+    if (field.length <= 0)
+        return std::nullopt;
+
+    const bool digit = byte >= 0xF0 && byte <= 0xF9;
+    switch (field.shiftType) {
+    case 1: {
+        const auto typed = m_codePage.toUnicode(byte);
+        if (!typed.isLetter() && typed != u' ' && typed != u',' && typed != u'.' && typed != u'-' && typed != u'\'')
+            return OperatorError::AlphabeticOnly;
+        break;
+    }
+    case 3:
+        if (!digit && byte != 0x40 && byte != 0x6B && byte != 0x4B && byte != 0x4E && byte != 0x60)
+            return OperatorError::NumericOnly;
+        break;
+    case 5:
+        if (!digit)
+            return OperatorError::DigitsOnly;
+        break;
+    case 7:
+        if (!digit)
+            return OperatorError::SignedDigitsOnly;
+        break;
+    default:
+        break;
+    }
+    return std::nullopt;
+}
+
+void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID, bool recordText, bool advanceOnFull) {
     if (m_hostInputPaused || data.isEmpty() || !m_screenBuffer) {
         return;
     }
@@ -905,72 +1008,13 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID, 
         emit sessionKeyUsed(hidden ? QStringLiteral("[redacted]")
                                    : typed.isPrint() ? QString(typed) : QStringLiteral("[control]"));
 
-        if (m_screenBuffer->isProtected(row, col)) {
-            raiseOperatorError(OperatorError::Protected);
-            return;
-        }
-
-        ScreenBuffer::Field field = m_screenBuffer->getField(row, col);
-        // Hex entry is limited to alpha, numeric, and Katakana shift fields.
-        if (enteringHex && field.shiftType != 0 && field.shiftType != 2 && field.shiftType != 4) {
-            raiseOperatorError(OperatorError::InvalidHex);
-            return;
-        }
-        if (field.shiftType == 6) {
-            raiseOperatorError(OperatorError::InputOutputField);
-            return;
-        }
-        if (field.fieldExitReq && cursor == m_pendingFieldExit) {
-            raiseOperatorError(OperatorError::FieldExitRequired);
-            return;
-        }
-
-        if (ScreenBuffer::isSignedNumeric(field) &&
-            row * m_screenBuffer->cols() + col >=
-                field.startRow * m_screenBuffer->cols() + field.startCol + ScreenBuffer::inputLength(field)) {
-            raiseOperatorError(OperatorError::SignPosition);
+        const auto field = m_screenBuffer->getField(row, col);
+        if (const auto error = characterError(field, cursor, firstByte, enteringHex)) {
+            raiseOperatorError(*error);
             return;
         }
         const bool fieldMark = firstByte == 0x1E;
-        if (fieldMark && (field.ffw1 & 0x10) == 0) {
-            raiseOperatorError(OperatorError::DupDisallowed);
-            return;
-        }
         if (field.length > 0 && !fieldMark) {
-            const bool digit = firstByte >= 0xF0 && firstByte <= 0xF9;
-            switch (field.shiftType) {
-            case 1:
-                // Use the active code page for letters and IBM's allowed
-                // punctuation, including apostrophes on the 5494.
-                if (!typed.isLetter() && typed != u' ' && typed != u',' &&
-                    typed != u'.' && typed != u'-' && typed != u'\'') {
-                    raiseOperatorError(OperatorError::AlphabeticOnly);
-                    return;
-                }
-                break;
-            case 3:
-                if (!digit && firstByte != 0x40 && firstByte != 0x6B && firstByte != 0x4B
-                    && firstByte != 0x4E && firstByte != 0x60) {
-                    raiseOperatorError(OperatorError::NumericOnly);
-                    return;
-                }
-                break;
-            case 5:
-                if (!digit) {
-                    raiseOperatorError(OperatorError::DigitsOnly);
-                    return;
-                }
-                break;
-            case 7:
-                if (!digit) {
-                    raiseOperatorError(OperatorError::SignedDigitsOnly);
-                    return;
-                }
-                break;
-            default:
-                break;
-            }
-
             // Monocase: convert EBCDIC lowercase to uppercase
             if (field.monocase) {
                 if (firstByte >= 0x81 && firstByte <= 0x89)
@@ -1037,11 +1081,11 @@ void Q5250ScreenWidget::processEncodedInput(const QByteArray &data, bool isAID, 
                     // Remember that the last character was already entered.
                     m_pendingFieldExit = cursor;
                 } else {
-                    // Normal field: advance to next input field
                     rightAdjustField(row, col);
-                    ScreenBuffer::Field nextField = findNextField(row, col);
-                    if (nextField.length > 0) {
-                        m_screenBuffer->setCursorPosition(nextField.startRow, nextField.startCol);
+                    if (advanceOnFull) {
+                        const auto nextField = findNextField(row, col);
+                        if (nextField.length > 0)
+                            m_screenBuffer->setCursorPosition(nextField.startRow, nextField.startCol);
                     }
                 }
                 update();

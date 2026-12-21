@@ -19,10 +19,16 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
+          serial_dev=qt6-serialport-dev
+          if ! apt-cache show "$serial_dev" >/dev/null 2>&1; then
+            serial_dev=libqt6serialport6-dev
+          fi
           sudo apt-get install -y \
             qt6-base-dev \
             qt6-base-dev-tools \
             qt6-svg-dev \
+            qt6-multimedia-dev \
+            "$serial_dev" \
             libgl1-mesa-dev \
             libssl-dev \
             libxkbcommon-dev \
@@ -68,6 +74,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.10.3'
+          modules: 'qtmultimedia qtserialport'
           host: 'mac'
           target: 'desktop'
           arch: 'clang_64'
@@ -117,6 +124,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
+          modules: 'qtmultimedia qtserialport'
           cache: true
 
       - name: Install OpenSSL via vcpkg

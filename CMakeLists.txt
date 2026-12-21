@@ -81,7 +81,35 @@ find_package(Qt6 REQUIRED COMPONENTS
     Svg
     Network
     PrintSupport
+    Multimedia
+    SerialPort
 )
+
+include(FetchContent)
+function(add_barcode_decoder)
+    set(BUILD_SHARED_LIBS OFF)
+    if(NOT CMAKE_BUILD_TYPE)
+        set(CMAKE_BUILD_TYPE Release)
+    endif()
+    set(ZXING_EXAMPLES OFF)
+    set(ZXING_WRITERS OFF CACHE STRING "Build ZXing barcode encoders")
+    FetchContent_Declare(zxing
+        GIT_REPOSITORY https://github.com/zxing-cpp/zxing-cpp.git
+        GIT_TAG d6068bcebeb8fd9f0d35a99b00d202be86a14dbe # v2.3.0
+    )
+    FetchContent_MakeAvailable(zxing)
+    configure_file("${zxing_SOURCE_DIR}/LICENSE" "${CMAKE_BINARY_DIR}/zxing-LICENSE.txt" COPYONLY)
+endfunction()
+add_barcode_decoder()
+
+add_library(barcode_input STATIC
+    src/core/barcode_input.cpp
+    src/core/barcode_input.h
+    src/ui/dialogs/barcode_scan_dialog.cpp
+    src/ui/dialogs/barcode_scan_dialog.h
+)
+target_include_directories(barcode_input PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(barcode_input PUBLIC Qt6::Widgets PRIVATE Qt6::Multimedia Qt6::SerialPort ZXing::ZXing)
 
 find_package(QtUiStyle 0.1.2 CONFIG QUIET)
 if(NOT TARGET QtUiStyle::Dialogs)
@@ -405,6 +433,7 @@ set(UI_SOURCES
     src/ui/actions/onAbout.cpp
     src/ui/actions/onCloseTabRequested.cpp
     src/ui/actions/onConnect.cpp
+    src/ui/actions/onScanBarcode.cpp
     src/ui/actions/onConnectRequested.cpp
     src/ui/actions/onCurrentTabChanged.cpp
     src/ui/actions/onDisconnect.cpp
@@ -520,7 +549,17 @@ target_link_libraries(5250ng
         tn5250::tn5250
         5250script
         QtUiStyle::Dialogs
+        barcode_input
 )
+
+if(APPLE)
+    set(BARCODE_MACOS_RESOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/macos/5250ng.entitlements"
+        "${CMAKE_BINARY_DIR}/zxing-LICENSE.txt"
+    )
+    target_sources(5250ng PRIVATE ${BARCODE_MACOS_RESOURCES})
+    set_source_files_properties(${BARCODE_MACOS_RESOURCES} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+endif()
 
 # QSslSocket lives in Qt6::Network (already linked); only the define is needed
 if(HAVE_QT6_SSL)
@@ -576,6 +615,7 @@ if(BUILD_TESTS)
             OpenSSL::Crypto
             tn5250::tn5250
             5250script
+        PRIVATE barcode_input
     )
     if(ICU_FOUND)
         target_link_libraries(tn5250_core PRIVATE ICU::uc)
@@ -627,6 +667,7 @@ if(BUILD_TESTS)
     add_tn5250_test(test_wheel_roll tests/unit/test_wheel_roll.cpp)
     add_tn5250_test(test_script_local_keys tests/unit/test_script_local_keys.cpp)
     add_tn5250_test(test_session_config tests/unit/test_session_config.cpp)
+    add_tn5250_test(test_barcode_input tests/unit/test_barcode_input.cpp)
     add_tn5250_test(test_session_save_atomic tests/unit/test_session_save_atomic.cpp)
     add_tn5250_test(test_script_editor tests/unit/test_script_editor.cpp)
     add_tn5250_test(test_script_config tests/unit/test_script_config.cpp)
@@ -1497,4 +1538,6 @@ if(APPLE)
             "${CMAKE_CURRENT_SOURCE_DIR}/resources/macos/Info.plist.in"
         INSTALL_RPATH "@executable_path/../Frameworks"
     )
+    # Qt uses the bundle plist to link the Darwin camera permission handler.
+    qt_finalize_target(5250ng)
 endif()
