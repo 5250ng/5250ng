@@ -112,6 +112,7 @@ void Q5250ScreenWidget::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
     // Recalculate cell size to fit the new window size
     calculateCellSize();
+    updateHoverCursor();
     updateCursorWidget();
     update(); // Trigger repaint with new cell sizes
     emit cellSizeChanged();
@@ -486,6 +487,8 @@ void Q5250ScreenWidget::activateMenuOption(const QString &number) {
 }
 
 void Q5250ScreenWidget::mousePressEvent(QMouseEvent *event) {
+    m_hoverPosition = QPoint(-1, -1);
+    updateHoverCursor();
     if (event->button() == Qt::RightButton) {
         QMenu menu(this);
         QAction *copyAction = menu.addAction("Copy");
@@ -536,19 +539,34 @@ void Q5250ScreenWidget::mouseMoveEvent(QMouseEvent *event) {
             update(); // Repaint to show updated selection
         }
     }
-    // Hotspot hover cursor
-    if (m_hotspotDetector.isEnabled() && !isViewingHistory() && !(event->buttons() & Qt::LeftButton)) {
-        QPoint cellPos = screenToCell(event->pos());
-        if (cellPos.x() >= 0 && cellPos.y() >= 0) {
-            const core::Hotspot *hs = core::HotspotDetector::hotspotAt(
-                m_hotspots, cellPos.y(), cellPos.x());
-            setCursor(hs ? Qt::PointingHandCursor : Qt::IBeamCursor);
-        }
-    }
+    m_hoverPosition = event->buttons() == Qt::NoButton ? event->pos() : QPoint(-1, -1);
+    updateHoverCursor();
     QWidget::mouseMoveEvent(event);
 }
 
+void Q5250ScreenWidget::updateHoverCursor() {
+    if (m_hotspotDetector.isEnabled() && !isViewingHistory() && rect().contains(m_hoverPosition)) {
+        const QPoint cell = screenToCell(m_hoverPosition);
+        if (cell.x() >= 0) {
+            const auto *hotspot = m_selectionEnabled && !m_readOnly
+                ? core::HotspotDetector::hotspotAt(m_hotspots, cell.y(), cell.x()) : nullptr;
+            setCursor(hotspot ? Qt::PointingHandCursor : Qt::IBeamCursor);
+            return;
+        }
+    }
+    if (testAttribute(Qt::WA_SetCursor))
+        unsetCursor();
+}
+
+void Q5250ScreenWidget::leaveEvent(QEvent *event) {
+    m_hoverPosition = QPoint(-1, -1);
+    updateHoverCursor();
+    QWidget::leaveEvent(event);
+}
+
 void Q5250ScreenWidget::mouseReleaseEvent(QMouseEvent *event) {
+    m_hoverPosition = event->buttons() == Qt::NoButton ? event->pos() : QPoint(-1, -1);
+    updateHoverCursor();
     if (event->button() == Qt::LeftButton) {
         if (m_selecting && !m_selectSingleCell && m_selectionEnabled && m_screenBuffer) {
             // An unmodified single click retains normal cursor and hotspot behavior.
