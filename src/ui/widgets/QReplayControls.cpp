@@ -12,6 +12,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStringList>
+#include <QTimeZone>
 #include <QVBoxLayout>
 #include <QtNumeric>
 #include <limits>
@@ -80,8 +81,8 @@ void QReplayControls::loadCapture(const core::pcap::ReplaySession &capture) {
         warnings.append(gaps.size() == 1 ? QStringLiteral("1 gap in capture.")
             : QStringLiteral("%1 gaps in capture.").arg(gaps.size()));
         m_gapLabel->setToolTip(QStringLiteral("First gap at %1")
-            .arg(QDateTime::fromMSecsSinceEpoch(gaps.first().timestampUsec / 1000, Qt::UTC)
-                     .toString(Qt::ISODateWithMs)));
+            .arg(QDateTime::fromMSecsSinceEpoch(gaps.first().timestampUsec / 1000, QTimeZone::utc())
+                     .toUTC().toString(Qt::ISODateWithMs)));
     }
     if (capture.incompleteCapture)
         warnings.append(QStringLiteral("The capture has truncated data."));

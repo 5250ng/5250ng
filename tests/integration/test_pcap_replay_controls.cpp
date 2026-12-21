@@ -114,6 +114,18 @@ class TestPcapReplayControls : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(records.size(), 2, 2000);
     }
 
+    void captureGapTooltipUsesUtc() {
+        ui::widgets::QReplayControls replay;
+        core::pcap::ReplaySession capture;
+        capture.gaps.append(core::pcap::ReplayGap{1234567, 42});
+
+        replay.loadCapture(capture);
+
+        const auto *label = replay.findChild<QLabel *>("replayGaps");
+        QVERIFY(label);
+        QCOMPARE(label->toolTip(), QStringLiteral("First gap at 1970-01-01T00:00:01.234Z"));
+    }
+
     void controlsReconstructSelectedPositionAndLeaveLiveTabUntouched() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
