@@ -14,11 +14,11 @@ enum class PasswordSubstitute { Des = 0, Sha1 = 2, Sha512 = 4 };
 
 struct SignOnOptions {
     PasswordSubstitute passwordSubstitute = PasswordSubstitute::Des;
-    bool kerberos = false;
     QString currentLibrary;
     QString initialMenu;
     QString initialProgram;
     QString keyboardType;
+    bool kerberos = false;
 };
 
 } // namespace tn5250::client
