@@ -77,6 +77,7 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS
     Core
+    Concurrent
     Widgets
     Svg
     Network
@@ -103,6 +104,27 @@ if(APPLE)
 endif()
 find_package(OpenSSL REQUIRED)
 find_package(ICU QUIET COMPONENTS uc)
+
+add_library(5250ng_kerberos INTERFACE)
+target_link_libraries(5250ng_kerberos INTERFACE Qt6::Concurrent)
+if(WIN32)
+    target_link_libraries(5250ng_kerberos INTERFACE secur32)
+elseif(APPLE)
+    find_library(GSS_FRAMEWORK GSS)
+    if(GSS_FRAMEWORK)
+        target_link_libraries(5250ng_kerberos INTERFACE "${GSS_FRAMEWORK}")
+        target_compile_definitions(5250ng_kerberos INTERFACE HAVE_GSSAPI)
+    endif()
+else()
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(GSSAPI QUIET IMPORTED_TARGET krb5-gssapi)
+        if(GSSAPI_FOUND)
+            target_link_libraries(5250ng_kerberos INTERFACE PkgConfig::GSSAPI)
+            target_compile_definitions(5250ng_kerberos INTERFACE HAVE_GSSAPI)
+        endif()
+    endif()
+endif()
 
 # TLS support gate. QSslSocket ships inside Qt6::Network (there is no
 # separate Qt6::Ssl module), but some Qt builds are compiled without SSL.
@@ -225,6 +247,8 @@ set(TN5250_ADAPTER_SOURCES
     src/network/tn5250_qt/client/client_tls.cpp
     src/network/tn5250_qt/client/ibmrseed.cpp
     src/network/tn5250_qt/client/ibmrseed.h
+    src/network/tn5250_qt/client/kerberos.cpp
+    src/network/tn5250_qt/client/kerberos.h
     src/network/tn5250_qt/client/decoder_adapter.h
     src/network/tn5250_qt/client/decoder_adapter.cpp
 )
@@ -520,6 +544,7 @@ target_link_libraries(5250ng
         tn5250::tn5250
         5250script
         QtUiStyle::Dialogs
+        5250ng_kerberos
 )
 
 # QSslSocket lives in Qt6::Network (already linked); only the define is needed
@@ -567,6 +592,7 @@ if(BUILD_TESTS)
         ${THEME_SOURCES}
     )
     target_link_libraries(tn5250_core
+        PRIVATE 5250ng_kerberos
         PUBLIC
             Qt6::Core
             Qt6::Network

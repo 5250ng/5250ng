@@ -18,6 +18,7 @@ struct SignOnOptions {
     QString initialMenu;
     QString initialProgram;
     QString keyboardType;
+    bool kerberos = false;
 };
 
 } // namespace tn5250::client

@@ -17,6 +17,19 @@ so you can attach the files on the destination workstation.
 The connection dialog also lets you choose the display size and EBCDIC code
 page. See [the code page list](../src/core/codepage.cpp) for supported encodings.
 
+### Kerberos single sign-on
+
+In **Connect… → Connection → Sign-on**, choose **Sign on with Kerberos (IBM i EIM)**.
+Use the IBM i hostname registered for its `krbsvr400` service, enable TLS, and
+leave certificate verification enabled. If the host uses a private CA, attach
+the CA certificate in the profile. IBM i Network Authentication Service and
+Enterprise Identity Mapping must already be configured.
+
+The session uses your current Windows Kerberos logon or your macOS or Linux
+Kerberos credential cache. Obtain or renew your credentials through your
+organization's sign-in process before connecting. Linux source builds need the
+GSSAPI development package, such as `libkrb5-dev` on Ubuntu, at configure time.
+
 ### Command-line launch
 
 ```bash

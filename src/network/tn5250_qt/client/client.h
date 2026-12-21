@@ -172,7 +172,7 @@ class TN5250Client : public QObject {
     // Telnet negotiation
     void processTelnetData(const QByteArray &data);
     void flushRecord();
-    qint64 writeSocket(const QByteArray &data, bool negotiation = false);
+    qint64 writeSocket(const QByteArray &data, bool negotiation = false, QByteArrayView captureData = {});
     void captureTraffic(bool inbound, QByteArrayView data);
     void rememberNegotiation(bool inbound, QByteArrayView data);
     void reportPcapError();
@@ -196,7 +196,8 @@ class TN5250Client : public QObject {
     // TN5250 handshake
     void performHandshake();
     void sendDeviceName();
-    void sendNewEnviron(bool includeUser, bool deviceNameOnly);
+    void sendNewEnviron(bool includeUser, bool deviceNameOnly, const QByteArray &ticket = {});
+    void requestKerberosTicket();
     void processHandshakeData(const QByteArray &data);
     bool processStartupResponse(const QByteArray &record);
     void checkHandshakeComplete();
@@ -244,6 +245,8 @@ class TN5250Client : public QObject {
     // IBMRSEED state (RFC 4777)
     QByteArray m_serverSeed;  // 8-byte seed from server's NEW_ENVIRON SEND
     SignOnOptions m_signOnOptions;
+    bool m_kerberosRequestPending = false;
+    bool m_kerberosTicketSent = false;
 
     telnet::StreamReader m_telnetReader;
     // Application bytes of the current record, held until IAC EOR once EOR
