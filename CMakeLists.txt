@@ -97,6 +97,32 @@ if(NOT TARGET QtUiStyle::Dialogs)
     FetchContent_MakeAvailable(QtUiStyle)
 endif()
 
+include(FetchContent)
+enable_language(C)
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.18)
+    set(spreadsheet_miniz_options SOURCE_SUBDIR src)
+endif()
+FetchContent_Declare(spreadsheet_miniz
+    GIT_REPOSITORY https://github.com/richgel999/miniz.git
+    GIT_TAG d10b03cc73475af673df40f06e5cefd1d5f940d9 # 3.1.1
+    ${spreadsheet_miniz_options}
+)
+if(CMAKE_VERSION VERSION_LESS 3.18)
+    FetchContent_Populate(spreadsheet_miniz)
+else()
+    FetchContent_MakeAvailable(spreadsheet_miniz)
+endif()
+file(WRITE "${spreadsheet_miniz_BINARY_DIR}/miniz_export.h" "#pragma once\n#define MINIZ_EXPORT\n")
+configure_file("${spreadsheet_miniz_SOURCE_DIR}/LICENSE" "${CMAKE_BINARY_DIR}/miniz-LICENSE.txt" COPYONLY)
+add_library(spreadsheet_zip STATIC
+    "${spreadsheet_miniz_SOURCE_DIR}/miniz.c"
+    "${spreadsheet_miniz_SOURCE_DIR}/miniz_tdef.c"
+    "${spreadsheet_miniz_SOURCE_DIR}/miniz_tinfl.c"
+    "${spreadsheet_miniz_SOURCE_DIR}/miniz_zip.c"
+)
+target_include_directories(spreadsheet_zip PUBLIC "${spreadsheet_miniz_SOURCE_DIR}" "${spreadsheet_miniz_BINARY_DIR}")
+target_compile_definitions(spreadsheet_zip PUBLIC MINIZ_NO_STDIO MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+
 # Avoid a Homebrew-only libcrypto path in distributable macOS bundles.  The
 # application uses OpenSSL::Crypto directly; linking that dependency statically
 # leaves Qt's own TLS backend to use the platform/backend libraries it deploys.
@@ -255,6 +281,10 @@ set(TN5250_ADAPTER_SOURCES
 )
 
 set(HOSTSERVER_SOURCES
+    src/network/hostserver/ibmi_spreadsheet.cpp
+    src/network/hostserver/ibmi_spreadsheet.h
+    src/network/hostserver/ods.cpp
+    src/network/hostserver/ods.h
     src/network/hostserver/ibmi_database.cpp
     src/network/hostserver/ibmi_database.h
     src/network/hostserver/ibmi_spool.cpp
@@ -436,6 +466,7 @@ set(UI_SOURCES
     src/ui/actions/onConnect.cpp
     src/ui/actions/onOpenConsole.cpp
     src/ui/actions/onBrowseSpool.cpp
+    src/ui/actions/onTransferSpreadsheet.cpp
     src/ui/actions/onConnectRequested.cpp
     src/ui/actions/onCurrentTabChanged.cpp
     src/ui/actions/onDisconnect.cpp
@@ -540,6 +571,11 @@ add_executable(5250ng
     ${MACOS_RESOURCES}
 )
 
+if(APPLE)
+    target_sources(5250ng PRIVATE "${CMAKE_BINARY_DIR}/miniz-LICENSE.txt")
+    set_source_files_properties("${CMAKE_BINARY_DIR}/miniz-LICENSE.txt" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+endif()
+
 target_link_libraries(5250ng
     PRIVATE
         Qt6::Core
@@ -554,6 +590,7 @@ target_link_libraries(5250ng
         5250script
         QtUiStyle::Dialogs
         5250ng_kerberos
+        spreadsheet_zip
 )
 
 # QSslSocket lives in Qt6::Network (already linked); only the define is needed
@@ -601,7 +638,7 @@ if(BUILD_TESTS)
         ${THEME_SOURCES}
     )
     target_link_libraries(tn5250_core
-        PRIVATE 5250ng_kerberos
+        PRIVATE spreadsheet_zip 5250ng_kerberos
         PUBLIC
             Qt6::Core
             Qt6::Network
@@ -664,6 +701,7 @@ if(BUILD_TESTS)
     add_tn5250_test(test_wheel_roll tests/unit/test_wheel_roll.cpp)
     add_tn5250_test(test_script_local_keys tests/unit/test_script_local_keys.cpp)
     add_tn5250_test(test_session_config tests/unit/test_session_config.cpp)
+    add_tn5250_test(test_ibmi_spreadsheet tests/unit/test_ibmi_spreadsheet.cpp)
     add_tn5250_test(test_session_save_atomic tests/unit/test_session_save_atomic.cpp)
     add_tn5250_test(test_script_editor tests/unit/test_script_editor.cpp)
     add_tn5250_test(test_script_config tests/unit/test_script_config.cpp)
