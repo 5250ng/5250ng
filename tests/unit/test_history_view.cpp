@@ -261,17 +261,22 @@ void TestHistoryView::testWrappedLinksUseViewedScreenAndStayOutOfCaptures() {
     m_widget->setLinksEnabled(true);
     const auto highlighted = paint();
     QVERIFY(highlighted != plain);
-    const int rowHeight = qRound(m_widget->cellHeightF());
-    const auto right = QRect(0, 0, m_widget->width(), rowHeight);
-    const auto next = right.translated(0, rowHeight);
-    QVERIFY(highlighted.copy(right) != plain.copy(right));
-    QVERIFY(highlighted.copy(next) != plain.copy(next));
+    const qreal rowHeight = m_widget->cellHeightF();
+    const qreal imageRowHeight = rowHeight * highlighted.devicePixelRatio();
+    const int firstRowEnd = qRound(imageRowHeight);
+    const int secondRowEnd = qRound(2 * imageRowHeight);
+    const QRect firstRow(0, 0, highlighted.width(), firstRowEnd);
+    const QRect secondRow(0, firstRowEnd, highlighted.width(), secondRowEnd - firstRowEnd);
+    QVERIFY(highlighted.copy(firstRow) != plain.copy(firstRow));
+    QVERIFY(highlighted.copy(secondRow) != plain.copy(secondRow));
     QCOMPARE(m_widget->compositeScreenImage(), plainPrint);
     QCOMPARE(m_widget->compositeScreenImage(QSize(840, 492)), plainSized);
     QCOMPARE(m_widget->grabSessionImage(*m_widget).toImage(), plainScreenshot);
 
     const QPoint wrappedCell(qRound(m_widget->cellWidthF() * 2.5), qRound(rowHeight * 1.5));
-    QTest::mouseMove(m_widget->windowHandle(), wrappedCell);
+    QMouseEvent move(QEvent::MouseMove, wrappedCell, m_widget->mapToGlobal(wrappedCell),
+                     Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(m_widget, &move);
     QCOMPARE(m_widget->cursor().shape(), Qt::ArrowCursor);
     QTest::keyPress(m_widget, Qt::Key_Control);
     QCOMPARE(m_widget->cursor().shape(), Qt::PointingHandCursor);
