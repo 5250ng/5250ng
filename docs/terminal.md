@@ -62,7 +62,9 @@ data source determines the host and its transport settings. Qt's ODBC driver
 must be available. On Ubuntu, install `libqt6sql6-odbc` as well as the IBM i
 Access ODBC driver.
 Use a driver built for your platform. IBM's Linux packages cover amd64 and
-ppc64el. On macOS, IBM's driver uses unixODBC.
+ppc64el. The macOS DMG includes Qt ODBC and unixODBC. Install IBM's driver
+separately. Set `ODBCSYSINI` to the configuration directory when it differs
+from Homebrew's default.
 
 Choose a file by name, number, and qualified job. **Preview** reads the first
 part of its text and **Save as Text…** downloads all its records as UTF-8. The
