@@ -19,7 +19,10 @@
 #include "ui/widgets/Q5250ScreenWidget/screen_buffer.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
+#include <QMessageBox>
 #include <QMouseEvent>
+#include <QScopeGuard>
 #include <QtTest/QtTest>
 
 using ui::widgets::KeyboardState;
@@ -49,12 +52,15 @@ class TestHistoryView : public QObject {
     void testClickUsesRenderedCellBounds();
     void testWideSnapshotFitsAndCanBeSelected();
     void testDroppedSnapshotReturnsToLiveScreen();
+    void testWrappedLinksUseViewedScreenAndStayOutOfCaptures();
+    void recordOpenedUrl(const QUrl &url) { m_openedUrls.append(url); }
 
   private:
     void drawScreen(const QString &text);
     QImage paint();
 
     Q5250ScreenWidget *m_widget = nullptr;
+    QList<QUrl> m_openedUrls;
 };
 
 void TestHistoryView::init() {
@@ -231,6 +237,86 @@ void TestHistoryView::testInputRefusedWhileViewing() {
     m_widget->viewHistoryScreen(0);
     QVERIFY(!m_widget->acceptsInput(core::MappedAction::Enter));
     QVERIFY(!m_widget->acceptsInput(core::MappedAction::None));
+}
+
+void TestHistoryView::testWrappedLinksUseViewedScreenAndStayOutOfCaptures() {
+    m_widget->setGridMode(ui::themes::TerminalTheme::Wide);
+    m_widget->setHotspotsEnabled(false);
+    m_widget->setCursorEnabled(false);
+    m_widget->show();
+    QVERIFY(QTest::qWaitForWindowExposed(m_widget));
+    auto *buffer = m_widget->screenBuffer();
+    const QString text = QString(64, ' ') + "HTTPS://example." + "test/itemSECRET";
+    m_widget->beginHostScreenUpdate();
+    for (int i = 0; i < text.size(); ++i)
+        buffer->writeChar(i / 80, i % 80, core::EBCDIC::charToEBCDIC(text[i]));
+    buffer->cell(1, 9).attributes.nonDisplay = true;
+    m_widget->endHostScreenUpdate();
+
+    const auto plain = paint();
+    const auto plainPrint = m_widget->compositeScreenImage();
+    const auto plainSized = m_widget->compositeScreenImage(QSize(840, 492));
+    const auto plainScreenshot = m_widget->grabSessionImage(*m_widget).toImage();
+    QVERIFY(!m_widget->linksEnabled());
+    m_widget->setLinksEnabled(true);
+    const auto highlighted = paint();
+    QVERIFY(highlighted != plain);
+    const int rowHeight = qRound(m_widget->cellHeightF());
+    const auto right = QRect(0, 0, m_widget->width(), rowHeight);
+    const auto next = right.translated(0, rowHeight);
+    QVERIFY(highlighted.copy(right) != plain.copy(right));
+    QVERIFY(highlighted.copy(next) != plain.copy(next));
+    QCOMPARE(m_widget->compositeScreenImage(), plainPrint);
+    QCOMPARE(m_widget->compositeScreenImage(QSize(840, 492)), plainSized);
+    QCOMPARE(m_widget->grabSessionImage(*m_widget).toImage(), plainScreenshot);
+
+    const QPoint wrappedCell(qRound(m_widget->cellWidthF() * 2.5), qRound(rowHeight * 1.5));
+    QTest::mouseMove(m_widget->windowHandle(), wrappedCell);
+    QCOMPARE(m_widget->cursor().shape(), Qt::ArrowCursor);
+    QTest::keyPress(m_widget, Qt::Key_Control);
+    QCOMPARE(m_widget->cursor().shape(), Qt::PointingHandCursor);
+    QTest::keyRelease(m_widget, Qt::Key_Control);
+    QCOMPARE(m_widget->cursor().shape(), Qt::ArrowCursor);
+
+    m_openedUrls.clear();
+    QDesktopServices::setUrlHandler("https", this, "recordOpenedUrl");
+    const auto urlHandler = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+    bool sawConfirmation = false;
+    QTimer confirmation;
+    confirmation.setSingleShot(true);
+    connect(&confirmation, &QTimer::timeout, m_widget, [&] {
+        auto *prompt = m_widget->findChild<QMessageBox *>();
+        if (prompt) {
+            sawConfirmation = prompt->text() == "https://example.test/item";
+            prompt->done(QMessageBox::Cancel);
+        }
+    });
+    const bool nativeDialogsDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restoreDialogs = qScopeGuard([nativeDialogsDisabled] {
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDialogsDisabled);
+    });
+    confirmation.start(0);
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::ControlModifier, wrappedCell);
+    QVERIFY(sawConfirmation);
+    QVERIFY(m_openedUrls.isEmpty());
+
+    drawScreen("NEW LIVE SCREEN");
+    m_widget->viewHistoryScreen(1);
+    m_widget->setReadOnly(true);
+    m_widget->setLinkOpenConfirm(false);
+    const auto history = paint();
+    QVERIFY(history != plain);
+    const QSignalSpy input(m_widget, &Q5250ScreenWidget::inputReady);
+    const auto cursorBefore = buffer->cursorPosition();
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::NoModifier, wrappedCell);
+    QVERIFY(m_openedUrls.isEmpty());
+    QTest::mouseClick(m_widget, Qt::LeftButton, Qt::ControlModifier, wrappedCell);
+    QCOMPARE(m_openedUrls, QList<QUrl>{QUrl("https://example.test/item")});
+    QCOMPARE(input.size(), 0);
+    QCOMPARE(buffer->cursorPosition(), cursorBefore);
+    QCOMPARE(paint(), history);
+    QVERIFY(m_widget->isViewingHistory());
 }
 
 void TestHistoryView::testClickUsesRenderedCellBounds() {

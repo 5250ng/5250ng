@@ -31,6 +31,7 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QTimer>
+#include <QUrl>
 #include <QWidget>
 #include <functional>
 #include <memory>
@@ -122,6 +123,9 @@ class Q5250ScreenWidget : public QWidget {
     void toggleHotspots();
     bool hotspotsEnabled() const { return m_hotspotDetector.isEnabled(); }
     const QVector<core::Hotspot> &hotspots() const { return m_hotspots; }
+    bool linksEnabled() const { return m_linksEnabled; }
+    void setLinksEnabled(bool enabled);
+    void setLinkOpenConfirm(bool confirm) { m_linkOpenConfirm = confirm; }
 
     // Match and Replace
     void setMatchReplaceEngine(core::MatchReplaceEngine *engine);
@@ -163,6 +167,7 @@ class Q5250ScreenWidget : public QWidget {
     // composited here, so this is the emulator's answer to the 5292's local
     // Screen Copy: nothing host-side can serialise the graphics plane.
     QImage compositeScreenImage();
+    QPixmap grabSessionImage(QWidget &container);
     QImage compositeScreenImage(QSize pixelSize);
     QImage compositeScreenImage(QSize pixelSize, const TerminalCaptureStyle &style,
                                 const TerminalCaptureFooter *footer = nullptr);
@@ -202,7 +207,7 @@ class Q5250ScreenWidget : public QWidget {
     int cursorBlinkRate() const { return m_cursorBlinkRate; }
     void setCursorEnabled(bool enabled);
     bool isCursorEnabled() const { return m_cursorEnabled; }
-    void setSelectionEnabled(bool enabled) { m_selectionEnabled = enabled; update(); }
+    void setSelectionEnabled(bool enabled) { m_selectionEnabled = enabled; updateHoverCursor(); update(); }
     bool isSelectionEnabled() const { return m_selectionEnabled; }
 
     QRect cursorCellRect() const;
@@ -213,6 +218,7 @@ class Q5250ScreenWidget : public QWidget {
     void setReadOnly(bool readOnly) {
         if (m_readOnly == readOnly) return;
         m_readOnly = readOnly;
+        updateHoverCursor();
         notifyTerminalStateChanged();
     }
     bool isReadOnly() const { return m_readOnly; }
@@ -350,6 +356,8 @@ class Q5250ScreenWidget : public QWidget {
 
   protected:
     bool event(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void leaveEvent(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
@@ -373,8 +381,8 @@ class Q5250ScreenWidget : public QWidget {
     bool handleLocalPrint(const QKeyEvent &event, core::MappedAction action) const;
 
     // Rendering
-    void renderScreen(QPainter &painter, QSize pixelSize = {});
-    void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell);
+    void renderScreen(QPainter &painter, QSize pixelSize = {}, bool includeLinks = false);
+    void renderCell(QPainter &painter, int row, int col, const ScreenCell &cell, bool isLink);
     void renderCursorRules(QPainter &painter);
     void renderCellGrid(QPainter &painter);
     void renderSelectionBorder(QPainter &painter);
@@ -533,8 +541,25 @@ class Q5250ScreenWidget : public QWidget {
     // Hotspot detection
     core::HotspotDetector m_hotspotDetector;
     QVector<core::Hotspot> m_hotspots;
+    QPoint m_hoverPosition{-1, -1};
+    void updateHoverCursor();
     void refreshHotspots();
     void renderHotspots(QPainter &painter);
+
+    struct ScreenLink {
+        qsizetype start;
+        qsizetype end;
+        QUrl url;
+    };
+    QVector<ScreenLink> detectLinks(const ScreenBuffer &buffer) const;
+    QUrl linkAt(const QPoint &cell);
+    void openLink(const QUrl &url);
+    bool m_linksEnabled = false;
+    bool m_linkOpenConfirm = true;
+    bool m_paintingCapture = false;
+    bool m_hoverControl = false;
+    QPoint m_linkPressCell{-1, -1};
+    QUrl m_pressedLink;
 
     // Match and Replace overlay
     core::MatchReplaceEngine *m_matchReplace = nullptr;

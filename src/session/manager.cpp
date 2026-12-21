@@ -34,7 +34,7 @@ namespace {
 
 void removePrivateSessionSettings(QJsonObject &json) {
     for (const char *key : {"username", "password", "kerberosSignOn", "sessionVariables", "mcpAllowed",
-                           "allowInvalidCertificates", "pcCommandPolicy",
+                           "allowInvalidCertificates", "pcCommandPolicy", "linkOpenConfirm",
                            "pcCommandEnabled", "pcCommandConfirmEachTime",
                            "startupScriptSource", "startupScriptName", "startupScriptLinked",
                            "startupScriptTrigger", "startupScriptOnReconnect"}) {

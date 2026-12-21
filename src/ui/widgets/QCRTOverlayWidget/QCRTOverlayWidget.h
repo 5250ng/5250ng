@@ -19,9 +19,12 @@
 #include "ui/themes/terminal_presentation.h"
 #include <QColor>
 #include <QImage>
+#include <QPointer>
 #include <QWidget>
 
 namespace ui::widgets {
+
+class Q5250ScreenWidget;
 
 // Transparent overlay widget that renders CRT post-processing effects
 // (scanlines, phosphor bloom, glow, curvature vignette) over the entire parent area.
@@ -29,7 +32,7 @@ namespace ui::widgets {
 class QCRTOverlayWidget : public QWidget {
     Q_OBJECT
   public:
-    explicit QCRTOverlayWidget(QWidget *parent = nullptr);
+    QCRTOverlayWidget(QWidget *parent, Q5250ScreenWidget *display);
 
     void setEnabled(bool enabled);
     void setScanlineIntensity(double intensity);
@@ -46,6 +49,7 @@ class QCRTOverlayWidget : public QWidget {
 
   private:
     QImage grabForBloom();
+    QPointer<Q5250ScreenWidget> m_display;
 
     bool m_enabled = false;
     ui::themes::TerminalCrtSettings m_settings;

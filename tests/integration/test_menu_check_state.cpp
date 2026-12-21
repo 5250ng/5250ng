@@ -21,6 +21,7 @@
 #include "ui/main_window.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
 #include "ui/widgets/QAgentPanelWidget/QAgentPanelWidget.h"
+#include "ui/widgets/QCRTOverlayWidget/QCRTOverlayWidget.h"
 
 #include <QAction>
 #include <QDialog>
@@ -376,7 +377,7 @@ class TestMenuCheckState : public QObject {
         const auto removeProfile = qScopeGuard([&] { manager.deleteSession(name); });
 
         const QStringList firstTabToggles{
-            "&Hotspots", "Show &cursor rules", "Show &field protection",
+            "&Hotspots", "Show &cursor rules", "Highlight &links", "Show &field protection",
             "Show cell &grid", "&Agent Panel", "&Read-Only Screen",
         };
         QHash<QString, bool> expected;
@@ -408,6 +409,7 @@ class TestMenuCheckState : public QObject {
             // its toggles must also leave the first tab's saved toggles alone.
             tabs->setCurrentIndex(1);
             QVERIFY(!action(window, "Show &cursor rules")->isChecked());
+            QVERIFY(!action(window, "Highlight &links")->isChecked());
             QVERIFY(!action(window, "&Read-Only Screen")->isChecked());
             auto *inputFields = action(window, "Show &input fields");
             QVERIFY(inputFields && !inputFields->isChecked());
@@ -428,6 +430,33 @@ class TestMenuCheckState : public QObject {
             QVERIFY2(toggle && toggle->isEnabled(), qPrintable(it.key()));
             QCOMPARE(toggle->isChecked(), it.value());
         }
+    }
+
+    void terminalScreenshotOmitsLinksFromCrtBloom() {
+        QWidget container;
+        container.resize(640, 384);
+        ui::widgets::Q5250ScreenWidget display(&container);
+        display.setGeometry(container.rect());
+        display.setGridMode(ui::themes::TerminalTheme::Wide);
+        display.setCursorEnabled(false);
+        ui::widgets::QCRTOverlayWidget crt(&container, &display);
+        crt.setGeometry(container.rect());
+        crt.setPhosphorBloom(0.9);
+        crt.setEnabled(true);
+
+        const QString url = QStringLiteral("https://example.test/terminal");
+        for (int col = 0; col < url.size(); ++col)
+            display.screenBuffer()->writeChar(0, col, core::EBCDIC::charToEBCDIC(url[col]));
+        container.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&container));
+
+        const auto plain = container.grab().toImage();
+        display.setLinksEnabled(true);
+        crt.invalidateBloom();
+        QVERIFY(container.grab().toImage() != plain);
+        QCOMPARE(display.grabSessionImage(container).toImage(), plain);
+        display.setLinksEnabled(false);
+        QCOMPARE(container.grab().toImage(), plain);
     }
 
     void sessionMenuGroupsConnectionActionsAndKeepsBothShortcuts() {

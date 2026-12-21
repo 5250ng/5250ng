@@ -108,6 +108,7 @@ class ConnectDialog : public qt_ui_style::BaseFramelessDialog {
     QRadioButton *m_pcCmdDenyAlertRadio;
     QRadioButton *m_pcCmdPromptRadio;
     QRadioButton *m_pcCmdAllowAlwaysRadio;
+    QCheckBox *m_linkOpenConfirmCheck;
     QLineEdit *m_usernameEdit;
     QCheckBox *m_kerberosCheck;
     QLineEdit *m_passwordEdit;
