@@ -228,6 +228,10 @@ void ConnectDialog::setupUI() {
 
     auto *signOnGroup = new QGroupBox(tr("Automatic sign-on"), this);
     auto *signOnLayout = new QFormLayout(signOnGroup);
+    m_kerberosCheck = new QCheckBox(tr("Sign on with Kerberos (IBM i EIM)"), signOnGroup);
+    m_kerberosCheck->setObjectName("kerberosSignOn");
+    m_kerberosCheck->setToolTip(tr("Use your existing Kerberos credentials. Enable TLS with certificate verification."));
+    signOnLayout->addRow(m_kerberosCheck);
     m_usernameEdit = new QLineEdit(signOnGroup);
     m_usernameEdit->setPlaceholderText(tr("Optional"));
     signOnLayout->addRow(tr("Username"), m_usernameEdit);
@@ -244,6 +248,11 @@ void ConnectDialog::setupUI() {
     m_passwordSubstituteCombo->addItem(tr("SHA-512 (QPWDLVL 4)"), int(PasswordSubstitute::Sha512));
     m_passwordSubstituteCombo->setToolTip(tr("Choose the password level configured on the IBM i host."));
     signOnLayout->addRow(tr("Password substitute"), m_passwordSubstituteCombo);
+    connect(m_kerberosCheck, &QCheckBox::toggled, this, [this](bool enabled) {
+        m_usernameEdit->setEnabled(!enabled);
+        m_passwordEdit->setEnabled(!enabled);
+        m_passwordSubstituteCombo->setEnabled(!enabled);
+    });
 
     auto addStartupField = [&](const QString &label, const char *name) {
         auto *edit = new QLineEdit(signOnGroup);
@@ -665,6 +674,7 @@ void ConnectDialog::updateUI() {
     m_tlsClientKeyEdit->setText(m_currentConfig.tlsClientKeyFile());
     m_passwordEdit->setText(m_currentConfig.password());
     const auto &signOn = m_currentConfig.signOnOptions();
+    m_kerberosCheck->setChecked(signOn.kerberos);
     m_passwordSubstituteCombo->setCurrentIndex(qMax(0, m_passwordSubstituteCombo->findData(int(signOn.passwordSubstitute))));
     m_currentLibraryEdit->setText(signOn.currentLibrary);
     m_initialMenuEdit->setText(signOn.initialMenu);
@@ -766,9 +776,12 @@ session::SessionConfig ConnectDialog::getSessionConfig() const {
     config.setAssociatedPrinter(m_associatedPrinterEdit->text());
     config.setScreenRows(m_rowsSpin->value());
     config.setScreenCols(m_colsSpin->value());
-    config.setUsername(m_usernameEdit->text());
-    config.setPassword(m_passwordEdit->text());
     tn5250::client::SignOnOptions signOn;
+    signOn.kerberos = m_kerberosCheck->isChecked();
+    if (!signOn.kerberos) {
+        config.setUsername(m_usernameEdit->text());
+        config.setPassword(m_passwordEdit->text());
+    }
     signOn.passwordSubstitute = static_cast<tn5250::client::PasswordSubstitute>(m_passwordSubstituteCombo->currentData().toInt());
     signOn.currentLibrary = m_currentLibraryEdit->text().trimmed();
     signOn.initialMenu = m_initialMenuEdit->text().trimmed();

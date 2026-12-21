@@ -65,6 +65,22 @@ class TestSessionConfig : public QObject {
     void testConnectionOptionsDefaults();
     void testConnectionOptionsRoundTrip();
     void testSignOnOptionsRoundTrip();
+    void kerberosProfilesDoNotPersistIbmPasswords() {
+        SessionConfig config;
+        QVERIFY(config.fromJson({{"hostname", "ibmi.example.test"}, {"kerberosSignOn", true},
+                                 {"username", "IBMUSER"}, {"password", "old-password"}}));
+        QVERIFY(config.signOnOptions().kerberos);
+        QVERIFY(config.username().isEmpty());
+        QVERIFY(config.password().isEmpty());
+        config.setPassword("stale-password");
+        const auto json = config.toJson();
+        QVERIFY(json.value("kerberosSignOn").toBool());
+        QVERIFY(!json.contains("password"));
+        SessionConfig loaded;
+        QVERIFY(loaded.fromJson(json));
+        QVERIFY(loaded.signOnOptions().kerberos);
+        QVERIFY(loaded.password().isEmpty());
+    }
     void testConnectionOptionsOutOfRangeFallBack();
     void testDistinctNamesDoNotCollideOnDisk();
     void testLegacySessionFilenameLoads();

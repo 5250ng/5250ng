@@ -12,7 +12,8 @@ Linux release archives target Ubuntu 24.04 LTS on x64 and arm64. On Ubuntu
 the included `5250ng` binary.
 
 ```bash
-sudo apt install libicu74 libssl3t64 libqt6network6t64 libqt6printsupport6t64 libqt6svg6 qt6-qpa-plugins
+sudo apt install libicu74 libssl3t64 libgssapi-krb5-2 libqt6network6t64 \
+  libqt6printsupport6t64 libqt6concurrent6t64 libqt6svg6 qt6-qpa-plugins
 ```
 
 The v1.3.0 Linux x64 archive requires newer ICU and Qt libraries. If that
@@ -48,7 +49,7 @@ require a working Qt Network SSL backend at runtime.
 
 ```bash
 sudo apt install build-essential cmake qt6-base-dev qt6-base-dev-tools qt6-svg-dev \
-  libgl1-mesa-dev libicu-dev libssl-dev libxkbcommon-dev libxkbcommon-x11-0
+  libgl1-mesa-dev libicu-dev libssl-dev libkrb5-dev libxkbcommon-dev libxkbcommon-x11-0
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./build/bin/5250ng

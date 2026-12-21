@@ -181,13 +181,15 @@ QJsonObject SessionConfig::toJson() const {
             vars[it.key()] = it.value();
         json["sessionVariables"] = vars;
     }
-    if (!m_username.isEmpty())
+    if (!m_signOnOptions.kerberos && !m_username.isEmpty())
         json["username"] = m_username;
-    if (!m_password.isEmpty())
+    if (!m_signOnOptions.kerberos && !m_password.isEmpty())
         json["password"] = m_password;
     using tn5250::client::PasswordSubstitute;
     if (m_signOnOptions.passwordSubstitute != PasswordSubstitute::Des)
         json["passwordSubstitute"] = static_cast<int>(m_signOnOptions.passwordSubstitute);
+    if (m_signOnOptions.kerberos)
+        json["kerberosSignOn"] = true;
     if (!m_signOnOptions.currentLibrary.isEmpty())
         json["currentLibrary"] = m_signOnOptions.currentLibrary;
     if (!m_signOnOptions.initialMenu.isEmpty())
@@ -350,6 +352,11 @@ bool SessionConfig::fromJson(const QJsonObject &json) {
         m_password = json["password"].toString();
     }
     using tn5250::client::PasswordSubstitute;
+    m_signOnOptions.kerberos = json.value("kerberosSignOn").toBool();
+    if (m_signOnOptions.kerberos) {
+        m_username.clear();
+        m_password.clear();
+    }
     const int level = json.value("passwordSubstitute").toInt();
     m_signOnOptions.passwordSubstitute = level == 4 ? PasswordSubstitute::Sha512
         : level == 2 ? PasswordSubstitute::Sha1 : PasswordSubstitute::Des;
