@@ -14,6 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#include "agent/tool_definitions.h"
+#include "core/codepage.h"
 #include "core/ebcdic.h"
 #include "mcp/McpSessionRegistry.h"
 #include "mcp/McpToolHandler.h"
@@ -57,6 +59,9 @@ class TestMcpLogin : public QObject {
     void testReadinessWaitFinishesOnTerminalState();
     void testCreateSessionRejectsInvalidWait_data();
     void testCreateSessionRejectsInvalidWait();
+    void testCreateSessionAppliesTheRequestedCodePage();
+    void testCreateSessionRejectsInvalidCodePage_data();
+    void testCreateSessionRejectsInvalidCodePage();
     void testLoginUsesSavedCredentials();
     void testLoginAsOtherUserPrompts();
     void testExplicitCredentialsOverrideSavedOnes();
@@ -317,6 +322,8 @@ QJsonObject TestMcpLogin::createSession(const QJsonObject &args, QString *sessio
                         [this](const QString &id, const session::SessionConfig &config) {
         ++m_createRequests;
         m_requestedConfig = config;
+        // The main window applies the session's code page to its display.
+        m_widget->setCodePage(config.codePage());
         m_handler->onSessionCreated(id, m_widget);
     });
     QJsonObject result = m_handler->callTool(QStringLiteral("create_session"), args);
@@ -430,6 +437,42 @@ void TestMcpLogin::testCreateSessionRejectsInvalidWait() {
     const auto result = createSession({{"hostname", "127.0.0.1"}, {"await_ready_seconds", wait}});
     QVERIFY(result.value("isError").toBool());
     QVERIFY(resultText(result).contains("await_ready_seconds"));
+    QCOMPARE(m_createRequests, 0);
+}
+
+// A session opened by hostname ran in code page 37 whatever the host uses,
+// so national characters were read and typed wrong.
+void TestMcpLogin::testCreateSessionAppliesTheRequestedCodePage() {
+    QVERIFY(agent::toolCreateSessionSchema().value("properties").toObject().contains("codePage"));
+
+    const auto result = createSession({{"hostname", "127.0.0.1"}, {"codePage", 297}});
+    QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
+    QCOMPARE(m_createRequests, 1);
+    QCOMPARE(m_requestedConfig.codePage(), core::CodePage::ID::CP297);
+    QCOMPARE(result.value("_meta").toObject().value("5250ng/connection").toObject()
+                 .value("code_page").toInt(), 297);
+
+    const auto byDefault = createSession({{"hostname", "127.0.0.1"}});
+    QVERIFY(!byDefault.value("isError").toBool());
+    QCOMPARE(m_requestedConfig.codePage(), core::CodePage::ID::CP037);
+    QCOMPARE(byDefault.value("_meta").toObject().value("5250ng/connection").toObject()
+                 .value("code_page").toInt(), 37);
+}
+
+void TestMcpLogin::testCreateSessionRejectsInvalidCodePage_data() {
+    QTest::addColumn<QJsonValue>("codePage");
+    QTest::newRow("unknown") << QJsonValue(12345);
+    QTest::newRow("fractional") << QJsonValue(297.5);
+    QTest::newRow("string") << QJsonValue("297");
+    QTest::newRow("null") << QJsonValue(QJsonValue::Null);
+    QTest::newRow("boolean") << QJsonValue(true);
+}
+
+void TestMcpLogin::testCreateSessionRejectsInvalidCodePage() {
+    QFETCH(QJsonValue, codePage);
+    const auto result = createSession({{"hostname", "127.0.0.1"}, {"codePage", codePage}});
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY2(resultText(result).contains("codePage"), qPrintable(resultText(result)));
     QCOMPARE(m_createRequests, 0);
 }
 
