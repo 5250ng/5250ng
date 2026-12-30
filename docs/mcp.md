@@ -48,6 +48,12 @@ negotiation, or use `Client5250.create_session_and_wait()` in Python.
 Set `await_first_screen` to `true` along with a positive wait to wait
 for the host's first screen as well.
 
+A session opened by `hostname` uses code page 37 unless `codePage` names
+another supported EBCDIC code page, for example `297`. It must match the
+host job's CCSID. A `profile` session uses the saved session's code page.
+The code page in use is reported as `code_page` in
+`result._meta["5250ng/connection"]` and by `list_sessions`.
+
 Wait results include the terminal `session_id`, a `status`, the current
 connection `state` when available, and any connection error in
 `result._meta["5250ng/connection"]`. A `timeout` leaves the connection
