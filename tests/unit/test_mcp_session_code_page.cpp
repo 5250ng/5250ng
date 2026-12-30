@@ -223,6 +223,67 @@ class TestMcpSessionCodePage : public QObject {
         QCOMPARE(widget.screenBuffer()->character(0, 0), uint8_t(0x40));
     }
 
+    // The window unlocks the keyboard when the host connection ends. A key
+    // that waits for the host must not report that unlock as its answer.
+    void pressKeyFailsWhenTheConnectionEndsWhileWaiting() {
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        info.state = mcp::McpConnectionState::Ready;
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+        QSignalSpy sent(&widget, &Q5250ScreenWidget::inputReady);
+        connect(&widget, &Q5250ScreenWidget::inputReady, &widget, [&widget, &registry, &info] {
+            QTimer::singleShot(0, &widget, [&widget, &registry, &info] {
+                widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+                registry.setConnectionState(info.sessionId, mcp::McpConnectionState::Disconnected);
+            });
+        });
+        const auto result = handler.callTool("press_key", {{"session_id", info.sessionId}, {"key", "ENTER"}});
+        QCOMPARE(sent.size(), 1);
+        QVERIFY2(result.value("isError").toBool(), qPrintable(text(result)));
+        QVERIFY2(text(result).contains("connection ended"), qPrintable(text(result)));
+    }
+
+    void inputIsRefusedOnAnEndedConnection_data() {
+        QTest::addColumn<int>("state");
+        QTest::newRow("disconnected") << int(mcp::McpConnectionState::Disconnected);
+        QTest::newRow("failed") << int(mcp::McpConnectionState::Failed);
+    }
+
+    void inputIsRefusedOnAnEndedConnection() {
+        QFETCH(int, state);
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        widget.screenBuffer()->setField(0, 0, 8, false);
+        widget.moveCursor(0, 0);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        info.state = mcp::McpConnectionState::Ready;
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+        registry.setConnectionState(info.sessionId, static_cast<mcp::McpConnectionState>(state));
+
+        const QJsonObject session{{"session_id", info.sessionId}};
+        QJsonObject type = session;
+        type["text"] = "A";
+        const auto typed = handler.callTool(agent::kToolTypeText, type);
+        QVERIFY2(typed.value("isError").toBool(), qPrintable(text(typed)));
+        QVERIFY2(text(typed).contains("not connected"), qPrintable(text(typed)));
+        QCOMPARE(widget.screenBuffer()->character(0, 0), uint8_t(0x40));
+
+        // The screen of an ended connection can still be read.
+        const auto read = handler.callTool(agent::kToolReadScreen, session);
+        QVERIFY2(!read.value("isError").toBool(), qPrintable(text(read)));
+    }
+
     void readsUseTheSessionsCodePage() {
         // The active tab is on CP037; this session is on CP273, where bytes
         // 4A 5A C0 are A, U and a with umlaut (CP037: cent, !, left brace;
