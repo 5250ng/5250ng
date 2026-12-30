@@ -1213,8 +1213,16 @@ QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args, const Reques
 
     QStringList scriptLines;
     const QString firstKey = items->first().literalText ? QString() : items->first().value.toUpper();
+    const auto &codePage = widget->codePage();
     for (const auto &item : *items) {
         if (item.literalText) {
+            // As in type_text: the keys before this text must not be sent
+            // when the text cannot be typed.
+            for (const QChar character : item.value) {
+                if (character.category() != QChar::Other_Control && !codePage.canEncodeGraphic(character))
+                    return makeResult(QString("Text contains a character that cannot be represented in code page %1.")
+                                          .arg(static_cast<int>(codePage.id())), true);
+            }
             scriptLines << QString("TYPE \"%1\"").arg(escapeInterpolatedScriptString(item.value));
         } else {
             const QString key = item.value.toUpper();
