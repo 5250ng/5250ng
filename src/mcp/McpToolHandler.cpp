@@ -216,6 +216,17 @@ QJsonArray McpToolHandler::listTools() const {
     // Add agent tools, injecting session_id for session-aware ones
     for (const auto &t : agentTools) {
         QJsonObject schema = t.schemaFn();
+        if (t.name == agent::kToolTypeText) {
+            // MCP-only option: the AI assistant's own type_text does not take it.
+            QJsonObject props = schema["properties"].toObject();
+            props["within_field"] = QJsonObject{
+                {"type", "boolean"},
+                {"default", false},
+                {"description", "Type only if the cursor is in an input field and the whole text fits "
+                                "between the cursor and the end of that field without filling an "
+                                "auto-enter field. Otherwise nothing is typed and an error is returned."}};
+            schema["properties"] = props;
+        }
         if (isSessionAwareTool(t.name)) {
             QJsonObject props = schema["properties"].toObject();
             props["session_id"] = sidProp;
@@ -1319,6 +1330,35 @@ QJsonObject McpToolHandler::handleTypeText(const QJsonObject &args, const Reques
         if (character.category() != QChar::Other_Control && !codePage.canEncodeGraphic(character))
             return makeResult(QString("Text contains a character that cannot be represented in code page %1.")
                                   .arg(static_cast<int>(codePage.id())), true);
+    }
+
+    const QJsonValue withinField = args.value("within_field");
+    if (!withinField.isUndefined() && !withinField.isBool())
+        return makeResult("within_field must be a boolean.", true);
+    if (withinField.toBool()) {
+        // The caller wants the text in the field under the cursor and nothing
+        // else: no run-on into the next field, nothing sent to the host.
+        auto *buf = widget->screenBuffer();
+        if (!buf)
+            return makeResult("Failed to access screen buffer.", true);
+        const QPoint cursor = buf->cursorPosition();
+        const bool inField = buf->isInField(cursor.y(), cursor.x());
+        const auto field = inField ? buf->getField(cursor.y(), cursor.x()) : ui::widgets::ScreenBuffer::Field();
+        if (!inField || field.protected_field || field.bypass)
+            return makeResult("The cursor is not in an input field. Nothing was typed.", true);
+        int typed = 0;
+        for (const QChar character : text) {
+            if (character.category() != QChar::Other_Control)
+                ++typed;
+        }
+        const int offset = (cursor.y() - field.startRow) * buf->cols() + cursor.x() - field.startCol;
+        const int room = ui::widgets::ScreenBuffer::inputLength(field) - offset;
+        if (typed > room)
+            return makeResult(QString("Text has %1 character(s) but the field has room for %2 from the cursor. "
+                                      "Nothing was typed.").arg(typed).arg(qMax(room, 0)), true);
+        if (field.autoEnter && typed == room)
+            return makeResult("Text would fill an auto-enter field, which sends the screen to the host. "
+                              "Nothing was typed.", true);
     }
 
     // Escape for the 5250script TYPE command (quotes, backslashes, newlines)
