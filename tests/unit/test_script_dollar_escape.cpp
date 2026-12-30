@@ -43,6 +43,11 @@ class TestScriptDollarEscape : public QObject {
     void typeTextKeepsDollar();
     void typeTextIgnoresEmbeddedControlCharacters();
     void typeTextRejectsUnrepresentableInputBeforeWriting();
+    void typeTextWithinFieldTypesTextThatFits();
+    void typeTextWithinFieldRefusesTextThatDoesNotFit();
+    void typeTextWithinFieldRefusesACursorOutsideAnInputField();
+    void typeTextWithinFieldRefusesFillingAnAutoEnterField();
+    void typeTextRejectsANonBooleanWithinField();
     void sendKeysKeepsDollar();
     void loginKeepsDollarInPassword();
     void waitForTextMatchesDollarLiterally();
@@ -143,6 +148,58 @@ void TestScriptDollarEscape::typeTextRejectsUnrepresentableInputBeforeWriting() 
     QVERIFY(resultText(result).contains("cannot be represented"));
     QCOMPARE(fieldText(5, 52), QString("A"));
     QCOMPARE(screen->cursorPosition(), cursor);
+}
+
+void TestScriptDollarEscape::typeTextWithinFieldTypesTextThatFits() {
+    const auto result = call("type_text", {{"text", "ABCDEFGHIJ"}, {"within_field", true}});
+    QVERIFY2(!result.value("isError").toBool(), qPrintable(resultText(result)));
+    QCOMPARE(fieldText(5, 52), QString("ABCDEFGHIJ"));
+    QVERIFY(m_sentToHost.isEmpty());
+}
+
+// Without within_field the eleventh character runs on into the next field.
+void TestScriptDollarEscape::typeTextWithinFieldRefusesTextThatDoesNotFit() {
+    auto *screen = m_widget->screenBuffer();
+    screen->setCursorPosition(5, 54);
+    const auto result = call("type_text", {{"text", "ABCDEFGHI"}, {"within_field", true}});
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY2(resultText(result).contains("Nothing was typed"), qPrintable(resultText(result)));
+    QCOMPARE(fieldText(5, 52), QString());
+    QCOMPARE(fieldText(6, 52), QString());
+    QCOMPARE(screen->cursorPosition(), QPoint(54, 5));
+}
+
+void TestScriptDollarEscape::typeTextWithinFieldRefusesACursorOutsideAnInputField() {
+    auto *screen = m_widget->screenBuffer();
+    screen->setCursorPosition(10, 10);
+    const auto result = call("type_text", {{"text", "A"}, {"within_field", true}});
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY2(resultText(result).contains("not in an input field"), qPrintable(resultText(result)));
+    QCOMPARE(m_widget->keyboardState(), KeyboardState::Unlocked);
+    QCOMPARE(screen->cursorPosition(), QPoint(10, 10));
+}
+
+// Filling an auto-enter field sends the screen to the host.
+void TestScriptDollarEscape::typeTextWithinFieldRefusesFillingAnAutoEnterField() {
+    auto *screen = m_widget->screenBuffer();
+    screen->setFieldFFW(5, 52, 0x40, 0x80);
+    const auto full = call("type_text", {{"text", "ABCDEFGHIJ"}, {"within_field", true}});
+    QVERIFY(full.value("isError").toBool());
+    QVERIFY2(resultText(full).contains("auto-enter"), qPrintable(resultText(full)));
+    QCOMPARE(fieldText(5, 52), QString());
+    QVERIFY(m_sentToHost.isEmpty());
+
+    const auto partial = call("type_text", {{"text", "ABCDEFGHI"}, {"within_field", true}});
+    QVERIFY2(!partial.value("isError").toBool(), qPrintable(resultText(partial)));
+    QCOMPARE(fieldText(5, 52), QString("ABCDEFGHI"));
+    QVERIFY(m_sentToHost.isEmpty());
+}
+
+void TestScriptDollarEscape::typeTextRejectsANonBooleanWithinField() {
+    const auto result = call("type_text", {{"text", "A"}, {"within_field", "yes"}});
+    QVERIFY(result.value("isError").toBool());
+    QVERIFY2(resultText(result).contains("within_field"), qPrintable(resultText(result)));
+    QCOMPARE(fieldText(5, 52), QString());
 }
 
 void TestScriptDollarEscape::sendKeysKeepsDollar() {
