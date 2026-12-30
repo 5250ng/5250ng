@@ -41,6 +41,8 @@ class TestMoveCursorBounds : public QObject {
     void malformedAxisIsRefused_data();
     void malformedAxisIsRefused();
     void omittedAxisStillMoves();
+    void missingInputFieldNumberFailsTheScript();
+    void existingInputFieldNumberStillMoves();
 
   private:
     QJsonObject call(int rows, int cols);
@@ -137,6 +139,36 @@ void TestMoveCursorBounds::omittedAxisStillMoves() {
                                             {{"session_id", "s"}, {"cols", 1}});
     QVERIFY(!result.value("isError").toBool());
     QCOMPARE(m_widget->screenBuffer()->cursorPosition(), QPoint(11, 10));
+}
+
+// MOVE CURSOR AT INPUTFIELD n for a field the screen does not have used to
+// be ignored, so the script went on and typed into the field the cursor
+// happened to be in.
+void TestMoveCursorBounds::missingInputFieldNumberFailsTheScript() {
+    auto *screen = m_widget->screenBuffer();
+    screen->setField(5, 10, 4, false);
+    screen->setCursorPosition(5, 10);
+    const auto before = screen->character(5, 10);
+    const auto result = m_handler->callTool(
+        QStringLiteral("run_5250script"),
+        {{"session_id", "s"}, {"script", "MOVE CURSOR AT INPUTFIELD 2\nTYPE \"X\""}});
+    const auto message = result.value("content").toArray().first().toObject().value("text").toString();
+    QVERIFY2(result.value("isError").toBool(), qPrintable(message));
+    QVERIFY2(message.contains("INPUTFIELD 2"), qPrintable(message));
+    QCOMPARE(screen->character(5, 10), before);
+    QCOMPARE(screen->cursorPosition(), QPoint(10, 5));
+}
+
+void TestMoveCursorBounds::existingInputFieldNumberStillMoves() {
+    auto *screen = m_widget->screenBuffer();
+    screen->setField(5, 10, 4, false);
+    screen->setField(7, 20, 4, false);
+    screen->setCursorPosition(5, 10);
+    const auto result = m_handler->callTool(
+        QStringLiteral("run_5250script"),
+        {{"session_id", "s"}, {"script", "MOVE CURSOR AT INPUTFIELD 2"}});
+    QVERIFY(!result.value("isError").toBool());
+    QCOMPARE(screen->cursorPosition(), QPoint(20, 7));
 }
 
 QTEST_MAIN(TestMoveCursorBounds)
