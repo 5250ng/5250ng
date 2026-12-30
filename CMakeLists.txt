@@ -926,6 +926,18 @@ if(BUILD_TESTS)
         tn5250_core Qt6::Test QtUiStyle::Dialogs)
     add_test(NAME test_nondisplay_exports COMMAND test_nondisplay_exports)
 
+    # MCP refusals tell the client that the call did not start
+    add_executable(test_mcp_error_codes
+        tests/unit/test_mcp_error_codes.cpp
+        src/mcp/McpToolHandler.cpp
+        src/mcp/McpSessionRegistry.cpp
+        src/agent/agent_script_runner.cpp
+        src/ui/dialogs/mcp_password_prompt_dialog.cpp
+    )
+    target_link_libraries(test_mcp_error_codes PRIVATE
+        tn5250_core Qt6::Test QtUiStyle::Dialogs)
+    add_test(NAME test_mcp_error_codes COMMAND test_mcp_error_codes)
+
     # Per-session menu items follow the active tab (real MainWindow)
     add_executable(test_menu_check_state
         tests/integration/test_menu_check_state.cpp
