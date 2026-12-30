@@ -18,6 +18,8 @@
 #include "mcp/mcp_request_guard.h"
 #include "logger/logger.h"
 #include <QApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QtTest/QtTest>
@@ -133,6 +135,31 @@ class TestMcpRequestGuard : public QObject {
                                  "Accept: application/json\r\n"
                                  + mcp_test::authorizationHeader(server) + "\r\n");
         QVERIFY2(r.startsWith("HTTP/1.1 200") && r.contains("\"status\":\"ok\""), r.constData());
+    }
+
+    // A client reads the release it talks to from initialize and from the
+    // health check.
+    void serverReportsTheApplicationVersion() {
+        const QString original = QCoreApplication::applicationVersion();
+        const auto restore = qScopeGuard([original] { QCoreApplication::setApplicationVersion(original); });
+        QCoreApplication::setApplicationVersion(QStringLiteral("9.8.7"));
+        mcp::McpServer server;
+        QVERIFY(server.start(0));
+        const auto json = [](const QByteArray &response) {
+            return QJsonDocument::fromJson(response.mid(response.indexOf("\r\n\r\n") + 4)).object();
+        };
+
+        const QByteArray initializeRequest =
+            R"({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"QtTest","version":"1"}}})";
+        const QJsonObject serverInfo = json(mcp_test::post(server, initializeRequest))
+            .value("result").toObject().value("serverInfo").toObject();
+        QCOMPARE(serverInfo.value("name").toString(), QStringLiteral("5250ng-mcp"));
+        QCOMPARE(serverInfo.value("version").toString(), QStringLiteral("9.8.7"));
+
+        const QByteArray get = "GET /mcp HTTP/1.1\r\nHost: localhost\r\n" + mcp_test::authorizationHeader(server) + "\r\n";
+        const QJsonObject health = json(mcp_test::send(server, get));
+        QCOMPARE(health.value("status").toString(), QStringLiteral("ok"));
+        QCOMPARE(health.value("version").toString(), QStringLiteral("9.8.7"));
     }
 
     void bearerAuthenticationPrecedesSessionDispatch() {
