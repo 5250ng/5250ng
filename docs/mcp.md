@@ -113,6 +113,13 @@ tools work in both modes.
    session IDs are independent of protocol sessions, and terminal tabs
    stay open when the protocol session ends.
 
+A tool call that 5250ng refuses before doing anything carries
+`result._meta["5250ng/error"]` with `execution: "not_started"` and a `code`:
+`session_busy`, `session_not_found`, `keyboard_locked` or
+`keyboard_error_locked`. Such a call can be repeated. Any other error result
+has no code: treat its effect on the terminal as unknown and read the screen
+before sending input again.
+
 To cancel a pending tool call, such as a PCAP video render, send
 `notifications/cancelled` over a separate HTTP connection with the same
 `Mcp-Session-Id`. Set `params.requestId` to the original JSON-RPC ID with

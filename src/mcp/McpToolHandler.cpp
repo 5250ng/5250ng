@@ -238,6 +238,22 @@ QJsonArray McpToolHandler::listTools() const {
 // Tool dispatch
 // ---------------------------------------------------------------------------
 
+// A refusal: the call was turned down before anything was sent to the
+// terminal or the host, so the client may repeat it. Other errors carry no
+// code, as they leave open how far the call got.
+static QJsonObject refusal(const QString &text, const QString &code) {
+    QJsonObject content{{"type", "text"}, {"text", text}};
+    return QJsonObject{
+        {"content", QJsonArray{content}},
+        {"isError", true},
+        {"_meta", QJsonObject{{"5250ng/error", QJsonObject{{"code", code}, {"execution", "not_started"}}}}}};
+}
+
+static QString keyboardRefusalCode(ui::widgets::KeyboardState state) {
+    return state == ui::widgets::KeyboardState::ErrorLocked ? QStringLiteral("keyboard_error_locked")
+                                                            : QStringLiteral("keyboard_locked");
+}
+
 QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arguments) {
     QEventLoop loop;
     QJsonObject deferred;
@@ -263,7 +279,8 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     if (busy != m_busySessions.constEnd() &&
         (name != agent::kToolCloseSession || *busy != BusyOperation::Script)) {
         MCP_LOG(QString("Rejected call to '%1' — session %2 is busy").arg(name, sessionId));
-        return makeResult("Session is busy processing another tool call. Try again.", true);
+        return refusal("Session is busy processing another tool call. Try again.",
+                       QStringLiteral("session_busy"));
     }
 
     if (name == agent::kToolQuit && m_headless) {
@@ -379,7 +396,8 @@ ui::widgets::Q5250ScreenWidget *McpToolHandler::resolveSession(
     McpSessionInfo info = m_registry->session(sessionId);
     if (info.sessionId.isEmpty() || !info.displayWidget) {
         MCP_ERROR(QString("Session not found: %1").arg(sessionId));
-        errorResult = makeResult("Session not found or has been closed: " + sessionId, true);
+        errorResult = refusal("Session not found or has been closed: " + sessionId,
+                              QStringLiteral("session_not_found"));
         return nullptr;
     }
     return info.displayWidget;
@@ -600,7 +618,7 @@ QJsonObject McpToolHandler::handleCloseSession(const QJsonObject &args) {
         return makeResult("Missing required parameter: session_id", true);
 
     if (!m_registry->hasSession(sessionId))
-        return makeResult("Session not found: " + sessionId, true);
+        return refusal("Session not found: " + sessionId, QStringLiteral("session_not_found"));
 
     MCP_LOG(QString("Closing session: %1").arg(sessionId));
     // Remove from registry first to prevent dangling widget pointers.
@@ -1226,7 +1244,7 @@ QJsonObject McpToolHandler::handleSendKeys(const QJsonObject &args, const Reques
 
     QString lockErr = lockedKeyboardError(widget->keyboardState(), firstKey);
     if (!lockErr.isEmpty())
-        return makeResult(lockErr, true);
+        return refusal(lockErr, keyboardRefusalCode(widget->keyboardState()));
 
     // Build args with session_id preserved
     QJsonObject scriptArgs;
@@ -1262,7 +1280,7 @@ QJsonObject McpToolHandler::handlePressKey(const QJsonObject &args, const Reques
 
     QString lockErr = lockedKeyboardError(widget->keyboardState(), key);
     if (!lockErr.isEmpty())
-        return makeResult(lockErr, true);
+        return refusal(lockErr, keyboardRefusalCode(widget->keyboardState()));
 
     QJsonObject scriptArgs;
     scriptArgs["script"] = keyToScriptLine(key);
@@ -1293,7 +1311,7 @@ QJsonObject McpToolHandler::handlePressKeys(const QJsonObject &args, const Reque
     QString lockErr = lockedKeyboardError(widget->keyboardState(),
                                           keysArray.first().toString().trimmed().toUpper());
     if (!lockErr.isEmpty())
-        return makeResult(lockErr, true);
+        return refusal(lockErr, keyboardRefusalCode(widget->keyboardState()));
 
     QJsonObject scriptArgs;
     scriptArgs["script"] = scriptLines.join('\n');
@@ -1312,7 +1330,7 @@ QJsonObject McpToolHandler::handleTypeText(const QJsonObject &args, const Reques
 
     QString lockErr = lockedKeyboardError(widget->keyboardState(), QString());
     if (!lockErr.isEmpty())
-        return makeResult(lockErr, true);
+        return refusal(lockErr, keyboardRefusalCode(widget->keyboardState()));
 
     const auto &codePage = widget->codePage();
     for (const QChar character : text) {
@@ -1438,7 +1456,7 @@ QJsonObject McpToolHandler::handleClearInputs(const QJsonObject &args, const Req
 
     QString lockErr = lockedKeyboardError(widget->keyboardState(), "ERASEINPUT");
     if (!lockErr.isEmpty())
-        return makeResult(lockErr, true);
+        return refusal(lockErr, keyboardRefusalCode(widget->keyboardState()));
 
     QJsonObject scriptArgs;
     scriptArgs["script"] = QStringLiteral("PRESS ERASEINPUT");
