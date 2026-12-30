@@ -61,6 +61,14 @@ class TestMcpSessionCodePage : public QObject {
         QVERIFY(text(bad).contains("Unknown key: NOT-A-KEY"));
         QCOMPARE(widget.screenBuffer()->character(0, 0), uint8_t(0x40));
 
+        // A later text that the session's code page cannot represent
+        const auto unrepresentable = handler.callTool(agent::kToolSendKeys, {
+            {"session_id", info.sessionId}, {"keys", QStringLiteral("\"A\" \"%1\"").arg(QChar(0x4E2D))},
+        });
+        QVERIFY(unrepresentable.value("isError").toBool());
+        QVERIFY2(text(unrepresentable).contains("code page 37"), qPrintable(text(unrepresentable)));
+        QCOMPARE(widget.screenBuffer()->character(0, 0), uint8_t(0x40));
+
         const auto ok = handler.callTool(agent::kToolSendKeys, {
             {"session_id", info.sessionId}, {"keys", "right \"A\""},
         });
