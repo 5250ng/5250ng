@@ -679,7 +679,10 @@ void McpServer::handleHttpRequest(QTcpSocket *sock) {
         HttpResponse resp;
         resp.statusCode = 200;
         resp.headers["Content-Type"] = "application/json";
-        resp.body = R"({"status":"ok","server":"5250ng-mcp","version":"1.0.0"})";
+        resp.body = QJsonDocument(QJsonObject{{"status", "ok"},
+                                              {"server", "5250ng-mcp"},
+                                              {"version", QCoreApplication::applicationVersion()}})
+                        .toJson(QJsonDocument::Compact);
         sendResponse(resp);
         return;
     }
@@ -1003,7 +1006,7 @@ QJsonObject McpServer::handleInitialize(const QString &version) {
 
     QJsonObject serverInfo;
     serverInfo["name"] = "5250ng-mcp";
-    serverInfo["version"] = "1.0.0";
+    serverInfo["version"] = QCoreApplication::applicationVersion();
 
     QJsonObject result;
     result["protocolVersion"] = version;
