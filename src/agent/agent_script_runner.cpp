@@ -150,7 +150,7 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
     // GOTO INPUTFIELD
     m_connections.append(
         connect(m_executor, &core::scripting::ScriptExecutor::gotoInputField, this,
-            [displayGuard](int fieldIndex) {
+            [this, displayGuard](int fieldIndex) {
                 if (displayGuard.isNull()) return;
                 auto *buf = displayGuard->screenBuffer();
                 if (!buf) return;
@@ -160,14 +160,24 @@ void AgentScriptRunner::runScript(const QString &scriptText) {
                     if (!f.protected_field)
                         inputFields.append(&f);
                 }
+                if (fieldIndex >= 1) {
+                    // A numbered field that the screen does not have must end
+                    // the script: going on would type into whatever field the
+                    // cursor happens to be in.
+                    if (fieldIndex > inputFields.size()) {
+                        stop(QStringLiteral("MOVE CURSOR AT INPUTFIELD %1: the screen has %2 input field(s).")
+                                 .arg(fieldIndex).arg(inputFields.size()));
+                        return;
+                    }
+                    auto *f = inputFields[fieldIndex - 1];
+                    displayGuard->moveCursor(f->startRow, f->startCol);
+                    return;
+                }
                 if (inputFields.isEmpty()) return;
                 if (fieldIndex == -1) {
                     displayGuard->moveToNextField();
                 } else if (fieldIndex == -2) {
                     displayGuard->moveToPreviousField();
-                } else if (fieldIndex >= 1 && fieldIndex <= inputFields.size()) {
-                    auto *f = inputFields[fieldIndex - 1];
-                    displayGuard->moveCursor(f->startRow, f->startCol);
                 }
             }));
 
