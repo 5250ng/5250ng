@@ -55,6 +55,12 @@ attempt running. Use `list_sessions` to follow it or `close_session` to
 close the tab. Choosing **Disconnect** in the app ends the wait with
 a `disconnected` outcome.
 
+`read_screen` reports in `result._meta["5250ng/display"].sequence` how many
+displays the host has sent to the session, and `list_sessions` reports the
+same number as `display_sequence`. Read it before an input: a higher number
+afterwards shows that the host has answered with a display, even when the
+screen text is the same. An unlocked keyboard alone does not show that.
+
 In the desktop app, call `login` with a `username` and omit the password
 to have 5250ng prompt for it in a masked dialog. Headless sign-on requires
 a password argument or saved credentials.
