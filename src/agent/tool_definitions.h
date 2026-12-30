@@ -333,7 +333,10 @@ inline const QString kToolGetFieldAt = QStringLiteral("get_field_at");
 inline const QString kToolGetFieldAtDescription = QStringLiteral(
     "Get information about the input field at a given screen position. "
     "Returns the field's start position, length, whether it is protected (read-only), "
-    "and its current text content. Returns an error if no field exists at the position.");
+    "and its current text content. Returns an error if no field exists at the position. "
+    "MCP results also carry the field's attributes in _meta[\"5250ng/field\"]: "
+    "input_length (positions that can be typed), bypass, signed_numeric, auto_enter, "
+    "field_exit_required, monocase and mandatory_enter.");
 
 inline QJsonObject toolGetFieldAtSchema() {
     QJsonObject rowProp;
@@ -882,7 +885,9 @@ inline const QString kToolTypeText = QStringLiteral("type_text");
 inline const QString kToolTypeTextDescription = QStringLiteral(
     "Type a text string at the current cursor position on the terminal. "
     "The text is entered character by character into the current field. "
-    "Does not press Enter or any other key after typing.");
+    "Does not press Enter or any other key after typing. "
+    "Filling an auto-enter field sends the screen to the host as Enter does; "
+    "text left over is typed on the screen that follows.");
 
 inline QJsonObject toolTypeTextSchema() {
     QJsonObject textProp;

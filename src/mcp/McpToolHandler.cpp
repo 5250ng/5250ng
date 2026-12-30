@@ -829,7 +829,21 @@ QJsonObject McpToolHandler::handleGetFieldAt(const QJsonObject &args) {
         .arg(field.protected_field ? "true" : "false")
         .arg(field.modified ? "true" : "false")
         .arg(fieldText.trimmed());
-    return makeResult(resultText);
+    auto result = makeResult(resultText);
+    result["_meta"] = QJsonObject{{"5250ng/field", QJsonObject{
+        {"start_row", field.startRow},
+        {"start_col", field.startCol},
+        {"length", field.length},
+        {"input_length", ui::widgets::ScreenBuffer::inputLength(field)},
+        {"protected", field.protected_field},
+        {"modified", field.modified},
+        {"bypass", field.bypass},
+        {"signed_numeric", ui::widgets::ScreenBuffer::isSignedNumeric(field)},
+        {"auto_enter", field.autoEnter},
+        {"field_exit_required", field.fieldExitReq},
+        {"monocase", field.monocase},
+        {"mandatory_enter", field.mandatoryEnter}}}};
+    return result;
 }
 
 QJsonObject McpToolHandler::handleGetScreenSize(const QJsonObject &args) {
