@@ -61,6 +61,14 @@ same number as `display_sequence`. Read it before an input: a higher number
 afterwards shows that the host has answered with a display, even when the
 screen text is the same. An unlocked keyboard alone does not show that.
 
+`wait_for_display` waits for that answer. Pass the number read before the
+input as `after_sequence`. It returns the screen, as `read_screen` does, when
+the host has sent a later display and the keyboard is unlocked, and at once if
+that has already happened. Set `require_unlocked` to `false` to ignore the
+keyboard. It fails when the `timeout` (milliseconds, default 30000) runs out,
+the keyboard is error-locked, or the connection ends. A host can answer with
+more than one display, so check that the screen is the expected one.
+
 In the desktop app, call `login` with a `username` and omit the password
 to have 5250ng prompt for it in a masked dialog. Headless sign-on requires
 a password argument or saved credentials.

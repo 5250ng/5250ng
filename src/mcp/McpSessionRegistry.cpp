@@ -81,8 +81,10 @@ void McpSessionRegistry::markFirstDisplayReceived(const QString &sessionId) {
 
 void McpSessionRegistry::noteHostDisplay(const QString &sessionId) {
     auto it = m_sessions.find(sessionId);
-    if (it != m_sessions.end() && it->displaySequence < INT_MAX)
-        ++it->displaySequence;
+    if (it == m_sessions.end() || it->displaySequence == INT_MAX)
+        return;
+    ++it->displaySequence;
+    emit hostDisplayCounted(sessionId);
 }
 
 void McpSessionRegistry::setDisplayWidget(const QString &sessionId,
