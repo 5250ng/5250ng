@@ -90,7 +90,81 @@ class TestReadRegionBounds : public QObject {
         QCOMPARE(field.value("mandatory_enter"), QJsonValue(false));
     }
 
+    // A client needed four calls for the screen, the cursor, the field at the
+    // cursor and the keyboard, and the host could write in between.
+    void readScreenReportsCursorKeyboardAndField() {
+        Session session;
+        auto *screen = session.widget.screenBuffer();
+        screen->setField(5, 10, 4, false);
+        screen->setFieldFFW(5, 10, 0x47, 0xE8);
+        screen->setCursorPosition(5, 11);
+        session.registry.setConnectionState(QStringLiteral("s"), mcp::McpConnectionState::Ready);
+
+        const auto state = session.state();
+        QCOMPARE(state.value("rows").toInt(-1), 24);
+        QCOMPARE(state.value("cols").toInt(-1), 80);
+        QCOMPARE(state.value("cursor_row").toInt(-1), 5);
+        QCOMPARE(state.value("cursor_col").toInt(-1), 11);
+        QCOMPARE(state.value("keyboard").toString(), QStringLiteral("unlocked"));
+        QCOMPARE(state.value("insert_mode"), QJsonValue(false));
+        QCOMPARE(state.value("connection").toString(), QStringLiteral("ready"));
+        const auto field = session.call(QStringLiteral("get_field_at"), {{"row", 5}, {"col", 11}})
+                               .value("_meta").toObject().value("5250ng/field").toObject();
+        QCOMPARE(field.value("auto_enter"), QJsonValue(true));
+        QCOMPARE(state.value("field").toObject(), field);
+    }
+
+    void readScreenReportsNoFieldOutsideOfOne() {
+        Session session;
+        session.widget.screenBuffer()->setField(5, 10, 4, false);
+        session.widget.screenBuffer()->setCursorPosition(0, 0);
+        const auto state = session.state();
+        QCOMPARE(state.value("cursor_row").toInt(-1), 0);
+        QCOMPARE(state.value("cursor_col").toInt(-1), 0);
+        QVERIFY(!state.contains("field"));
+    }
+
+    void readScreenReportsTheKeyboardState_data() {
+        using ui::widgets::KeyboardState;
+        QTest::addColumn<int>("keyboard");
+        QTest::addColumn<QString>("name");
+        QTest::newRow("unlocked") << int(KeyboardState::Unlocked) << "unlocked";
+        QTest::newRow("locked") << int(KeyboardState::Locked) << "locked";
+        QTest::newRow("error-locked") << int(KeyboardState::ErrorLocked) << "error_locked";
+        QTest::newRow("system request") << int(KeyboardState::SystemRequest) << "system_request";
+    }
+
+    void readScreenReportsTheKeyboardState() {
+        QFETCH(int, keyboard);
+        QFETCH(QString, name);
+        Session session;
+        session.widget.setKeyboardState(static_cast<ui::widgets::KeyboardState>(keyboard));
+        QCOMPARE(session.state().value("keyboard").toString(), name);
+    }
+
   private:
+    struct Session {
+        Session() : handler(&registry) {
+            widget.setScreenSize(24, 80);
+            widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+            mcp::McpSessionInfo info;
+            info.sessionId = QStringLiteral("s");
+            registry.addSession(info);
+            registry.setDisplayWidget(QStringLiteral("s"), &widget);
+        }
+        QJsonObject call(const QString &tool, QJsonObject args = {}) {
+            args["session_id"] = "s";
+            return handler.callTool(tool, args);
+        }
+        QJsonObject state() {
+            return call(QStringLiteral("read_screen")).value("_meta").toObject().value("5250ng/screen").toObject();
+        }
+
+        ui::widgets::Q5250ScreenWidget widget;
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler;
+    };
+
     QJsonObject fieldAt(uint8_t ffw1, uint8_t ffw2) {
         ui::widgets::Q5250ScreenWidget widget;
         widget.setScreenSize(24, 80);
