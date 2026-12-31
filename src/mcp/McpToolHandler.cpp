@@ -1139,10 +1139,20 @@ QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args, const Reque
     if (script.isEmpty())
         return makeResult("No script provided.", true);
 
-    MCP_LOG(QString("Running script (%1 chars) on session %2")
-                .arg(script.length()).arg(args.value("session_id").toString()));
-
     const QString sessionId = args.value("session_id").toString();
+    const auto connectionEnded = [this, sessionId] {
+        const auto state = m_registry->session(sessionId).state;
+        return state == McpConnectionState::Failed || state == McpConnectionState::Disconnected;
+    };
+    // The window unlocks the keyboard of an ended connection, so the terminal
+    // would accept input that no host receives.
+    if (connectionEnded())
+        return makeResult(QStringLiteral("Session is not connected to the host (%1). Nothing was sent.")
+                              .arg(connectionStateName(m_registry->session(sessionId).state)), true);
+
+    MCP_LOG(QString("Running script (%1 chars) on session %2")
+                .arg(script.length()).arg(sessionId));
+
     m_busySessions.insert(sessionId, BusyOperation::Script);
     auto *runner = new agent::AgentScriptRunner(widget, this);
     auto *timer = new QTimer(runner);
@@ -1189,6 +1199,12 @@ QJsonObject McpToolHandler::handleRunScript(const QJsonObject &args, const Reque
             stopForClosedTab();
     });
     connect(widget, &QObject::destroyed, runner, stopForClosedTab);
+    // That unlock would also end a wait for the host's answer as a success.
+    connect(m_registry, &McpSessionRegistry::sessionChanged, runner,
+            [runner, sessionId, connectionEnded](const QString &changed) {
+        if (changed == sessionId && connectionEnded())
+            runner->stop(QStringLiteral("The host connection ended during script execution."));
+    });
     timer->start(ScriptTimeoutBudget::graceMs);
     runner->runScript(script);
     return {};
