@@ -1457,6 +1457,11 @@ void MainWindow::connectToServer(const session::SessionConfig &config,
                 this, markFirstDisplay);
         connect(session->displayWidget, &ui::widgets::Q5250ScreenWidget::hostPresentationChanged,
                 this, markFirstDisplay);
+        connect(session->commandHandler, &ui::rendering::TN5250CommandHandler::hostDisplayCommitted,
+                this, [this, session, workerTabOpen] {
+            if (m_mcpServer && workerTabOpen())
+                m_mcpServer->onHostDisplayCommitted(session->mcpSessionId);
+        });
     }
 
     // Notify MCP server that the session tab is ready
