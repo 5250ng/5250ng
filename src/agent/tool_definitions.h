@@ -182,7 +182,9 @@ inline const QString kToolReadScreen = QStringLiteral("read_screen");
 inline const QString kToolReadScreenDescription = QStringLiteral(
     "Read the current content of the 5250 terminal screen. "
     "Returns the full text of all rows on the screen. "
-    "Use this to see what is displayed after running a script or at any time.");
+    "Use this to see what is displayed after running a script or at any time. "
+    "MCP results also carry the cursor, the keyboard state and the field at the "
+    "cursor in _meta[\"5250ng/screen\"].");
 
 inline QJsonObject toolReadScreenSchema() {
     QJsonObject schema;
