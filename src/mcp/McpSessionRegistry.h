@@ -42,6 +42,8 @@ struct McpSessionInfo {
     McpConnectionState state = McpConnectionState::Connecting;
     QString connectionError;
     bool firstDisplayReceived = false;
+    // Displays the host has sent to this session since it was opened
+    int displaySequence = 0;
 
     // Keep the historical list_sessions flag for clients that use it.
     bool connected() const {
@@ -76,6 +78,10 @@ class McpSessionRegistry : public QObject {
 
     void markFirstDisplayReceived(const QString &sessionId);
 
+    /// Count a display the host sent. Emits no sessionChanged: the
+    /// connection state is the same.
+    void noteHostDisplay(const QString &sessionId);
+
     /// Update the display widget pointer for a session.
     void setDisplayWidget(const QString &sessionId,
                           ui::widgets::Q5250ScreenWidget *widget);
@@ -84,6 +90,7 @@ class McpSessionRegistry : public QObject {
 
   signals:
     void sessionChanged(const QString &sessionId);
+    void hostDisplayCounted(const QString &sessionId);
     void sessionRemoved(const QString &sessionId);
 
   private:

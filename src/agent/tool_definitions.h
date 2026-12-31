@@ -1075,6 +1075,57 @@ inline QJsonObject toolWaitForTextSchema() {
 }
 
 // ---------------------------------------------------------------------------
+// wait_for_display — wait until the host has sent a new display (MCP only)
+// ---------------------------------------------------------------------------
+
+inline const QString kToolWaitForDisplay = QStringLiteral("wait_for_display");
+
+inline const QString kToolWaitForDisplayDescription = QStringLiteral(
+    "Wait until the host has sent a display after the given display number, then "
+    "return the screen as read_screen does. Works when the new screen has the same "
+    "text as the old one. Read the number from _meta[\"5250ng/display\"].sequence of "
+    "read_screen before the input and pass it as after_sequence. "
+    "Fails at once when the keyboard is error-locked or the connection ends.");
+
+inline QJsonObject toolWaitForDisplaySchema() {
+    QJsonObject sidProp;
+    sidProp["type"] = "string";
+    sidProp["description"] = "Session ID returned by create_session";
+
+    QJsonObject afterProp;
+    afterProp["type"] = "integer";
+    afterProp["description"] =
+        "Return when the session's display number is higher than this. "
+        "Without it, the wait is for the next display after this call.";
+    afterProp["minimum"] = 0;
+
+    QJsonObject unlockedProp;
+    unlockedProp["type"] = "boolean";
+    unlockedProp["description"] =
+        "Also wait until the keyboard accepts input. When false, the keyboard state is ignored.";
+    unlockedProp["default"] = true;
+
+    QJsonObject timeoutProp;
+    timeoutProp["type"] = "integer";
+    timeoutProp["description"] = "Timeout in milliseconds";
+    timeoutProp["minimum"] = kMinWaitForTextTimeoutMs;
+    timeoutProp["maximum"] = kMaxWaitForTextTimeoutMs;
+    timeoutProp["default"] = kDefaultWaitForTextTimeoutMs;
+
+    QJsonObject properties;
+    properties["session_id"] = sidProp;
+    properties["after_sequence"] = afterProp;
+    properties["require_unlocked"] = unlockedProp;
+    properties["timeout"] = timeoutProp;
+
+    QJsonObject schema;
+    schema["type"] = "object";
+    schema["properties"] = properties;
+    schema["required"] = QJsonArray{"session_id"};
+    return schema;
+}
+
+// ---------------------------------------------------------------------------
 // read_line — read a single line from the screen
 // ---------------------------------------------------------------------------
 

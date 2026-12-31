@@ -175,6 +175,7 @@ QJsonArray McpToolHandler::listTools() const {
         {agent::kToolListSavedSessions, agent::kToolListSavedSessionsDescription, agent::toolListSavedSessionsSchema},
         {agent::kToolListSessions, agent::kToolListSessionsDescription, agent::toolListSessionsSchema},
         {agent::kToolScreenshot, agent::kToolScreenshotDescription, agent::toolScreenshotSchema},
+        {agent::kToolWaitForDisplay, agent::kToolWaitForDisplayDescription, agent::toolWaitForDisplaySchema},
         {agent::kToolStartVideo, agent::kToolStartVideoDescription, agent::toolMcpStartVideoSchema},
         {agent::kToolListThemes, agent::kToolListThemesDescription, agent::toolListThemesSchema},
         {agent::kToolThemeSetImage, agent::kToolThemeSetImageDescription, agent::toolThemeSetImageSchema},
@@ -279,6 +280,7 @@ QJsonObject McpToolHandler::callTool(const QString &name, const QJsonObject &arg
     if (name == agent::kToolListSavedSessions) return handleListSavedSessions();
     if (name == agent::kToolListSessions)     return handleListSessions();
     if (name == agent::kToolScreenshot)       return handleScreenshot(arguments);
+    if (name == agent::kToolWaitForDisplay)   return handleWaitForDisplay(arguments, request);
 
     if (agent::isRecordingTool(name)) {
         QJsonObject error;
@@ -539,7 +541,8 @@ static QJsonObject connectionDetails(const McpSessionInfo &info) {
                         {"tls", info.useTLS},
                         {"state", connectionStateName(info.state)},
                         {"ready", info.state == McpConnectionState::Ready},
-                        {"display_ready", info.firstDisplayReceived}};
+                        {"display_ready", info.firstDisplayReceived},
+                        {"display_sequence", info.displaySequence}};
     if (!info.connectionError.isEmpty())
         details["error"] = info.connectionError;
     return details;
@@ -775,13 +778,112 @@ QString McpToolHandler::readScreenText(ui::widgets::Q5250ScreenWidget *widget) {
     return screenText;
 }
 
+static QJsonObject displayMeta(int sequence) {
+    return {{"5250ng/display", QJsonObject{{"sequence", sequence}}}};
+}
+
 QJsonObject McpToolHandler::handleReadScreen(const QJsonObject &args) {
     QJsonObject err;
     auto *widget = resolveSession(args, err);
     if (!widget) return err;
 
     QString text = readScreenText(widget);
-    return makeResult(text.isEmpty() ? "(no screen content)" : text);
+    auto result = makeResult(text.isEmpty() ? "(no screen content)" : text);
+    // Lets a client see that the host has sent a display since its last read,
+    // even when the text is the same.
+    const int sequence = m_registry->session(args.value("session_id").toString()).displaySequence;
+    result["_meta"] = displayMeta(sequence);
+    return result;
+}
+
+QJsonObject McpToolHandler::handleWaitForDisplay(const QJsonObject &args, const Request &request) {
+    QJsonObject err;
+    auto *widget = resolveSession(args, err);
+    if (!widget) return err;
+
+    const QString sessionId = args.value("session_id").toString();
+    const QJsonValue afterOption = args.value("after_sequence");
+    const int after = afterOption.isUndefined() ? m_registry->session(sessionId).displaySequence
+                                                : afterOption.toInt(-1);
+    if (after < 0)
+        return makeResult("after_sequence must be a non-negative integer.", true);
+    const QJsonValue unlockedOption = args.value("require_unlocked");
+    if (!unlockedOption.isUndefined() && !unlockedOption.isBool())
+        return makeResult("require_unlocked must be a boolean.", true);
+    const bool requireUnlocked = unlockedOption.toBool(true);
+    const int timeout = agent::waitForTextTimeout(args.value("timeout"));
+    if (timeout < 0)
+        return makeResult(agent::waitForTextTimeoutError(), true);
+
+    // The result, or an empty object while the wait has to go on.
+    const auto outcome = [this, sessionId, after, requireUnlocked]() -> QJsonObject {
+        using ui::widgets::KeyboardState;
+        const auto info = m_registry->session(sessionId);
+        if (info.sessionId.isEmpty() || !info.displayWidget)
+            return makeResult("Terminal session was closed while waiting for a host display.", true);
+        QString failure;
+        const auto keyboard = info.displayWidget->keyboardState();
+        if (info.state == McpConnectionState::Failed || info.state == McpConnectionState::Disconnected)
+            failure = QStringLiteral("The host connection ended while waiting for a host display.");
+        else if (requireUnlocked && keyboard == KeyboardState::ErrorLocked)
+            failure = QStringLiteral("Keyboard is error-locked while waiting for a host display. "
+                                     "Read the screen, then press ESC (Error Reset).");
+        if (!failure.isEmpty()) {
+            auto result = makeResult(failure, true);
+            result["_meta"] = displayMeta(info.displaySequence);
+            return result;
+        }
+        if (info.displaySequence <= after || (requireUnlocked && keyboard != KeyboardState::Unlocked))
+            return {};
+        return handleReadScreen({{"session_id", sessionId}});
+    };
+    const auto ready = outcome();
+    if (!ready.isEmpty())
+        return ready;
+
+    // The session is not marked busy: waiting sends nothing, and other tools
+    // may be needed to make the host answer.
+    auto *timer = new QTimer(request.lifetime);
+    timer->setSingleShot(true);
+    const auto finish = [this, timer, request](const QJsonObject &result) {
+        if (result.isEmpty() || timer->property("finished").toBool())
+            return;
+        timer->setProperty("finished", true);
+        timer->stop();
+        timer->deleteLater();
+        const QPointer<QObject> lifetime(request.lifetime);
+        QMetaObject::invokeMethod(this, [lifetime, callback = request.finish, result] {
+            if (lifetime)
+                callback(result);
+        }, Qt::QueuedConnection);
+    };
+    const auto check = [finish, outcome] { finish(outcome()); };
+    const auto checkSession = [sessionId, check](const QString &changedSessionId) {
+        if (changedSessionId == sessionId)
+            check();
+    };
+    // Queued: a display is counted while its record is still being applied.
+    connect(m_registry, &McpSessionRegistry::hostDisplayCounted, timer, checkSession, Qt::QueuedConnection);
+    connect(m_registry, &McpSessionRegistry::sessionChanged, timer, checkSession, Qt::QueuedConnection);
+    connect(m_registry, &McpSessionRegistry::sessionRemoved, timer, checkSession, Qt::QueuedConnection);
+    connect(widget, &ui::widgets::Q5250ScreenWidget::terminalStateChanged, timer, check, Qt::QueuedConnection);
+    connect(widget, &QObject::destroyed, timer, check, Qt::QueuedConnection);
+    connect(timer, &QTimer::timeout, timer, [this, sessionId, after, outcome, finish] {
+        auto result = outcome();
+        if (result.isEmpty()) {
+            const int sequence = m_registry->session(sessionId).displaySequence;
+            result = makeResult(sequence > after
+                ? QStringLiteral("Timed out waiting for the keyboard to unlock after host display %1.").arg(sequence)
+                : QStringLiteral("Timed out waiting for a host display after number %1.").arg(after), true);
+            result["_meta"] = displayMeta(sequence);
+        }
+        finish(result);
+    });
+    connect(request.cancellation, &McpRequestCancellation::cancelled, timer, [this, finish] {
+        finish(makeResult("Wait for a host display cancelled.", true));
+    });
+    timer->start(timeout);
+    return {};
 }
 
 QJsonObject McpToolHandler::handleGetCursorPosition(const QJsonObject &args) {

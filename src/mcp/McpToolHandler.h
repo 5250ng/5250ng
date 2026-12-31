@@ -147,6 +147,7 @@ class McpToolHandler : public QObject {
     QJsonObject handleGetFieldAt(const QJsonObject &args);
     QJsonObject handleFindText(const QJsonObject &args);
     QJsonObject handleScreenshot(const QJsonObject &args);
+    QJsonObject handleWaitForDisplay(const QJsonObject &args, const Request &request);
 
     // Script tools (session-aware)
     QJsonObject handleSendKeys(const QJsonObject &args, const Request &request);

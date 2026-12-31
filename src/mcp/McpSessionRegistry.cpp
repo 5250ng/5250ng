@@ -16,6 +16,7 @@
 
 #include "McpSessionRegistry.h"
 #include "ui/widgets/Q5250ScreenWidget/Q5250ScreenWidget.h"
+#include <climits>
 
 namespace mcp {
 
@@ -76,6 +77,14 @@ void McpSessionRegistry::markFirstDisplayReceived(const QString &sessionId) {
         return;
     it->firstDisplayReceived = true;
     emit sessionChanged(sessionId);
+}
+
+void McpSessionRegistry::noteHostDisplay(const QString &sessionId) {
+    auto it = m_sessions.find(sessionId);
+    if (it == m_sessions.end() || it->displaySequence == INT_MAX)
+        return;
+    ++it->displaySequence;
+    emit hostDisplayCounted(sessionId);
 }
 
 void McpSessionRegistry::setDisplayWidget(const QString &sessionId,
