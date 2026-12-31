@@ -74,6 +74,19 @@ python3 tools/mcp_client.py --list-saved-sessions
 python3 tools/mcp_client.py --profile "My profile" --login
 ```
 
+## Read the terminal state
+
+`read_screen` returns the screen text and, in `result._meta["5250ng/screen"]`,
+the state of the terminal at the same moment:
+
+- `rows`, `cols`, `cursor_row` and `cursor_col`, counted from 0 as in the
+  other tools
+- `keyboard`: `unlocked`, `locked`, `error_locked` or `system_request`
+- `insert_mode`, and `connection` with the state `list_sessions` reports
+- `field`: the field at the cursor, with the attributes `get_field_at`
+  reports in `_meta["5250ng/field"]`. It is missing when the cursor is not
+  in a field.
+
 ## Capture and theme tools
 
 Use `list_themes` to discover terminal themes and the app default. Pass
