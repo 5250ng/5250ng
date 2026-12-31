@@ -92,6 +92,32 @@ class TestMcpSessionCodePage : public QObject {
         QCOMPARE(aids.first().first().toUInt(), 0x35u);
     }
 
+    // An empty mandatory-entry field refuses a data key with operator error
+    // 0007. Nothing reaches the host, so the key must not report success.
+    void pressKeyFailsWhenMandatoryEntryRefusesTheKey() {
+        Q5250ScreenWidget widget;
+        widget.setScreenSize(24, 80);
+        auto *screen = widget.screenBuffer();
+        screen->setField(2, 19, 3, false);
+        screen->setField(4, 19, 3, false);
+        screen->setFieldFFW(4, 19, 0x40, 0x08); // mandatory entry
+        screen->setCursorPosition(2, 19);
+        widget.setKeyboardState(ui::widgets::KeyboardState::Unlocked);
+        mcp::McpSessionRegistry registry;
+        mcp::McpToolHandler handler(&registry);
+        mcp::McpSessionInfo info;
+        info.sessionId = "test-session";
+        registry.addSession(info);
+        handler.onSessionCreated(info.sessionId, &widget);
+        QSignalSpy sent(&widget, &Q5250ScreenWidget::inputReady);
+        const auto result = handler.callTool("press_key", {{"session_id", info.sessionId}, {"key", "ENTER"}});
+        QCOMPARE(sent.size(), 0);
+        QCOMPARE(widget.operatorErrorCode(), 7);
+        QCOMPARE(screen->cursorPosition(), QPoint(19, 4));
+        QVERIFY2(result.value("isError").toBool(), qPrintable(text(result)));
+        QVERIFY2(text(result).contains("Operator error 0007"), qPrintable(text(result)));
+    }
+
     void waitForTextTimeoutDefaultsOnlyWhenOmitted() {
         Q5250ScreenWidget widget;
         widget.setScreenSize(24, 80);

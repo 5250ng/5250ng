@@ -1399,10 +1399,12 @@ bool Q5250ScreenWidget::checkMandatoryEnter(uint8_t aidByte) {
     if (!first)
         return true;
 
-    m_screenBuffer->setCursorPosition(first->startRow, first->startCol);
     // IBM 5494 User’s Guide, operator error 0007 for a display with
     // unentered mandatory input when submitting its data to the host.
+    // Raise it before moving the cursor: a script waiting for this key takes
+    // a cursor notification with an unlocked keyboard for the host's answer.
     raiseOperatorError(OperatorError::MandatoryEnter);
+    m_screenBuffer->setCursorPosition(first->startRow, first->startCol);
     return false;
 }
 
