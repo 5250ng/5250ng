@@ -448,7 +448,16 @@ inline QJsonObject toolCreateSessionSchema() {
     profileProp["description"] =
         "Name of a saved session to open instead of hostname (see "
         "list_saved_sessions). Its connection settings and saved credentials "
-        "are used; port, useTLS and deviceType are ignored.";
+        "are used; port, useTLS, deviceType and codePage are ignored.";
+
+    QJsonObject codePageProp;
+    codePageProp["type"] = "integer";
+    codePageProp["description"] =
+        "EBCDIC code page of the host for a session opened by hostname "
+        "(default 37; for example 273 Germany, 297 France, 500 International). "
+        "It must match the host job's CCSID, otherwise national characters "
+        "are read and typed wrong.";
+    codePageProp["default"] = 37;
 
     QJsonObject waitProp;
     waitProp["type"] = "integer";
@@ -469,6 +478,7 @@ inline QJsonObject toolCreateSessionSchema() {
     properties["port"] = portProp;
     properties["useTLS"] = tlsProp;
     properties["deviceType"] = deviceTypeProp;
+    properties["codePage"] = codePageProp;
     properties["await_ready_seconds"] = waitProp;
     properties["await_first_screen"] = displayProp;
 

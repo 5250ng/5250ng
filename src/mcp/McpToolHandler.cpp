@@ -24,6 +24,7 @@
 #include "agent/tool_call.h"
 #include "agent/tool_definitions.h"
 #include "agent/send_key_items.h"
+#include "core/codepage.h"
 #include "core/ebcdic.h"
 #include "core/read_text_file.h"
 #include "logger/logger.h"
@@ -84,6 +85,7 @@ void McpToolHandler::openSession(const QString &sessionId, const session::Sessio
     info.hostname = config.isReplay() ? config.name() : config.hostname();
     info.port = config.port();
     info.useTLS = config.useTLS();
+    info.codePage = static_cast<int>(config.codePage());
     m_registry->addSession(info);
     if (reuseCredentials && !config.password().isEmpty())
         m_savedCredentials.insert(sessionId, {config.username(), config.password()});
@@ -436,6 +438,13 @@ QJsonObject McpToolHandler::handleCreateSession(const QJsonObject &args, const R
         QString deviceType = args.value("deviceType").toString("IBM-3179-2").trimmed();
         if (deviceType.isEmpty())
             return makeResult("Device type must not be empty.", true);
+        const QJsonValue codePageOption = args.value("codePage");
+        if (!codePageOption.isUndefined()) {
+            const int id = codePageOption.toInt(-1);
+            if (!core::CodePage::isKnownId(id))
+                return makeResult("codePage must be the number of a supported EBCDIC code page, such as 37, 273 or 297.", true);
+            config.setCodePage(static_cast<core::CodePage::ID>(id));
+        }
         config.setHostname(hostname);
         config.setPort(port);
         config.setUseTLS(tlsOption.toBool());
@@ -537,6 +546,8 @@ static QJsonObject connectionDetails(const McpSessionInfo &info) {
                         {"hostname", info.hostname},
                         {"port", info.port},
                         {"tls", info.useTLS},
+                        {"code_page", info.displayWidget
+                             ? static_cast<int>(info.displayWidget->codePage().id()) : info.codePage},
                         {"state", connectionStateName(info.state)},
                         {"ready", info.state == McpConnectionState::Ready},
                         {"display_ready", info.firstDisplayReceived}};

@@ -35,6 +35,7 @@ struct McpSessionInfo {
     QString hostname;
     quint16 port = 23;
     bool useTLS = false;
+    int codePage = 37;
     // QPointer: auto-nulls when the widget is destroyed (e.g. tab closed while
     // an MCP tool call is in flight), so lookups after destruction return
     // cleanly instead of dereferencing a dangling pointer.
